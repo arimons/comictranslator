@@ -34,6 +34,7 @@ API:
 - `POST /api/pages/preview`: `session_id` → 읽기 전용 계획(페이지별 `mode`, 조각 좌표·이름, 작업 흔적 여부 `has_work`)과 source URL. 이미 나눈 조각은 제외한다.
 - `POST /api/pages/override`: `session_id`, `image_id`, `mode`(`auto`/`keep`/`split`), `split_x`(split일 때 필수) → 저장 후 그 페이지의 계획 하나(`page`)를 돌려준다. 이미 나눈 조각은 404.
 - `POST /api/pages/split`: `session_id`, `include_worked`(기본 false) → 프로젝트에 적용하고 `split_pages`, `created`, `center_kept`, `skipped_worked`, 갱신된 `images`를 돌려준다. 나눌 이미지가 없으면 0을 돌려준다.
+- `POST /api/page/crop-suggest` / `POST /api/page/crop` / `POST /api/page/split`: 편집기 상단 `자르기·분할` 모달에서 단일 페이지의 좌우·상하 균일 여백(흰색·회색·검정 등)을 자동 감지(`detect_uniform_margin_rect`)해 잘라내거나, 분할선을 드래그해 오른쪽→왼쪽 두 쪽(`_p01_R.png`, `_p02_L.png`)으로 나눈다(`pipeline/page_crop.py`). 외부 원본 파일은 수정하지 않고 프로젝트 소유 PNG로 저장하며, 기존 CV·영역·가이드·오버레이·AI 복원 패치·최종 이미지도 함께 보정·분할한다.
 - 별도 프로젝트를 만들던 `POST /api/pages/prepare`는 없앴다. 이전에 만든 파생 프로젝트(`parent_session_id`)는 그대로 열린다.
 
 직접 미리보기 링크는 `/?page_preview=SESSION_ID#home`이다. 홈으로 열며 프로젝트를 편집 상태로 불러오지 않는다. 미리보기를 닫으면 query를 제거한다.
@@ -58,7 +59,7 @@ Ore_3(사망플래그 3권)는 83장 → 165장이다. `001.jpeg`는 가운데 7
 
 영역 분석 탭의 "마스크" 비교 이미지는 확정한 배경 복원 패치(AI 글자 지우기 포함)가 있으면 그것을 얹은 `restore_preview_url`을, 없으면 `masked_url`을 보여 준다. AI 글자 지우기 후보는 별도 "AI 지움 후보" 탭에 뜬다.
 
-비교 이미지에는 전체 맞춤·너비 맞춤·확대·축소를 제공하며 작은 원본도 보기 영역까지 확대한다. 캔버스가 맞춤 모드일 때 창/패널 크기가 바뀌면 배율을 다시 계산한다. 사용자가 직접 확대한 상태는 유지한다. 영역 분석 캔버스는 맞춤 시 이미지를 도구 모음 옆(70px)에 왼쪽 정렬하고, 이미지가 15% 넘게 작아지지 않으면 오른쪽에 선택 정보 패널 폭(324px)을 비운다.
+비교 이미지에는 전체 맞춤·너비 맞춤·확대·축소를 제공하며 작은 원본도 보기 영역까지 확대한다. 같은 파일의 새 버전(`v=`)을 다시 불러올 때는 도착 전까지 이전 이미지를 유지하고 확대·스크롤 상태를 보존해 주변 채우기 등의 반영 때 깜박임을 막는다(`ImagePreview.jsx`). 캔버스가 맞춤 모드일 때 창/패널 크기가 바뀌면 배율을 다시 계산한다. 사용자가 직접 확대한 상태는 유지한다. 영역 분석 캔버스는 맞춤 시 이미지를 도구 모음 옆(70px)에 왼쪽 정렬하고, 이미지가 15% 넘게 작아지지 않으면 오른쪽에 선택 정보 패널 폭(324px)을 비운다.
 
 검증: `tests/test_page_preparation.py`는 crop 순서·원본 보존·오래된 revision 거절·새 프로젝트 분리·health 읽기 전용을 검사한다. `proof/src/check_page_preparation.js`는 실제 Ore_3 미리보기, 상태등 전환, 모바일 넘침, 실제 생성·분석 요청 0회를 확인한다. `proof/src/test_viewport_fit.mjs`는 창 크기 변경 시 맞춤 재계산과 수동 확대 유지, 왼쪽 정렬과 패널 자리 비우기를 검사한다.
 

@@ -52,7 +52,9 @@ from pipeline.region_refs import (
 )
 from pipeline.region_types import region_binding_key, regions_with_processing_basis
 from pipeline.source_library import SourceLibrary, atomic_link, digest as source_digest
-from pipeline.page_preparation import build_plan, is_split_page, split_in_place
+from pipeline.page_preparation import build_plan, detect_uniform_margin_rect, is_split_page, split_in_place
+from pipeline.page_crop import crop_page_artifacts, split_page_artifacts
+from pipeline.page_renumber import renumber_session_pages
 from pipeline.image_generation_bridge import ImageGenerationStore  # noqa: F401 (routers가 app_module로 쓴다)
 from pipeline.openai_image_redraw import redraw_image_with_openai
 from pipeline.openai_tasks import IMAGE_MODEL
@@ -267,6 +269,180 @@ def split_wide_pages_in_session(session_id: str, include_worked: bool = False) -
         "created": len(created),
         "center_kept": center_kept,
         "skipped_worked": skipped_worked,
+        "images": session_image_summaries(session_id),
+    }
+
+
+def suggest_page_crop_in_session(session_id: str, image_id: str) -> dict[str, Any]:
+    item = get_image(session_id, image_id)
+    path = Path(item["input_path"])
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="페이지 이미지를 찾을 수 없습니다.")
+    info = detect_uniform_margin_rect(path)
+    return {
+        "ok": True,
+        "image_id": image_id,
+        "name": item.get("name") or path.name,
+        "input_url": file_url(path),
+        **info,
+    }
+
+
+def crop_page_in_session(session_id: str, image_id: str, rect: list[int]) -> dict[str, Any]:
+    """단일 페이지의 여백을 잘라 프로젝트 소유 PNG로 바꾸고, 기존 작업 좌표·산출물도 함께 맞춘다."""
+    if not isinstance(rect, list) or len(rect) != 4:
+        raise HTTPException(status_code=400, detail="자르기 영역은 [x, y, w, h] 4개 숫자여야 합니다.")
+    data = load_session(session_id)
+    item = next((img for img in data.get("images", []) if img.get("id") == image_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"페이지를 찾을 수 없습니다: {image_id}")
+    old_input_path = Path(item["input_path"])
+    cx, cy, cw, ch = [int(round(float(v))) for v in rect]
+    try:
+        new_path, (orig_w, orig_h), (new_w, new_h) = crop_page_artifacts(
+            session_base=session_dir(session_id),
+            input_path=old_input_path,
+            stem=image_id,
+            crop_rect=[cx, cy, cw, ch],
+            crop_cv_fn=crop_parent_cv_rows,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    applied_rect = [max(0, min(orig_w - 32, cx)), max(0, min(orig_h - 32, cy)), new_w, new_h]
+    item.setdefault("parent_input_path", str(old_input_path.resolve() if old_input_path.is_symlink() else old_input_path))
+    item["input_path"] = str(new_path)
+    item["name"] = new_path.name
+    item["image_sha256"] = file_sha256(new_path)
+    item["input_storage"] = "derived"
+    item.pop("source_ref", None)
+    item.pop("source_status", None)
+    item.pop("source_fallback_path", None)
+    item["crop_rect"] = applied_rect
+    item.update(spread_candidate_from_dimensions(new_w, new_h, new_path))
+    save_session(data)
+    return {
+        "ok": True,
+        "old_size": [orig_w, orig_h],
+        "new_size": [new_w, new_h],
+        "crop_rect": applied_rect,
+        "image": page_record(session_id, image_id),
+        "images": session_image_summaries(session_id),
+    }
+
+
+class PageCropSuggestRequest(BaseModel):
+    session_id: str
+    image_id: str
+
+
+class PageCropRequest(BaseModel):
+    session_id: str
+    image_id: str
+    rect: list[int]
+
+
+class PageSingleSplitRequest(BaseModel):
+    session_id: str
+    image_id: str
+    split_x: int
+    crop_rect: list[int] | None = None
+    preserve_work: bool = True
+
+
+def split_single_page_in_session(
+    session_id: str,
+    image_id: str,
+    split_x: int,
+    crop_rect: list[int] | None = None,
+    preserve_work: bool = True,
+) -> dict[str, Any]:
+    """편집기에서 현재 페이지 한 장을 지정한 X 좌표에서 오른쪽 → 왼쪽 두 쪽으로 분할한다."""
+    data = load_session(session_id)
+    item = next((img for img in data.get("images", []) if img.get("id") == image_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"페이지를 찾을 수 없습니다: {image_id}")
+    old_input_path = Path(item["input_path"])
+    source_sha = item.get("source_image_sha256") or item.get("image_sha256")
+    parent_origin = item.get("parent_input_path") or str(old_input_path.resolve() if old_input_path.is_symlink() else old_input_path)
+    try:
+        children, (orig_w, orig_h) = split_page_artifacts(
+            session_base=session_dir(session_id),
+            input_path=old_input_path,
+            stem=image_id,
+            split_x=split_x,
+            crop_rect=crop_rect,
+            preserve_work=preserve_work,
+            crop_cv_fn=crop_parent_cv_rows,
+        )
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=f"같은 이름의 분할 파일이 이미 있습니다: {Path(str(exc)).name}") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    created_items: list[dict[str, Any]] = []
+    for child in children:
+        path = child["path"]
+        created_items.append(
+            image_manifest_item(
+                path,
+                file_sha256(path),
+                {
+                    "input_storage": "derived",
+                    "parent_id": image_id,
+                    "parent_name": item.get("name") or old_input_path.name,
+                    "parent_input_path": parent_origin,
+                    "source_image_sha256": source_sha,
+                    "crop_rect": child["crop_rect"],
+                    "page_side": child["side"],
+                    "reading_order": "rtl",
+                    "split_policy": "split",
+                },
+            )
+        )
+    data["images"] = [img for img in data.get("images", []) if img.get("id") != image_id] + created_items
+    save_session(data)
+    # 프로젝트 input 폴더 안의 기존 부모 링크/파생 파일만 정리한다(외부 원본은 건드리지 않음).
+    input_dir = (session_dir(session_id) / "input").resolve()
+    if old_input_path.parent.resolve() == input_dir:
+        old_input_path.unlink(missing_ok=True)
+    if not preserve_work:
+        hydrate_load_cache_for_records(session_id, created_items, sync_limit=IMPORT_CACHE_SYNC_LIMIT)
+
+    first_id = created_items[0]["id"]
+    return {
+        "ok": True,
+        "old_size": [orig_w, orig_h],
+        "created_ids": [c["id"] for c in created_items],
+        "selected_id": first_id,
+        "image": page_record(session_id, first_id),
+        "images": session_image_summaries(session_id),
+    }
+
+
+class SessionRenumberRequest(BaseModel):
+    session_id: str
+    digits: int = 5
+
+
+def renumber_session_in_place(session_id: str, digits: int = 5) -> dict[str, Any]:
+    """프로젝트의 모든 페이지와 연관 작업 파일을 현재 정렬 순서대로 5자리 순번(00001…)으로 통일한다."""
+    data = load_session(session_id)
+    summary = renumber_session_pages(
+        session_base=session_dir(session_id),
+        images=data.get("images", []),
+        sort_fn=sorted_image_records,
+        save_fn=save_session,
+        session_data=data,
+        digits=max(3, min(8, int(digits))),
+    )
+    return {
+        "ok": True,
+        **summary,
         "images": session_image_summaries(session_id),
     }
 

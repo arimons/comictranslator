@@ -20,7 +20,7 @@ function save(id, value) {
   } catch { /* 저장소를 못 쓰면 이번 화면에서만 유지 */ }
 }
 
-export default function FloatingPanel({ id, title, subtitle, top = 56, className = "", avoidRect = null, avoidKey = "", children }) {
+export default function FloatingPanel({ id, title, subtitle, top = 56, className = "", avoidRect = null, avoidKey = "", headerAction = null, children }) {
   const ref = useRef(null);
   const dragRef = useRef(null);
   const saved = useRef(readSaved(id));
@@ -139,6 +139,7 @@ export default function FloatingPanel({ id, title, subtitle, top = 56, className
         <span className="floating-panel-grip" aria-hidden="true">⠿</span>
         <strong>{title}</strong>
         {subtitle ? <span className="floating-panel-sub">{subtitle}</span> : null}
+        {headerAction}
         <button
           type="button"
           className="icon-button"

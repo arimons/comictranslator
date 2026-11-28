@@ -6,7 +6,7 @@ export default function useBusyTasks(setStatus) {
   const [busyTasks, setBusyTasks] = useState({});
   const taskLocksRef = useRef(new Set());
 
-  async function runTask(kind, label, fn) {
+  async function runTask(kind, label, fn, { rethrow = false } = {}) {
     if (taskLocksRef.current.has(kind)) return;
     taskLocksRef.current.add(kind);
     setBusyTasks((current) => ({ ...current, [kind]: true }));
@@ -17,6 +17,7 @@ export default function useBusyTasks(setStatus) {
       return result;
     } catch (err) {
       setStatus(String(err.message || err));
+      if (rethrow) throw err;
     } finally {
       taskLocksRef.current.delete(kind);
       setBusyTasks((current) => ({ ...current, [kind]: false }));

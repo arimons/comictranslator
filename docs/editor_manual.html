@@ -872,9 +872,9 @@
           <tr data-shortcut="view.zoomIn"><td><kbd>Ctrl</kbd> + <kbd>=</kbd></td><td>확대</td></tr>
           <tr data-shortcut="view.zoomOut"><td><kbd>Ctrl</kbd> + <kbd>-</kbd></td><td>축소</td></tr>
           <tr data-shortcut="tab.guidance"><td><kbd>Alt</kbd> + <kbd>1</kbd></td><td>영역 분석 탭</td></tr>
-          <tr data-shortcut="tab.ocr"><td><kbd>Alt</kbd> + <kbd>2</kbd></td><td>글자인식/번역 탭</td></tr>
-          <tr data-shortcut="tab.overlay"><td><kbd>Alt</kbd> + <kbd>3</kbd></td><td>글자 입히기 탭</td></tr>
-          <tr data-shortcut="tab.export"><td><kbd>Alt</kbd> + <kbd>4</kbd></td><td>내보내기 탭</td></tr>
+          <tr data-shortcut="tab.overlay"><td><kbd>Alt</kbd> + <kbd>2</kbd></td><td>글자 입히기 탭</td></tr>
+          <tr data-shortcut="tab.export"><td><kbd>Alt</kbd> + <kbd>3</kbd></td><td>내보내기 탭</td></tr>
+          <tr data-shortcut="drawer.jobs"><td><kbd>Alt</kbd> + <kbd>4</kbd></td><td>번역·작업 드로어 열기/닫기</td></tr>
           <tr data-shortcut="page.prev"><td><kbd>PgUp</kbd>, <kbd>Alt</kbd> + <kbd>←</kbd></td><td>이전 페이지</td></tr>
           <tr data-shortcut="page.prev.arrow"><td><kbd>←</kbd></td><td>이전 페이지 (선택한 region·TG가 없을 때)</td></tr>
           <tr data-shortcut="page.next.arrow"><td><kbd>→</kbd></td><td>다음 페이지 (선택한 region·TG가 없을 때)</td></tr>
@@ -1148,3 +1148,7 @@
 <!-- 2026-11-08 review: OverlayCanvas.jsx 제자리 편집기 쓰기 방향에 자동 버튼 추가, 선택 상태 표시 수정. 이 문서 내용 영향 없음 -->
 <!-- 변경 검토(2026-11-11): 프로젝트 전환 때 이전 프로젝트의 페이지 목록·선택을 비워 이전 페이지 ID로 요청이 나가지 않게 함. 이 문서 내용 영향 없음 -->
 <!-- 변경 검토(2026-11-11): 프로젝트 삭제 때 등록 직후 미리 분석을 먼저 멈추도록 고침. 매뉴얼에 적힌 동작(진행 중 한 장만 마치고 삭제)과 같아 내용 영향 없음 -->
+<!-- 변경 검토(2026-11-28): App.jsx에서 workspace-mode에서 영구 숨김 상태였던 구형 좌측 사이드바 DOM 제거. 화면 동작·매뉴얼 내용 영향 없음 -->
+<!-- 변경 검토(2026-11-28): 상단 탭을 3모드(영역 분석·글자 입히기·내보내기)와 공용 '번역·작업' 드로어(Alt+4, 넓게 보기 4단 보드 지원)로 개편. 영역 분석 유료 AI 호출을 'AI 도구' 메뉴로 분리하고 토큰 배지를 통일했으며, 주변 채우기 상단 상태 띠·선택 정보 패널 고정(도킹)·효과음 후보 원클릭 적용 배너·상단 제외됨 배지·프로젝트 기본 글꼴 구분을 추가함. -->
+<!-- 변경 검토(2026-11-28): 글자 입히기 탭 캔버스 라벨과 대사 리스트에 박스별 폰트 크기(px)를 즉시 표시하고, 단일 선택 크기 조작 및 페이지 전체 크기 맞춤('전체 맞춤') 버튼을 추가함. -->
+<!-- 변경 검토(2026-11-28): 페이지 번역·다시 번역·AI 통번역·효과음 찾기 실행 시 단계·경과 시간·로그를 보여 주는 실시간 진행 팝업(TaskProgressModal, 백그라운드로 숨기기 지원)을 추가함. -->

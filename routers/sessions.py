@@ -80,6 +80,28 @@ def build_router(app_module) -> APIRouter:
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @router.post("/api/page/crop-suggest")
+    def suggest_page_crop(req: app_module.PageCropSuggestRequest) -> dict[str, Any]:
+        return app_module.suggest_page_crop_in_session(req.session_id, req.image_id)
+
+    @router.post("/api/page/crop")
+    def crop_page(req: app_module.PageCropRequest) -> dict[str, Any]:
+        return app_module.crop_page_in_session(req.session_id, req.image_id, req.rect)
+
+    @router.post("/api/page/split")
+    def split_single_page(req: app_module.PageSingleSplitRequest) -> dict[str, Any]:
+        return app_module.split_single_page_in_session(
+            req.session_id,
+            req.image_id,
+            req.split_x,
+            crop_rect=req.crop_rect,
+            preserve_work=req.preserve_work,
+        )
+
+    @router.post("/api/session/renumber")
+    def renumber_session(req: app_module.SessionRenumberRequest) -> dict[str, Any]:
+        return app_module.renumber_session_in_place(req.session_id, digits=req.digits)
+
     @router.get("/api/session/{session_id}")
     def read_session(session_id: str) -> dict[str, Any]:
         # 목록용 요약만 돌려준다. 페이지 상세(regions, integrated 등)는 /page/{image_id}로 받는다.

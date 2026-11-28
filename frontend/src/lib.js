@@ -38,9 +38,8 @@ export const OVERLAY_REGION_COLORS = {
 
 export const WORKFLOW_TABS = [
   ["guidance", "영역 분석", "1"],
-  ["ocr", "글자인식/번역", "2"],
-  ["overlay", "글자 입히기", "3"],
-  ["export", "내보내기", "4"],
+  ["overlay", "글자 입히기", "2"],
+  ["export", "내보내기", "3"],
 ];
 
 export const FONT_STYLES = [

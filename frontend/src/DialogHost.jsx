@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { subscribeDialog } from "./dialogs.js";
 
 // askConfirm()/askText() 요청을 받아 확인창을 그린다. 홈과 편집기 화면에 하나씩 둔다.
@@ -31,7 +32,7 @@ export default function DialogHost() {
   if (!dialog) return null;
   const cancel = () => dialog.resolve(dialog.kind === "text" ? null : false);
   const confirm = () => dialog.resolve(dialog.kind === "text" ? text : true);
-  return (
+  return createPortal(
     <div className="app-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) cancel(); }}>
       <form className="app-dialog" role="alertdialog" aria-modal="true" aria-label={dialog.title || "확인"} onSubmit={(event) => { event.preventDefault(); confirm(); }}>
         {dialog.title ? <h2>{dialog.title}</h2> : null}
@@ -42,6 +43,7 @@ export default function DialogHost() {
           <button ref={confirmRef} type="submit" className={dialog.danger ? "danger" : "primary"}>{dialog.confirmLabel || "확인"}</button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }

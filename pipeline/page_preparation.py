@@ -18,6 +18,142 @@ def file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _scan_uniform_axis(
+    arr: np.ndarray,
+    *,
+    axis_len: int,
+    from_start: bool,
+    color_tol: int = 14,
+    active_ratio: float = 0.04,
+) -> tuple[int, bool]:
+    """한쪽 가장자리가 단색 여백이면 콘텐츠가 시작/끝나는 인덱스를 반환한다.
+
+    arr shape: (axis_len, cross_len, 3) int16.
+    가장자리 3줄이 균일할 때만 스캔한다(워터마크·압축 잡음은 active_ratio 미만이면 여백으로 통과).
+    """
+    strip = arr[: min(3, axis_len)] if from_start else arr[max(0, axis_len - 3) :]
+    bg = np.median(strip, axis=(0, 1))
+    strip_diff = np.max(np.abs(strip - bg), axis=2)
+    if float((strip_diff > color_tol).mean()) >= active_ratio:
+        return (0 if from_start else axis_len - 1), False
+    diff_ratios = (np.max(np.abs(arr - bg), axis=2) > color_tol).mean(axis=1)
+    if from_start:
+        active = np.flatnonzero(diff_ratios >= active_ratio)
+        if not active.size:
+            return axis_len, True
+        return int(active[0]), True
+    active = np.flatnonzero(diff_ratios >= active_ratio)
+    if not active.size:
+        return -1, True
+    return int(active[-1]), True
+
+
+def _refine_edge_fullres(
+    source: Image.Image,
+    approx: int,
+    axis: str,
+    from_start: bool,
+    bg: np.ndarray,
+    color_tol: int = 16,
+    active_ratio: float = 0.04,
+    window: int = 10,
+) -> int:
+    """축소 좌표에서 찾은 경계를 원본 해상도 ±window px 범위에서 픽셀 정밀 보정한다."""
+    width, height = source.size
+    if axis == "x":
+        lo = max(0, approx - window)
+        hi = min(width, approx + window + 1)
+        if hi <= lo:
+            return approx
+        band = np.asarray(source.crop((lo, 0, hi, height)).convert("RGB"), dtype=np.int16)
+        # shape: (height, band_w, 3) -> transpose to (band_w, height, 3)
+        ratios = (np.max(np.abs(band.transpose(1, 0, 2) - bg), axis=2) > color_tol).mean(axis=1)
+        active = np.flatnonzero(ratios >= active_ratio)
+        if not active.size:
+            return approx
+        return int(lo + (active[0] if from_start else active[-1]))
+    lo = max(0, approx - window)
+    hi = min(height, approx + window + 1)
+    if hi <= lo:
+        return approx
+    band = np.asarray(source.crop((0, lo, width, hi)).convert("RGB"), dtype=np.int16)
+    ratios = (np.max(np.abs(band - bg), axis=2) > color_tol).mean(axis=1)
+    active = np.flatnonzero(ratios >= active_ratio)
+    if not active.size:
+        return approx
+    return int(lo + (active[0] if from_start else active[-1]))
+
+
+def detect_uniform_margin_rect(path: Path, min_margin_px: int = 8) -> dict:
+    """이미지 사방의 균일한 단색 여백(흰색·회색·검정 등)을 감지해 콘텐츠 영역을 제안한다.
+
+    반환: {"width", "height", "rect": [x, y, w, h], "has_margin": bool, "margins": {"left","top","right","bottom"}, "reason": str}
+    """
+    with Image.open(path) as source:
+        width, height = source.size
+        sample = source.convert("RGB")
+        sample.thumbnail((1536, 1536))
+        rgb = np.asarray(sample, dtype=np.int16)
+        sh, sw = rgb.shape[:2]
+
+        cols = rgb.transpose(1, 0, 2)  # (sw, sh, 3)
+        left_s, left_u = _scan_uniform_axis(cols, axis_len=sw, from_start=True)
+        right_s, right_u = _scan_uniform_axis(cols, axis_len=sw, from_start=False)
+        top_s, top_u = _scan_uniform_axis(rgb, axis_len=sh, from_start=True)
+        bot_s, bot_u = _scan_uniform_axis(rgb, axis_len=sh, from_start=False)
+
+        if left_s > right_s or top_s > bot_s:
+            return {
+                "width": width,
+                "height": height,
+                "rect": [0, 0, width, height],
+                "has_margin": False,
+                "margins": {"left": 0, "top": 0, "right": 0, "bottom": 0},
+                "reason": "전체가 단색이라 여백을 자동 감지하지 않았습니다",
+            }
+
+        x1 = int(round(left_s * width / max(sw, 1))) if left_u and left_s > 0 else 0
+        x2 = min(width, int(round((right_s + 1) * width / max(sw, 1)))) if right_u and right_s < sw - 1 else width
+        y1 = int(round(top_s * height / max(sh, 1))) if top_u and top_s > 0 else 0
+        y2 = min(height, int(round((bot_s + 1) * height / max(sh, 1)))) if bot_u and bot_s < sh - 1 else height
+
+        if x1 >= min_margin_px:
+            left_bg = np.median(cols[: min(3, sw)], axis=(0, 1))
+            x1 = _refine_edge_fullres(source, x1, "x", True, left_bg)
+        else:
+            x1 = 0
+        if width - x2 >= min_margin_px:
+            right_bg = np.median(cols[max(0, sw - 3) :], axis=(0, 1))
+            x2 = min(width, _refine_edge_fullres(source, max(0, x2 - 1), "x", False, right_bg) + 1)
+        else:
+            x2 = width
+        if y1 >= min_margin_px:
+            top_bg = np.median(rgb[: min(3, sh)], axis=(0, 1))
+            y1 = _refine_edge_fullres(source, y1, "y", True, top_bg)
+        else:
+            y1 = 0
+        if height - y2 >= min_margin_px:
+            bot_bg = np.median(rgb[max(0, sh - 3) :], axis=(0, 1))
+            y2 = min(height, _refine_edge_fullres(source, max(0, y2 - 1), "y", False, bot_bg) + 1)
+        else:
+            y2 = height
+
+    if x2 - x1 < 32 or y2 - y1 < 32:
+        x1, y1, x2, y2 = 0, 0, width, height
+    margins = {"left": x1, "top": y1, "right": width - x2, "bottom": height - y2}
+    has_margin = any(v > 0 for v in margins.values())
+    parts = [f"{label} {margins[key]}px" for key, label in (("left", "좌"), ("right", "우"), ("top", "상"), ("bottom", "하")) if margins[key] > 0]
+    reason = f"균일 여백 감지 ({' · '.join(parts)})" if has_margin else "뚜렷한 단색 여백이 감지되지 않았습니다"
+    return {
+        "width": width,
+        "height": height,
+        "rect": [x1, y1, x2 - x1, y2 - y1],
+        "has_margin": has_margin,
+        "margins": margins,
+        "reason": reason,
+    }
+
+
 def page_plan(path: Path, override: dict | None = None) -> dict:
     """사용자가 확인한 중앙 표지/좌우 펼침 규칙. 원본 픽셀 좌표로 crop을 기록한다.
 
@@ -49,11 +185,24 @@ def page_plan(path: Path, override: dict | None = None) -> dict:
         elif not active.size:
             reason = "뚜렷한 내용이 없는 가로 이미지는 확인을 위해 원본 유지"
         else:
-            middle = width // 2
-            mode = "split"
-            rects = [[middle, 0, width - middle, height], [0, 0, middle, height]]
-            sides = ["right", "left"]
-            reason = "가로 펼침을 중앙에서 오른쪽 → 왼쪽 순서로 분할"
+            # 흰 여백 외에 회색·검정 같은 균일 필러박스 여백 사이의 중앙 표지도 감지한다.
+            uniform = detect_uniform_margin_rect(path)
+            ux, _uy, uw, _uh = uniform["rect"]
+            u_right = ux + uw
+            if (
+                uniform["has_margin"]
+                and ux >= width * .15
+                and width - u_right >= width * .15
+                and .25 * width <= uw <= 1.05 * height
+            ):
+                mode, rects, sides = "center_crop", [[ux, 0, uw, height]], ["center"]
+                reason = "좌우 균일 여백 사이의 세로 콘텐츠를 한 장으로 보존"
+            else:
+                middle = width // 2
+                mode = "split"
+                rects = [[middle, 0, width - middle, height], [0, 0, middle, height]]
+                sides = ["right", "left"]
+                reason = "가로 펼침을 중앙에서 오른쪽 → 왼쪽 순서로 분할"
     auto_mode = mode
     if override and override.get("mode") == "keep":
         mode, rects, sides = "keep", [[0, 0, width, height]], ["single"]

@@ -64,6 +64,14 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
             <div className="dialogue-row-head">
               <strong>{row.label}</strong>
               <RegionTypeBadge region={row.region} />
+              {row.fontSize ? (
+                <span
+                  className={`dialogue-size${row.fontSizeManual ? " manual" : ""}`}
+                  title={row.fontSizeManual ? `수동 지정 글자 크기: ${row.fontSize}px` : `자동 배치 글자 크기: ${row.fontSize}px`}
+                >
+                  {row.fontSize}px
+                </span>
+              ) : null}
               {row.warnings.map((warning) => <span key={warning} className="dialogue-warning">{warning}</span>)}
               <span className="dialogue-status-actions" onClick={(event) => event.stopPropagation()}>
                 <button type="button" className={row.status === "ok" ? "active ok" : ""} onClick={() => onStatus(row.rid, "ok")} title="확인 (Y)">확인</button>

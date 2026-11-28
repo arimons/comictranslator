@@ -6,7 +6,7 @@ import { OPEN_WORKSPACE_KEY, RESUME_KEY, readResumeTarget } from "../workspaceRe
 // App.jsx에서 그대로 옮겼다. effect 세 개는 원래 순서대로 App이 이 훅을 부르는 자리에서 돈다.
 export default function useWorkspaceResume({
   workspaceStarted, sessionId, selectedId, images, activeTab, selectedIdRef,
-  setSelectedId, setActiveTab, setStatus, openSessionForSetup, openRecentSession,
+  setSelectedId, setActiveTab, setJobsDrawerOpen, setStatus, openSessionForSetup, openRecentSession,
 }) {
   // 서버 재시작 뒤: 보던 위치를 기억하고 새로고침한다. 새 화면이 같은 프로젝트를 다시 연다.
   function reloadAfterServerRestart() {
@@ -50,7 +50,12 @@ export default function useWorkspaceResume({
         const opened = await openRecentSession({ session_id: resume.session_id });
         if (cancelled || !opened) return;
         if (resume.image_id) { setSelectedId(resume.image_id); selectedIdRef.current = resume.image_id; }
-        if (resume.tab) setActiveTab(resume.tab);
+        if (resume.tab === "ocr") {
+          setActiveTab("guidance");
+          setJobsDrawerOpen?.(true);
+        } else if (resume.tab) {
+          setActiveTab(resume.tab);
+        }
         if (!reopened) setStatus("서버를 재시작하고 프로젝트를 다시 불러왔습니다");
       } catch (error) {
         if (reopened) forgetOpenWorkspace();

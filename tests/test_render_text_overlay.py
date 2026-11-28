@@ -3270,3 +3270,31 @@ def test_layout_writing_mode_from_lines():
     assert layout_writing_mode(["아무래도", "뭔가", "이상해…"]) == "horizontal"
     assert layout_writing_mode(["한 줄"]) == "horizontal"
     assert layout_writing_mode([]) == "horizontal"
+
+
+def test_etc_font_path_resolves_repo_relative_token(tmp_path):
+    from pipeline.paths import REPO_ROOT
+    from pipeline.render_text_overlay import font_path_from_overlay_override, load_overlay_guidance
+
+    target_font = REPO_ROOT / "Fonts" / "NanumSquareRoundR.ttf"
+    if not target_font.exists():
+        pytest.skip("NanumSquareRoundR.ttf not present")
+
+    # @repo/ 토큰을 직접 넘겨도 실제 Fonts 경로로 해석돼야 한다
+    resolved = font_path_from_overlay_override(
+        {"font_style": "etc", "font_path": "@repo/Fonts/NanumSquareRoundR.ttf"},
+        FONT_PATH,
+        {},
+    )
+    assert resolved == target_font
+
+    # 프로젝트 폴더 안 overlay_guidance.json에 저장된 @repo/ 경로도 로드 시 복원돼야 한다
+    (tmp_path / "project.json").write_text("{}", encoding="utf-8")
+    guidance_path = tmp_path / "work" / "json" / "001_overlay_guidance.json"
+    guidance_path.parent.mkdir(parents=True, exist_ok=True)
+    guidance_path.write_text(
+        json.dumps({"regions": {"1": {"font_style": "etc", "font_path": "@repo/Fonts/NanumSquareRoundR.ttf"}}}),
+        encoding="utf-8",
+    )
+    loaded = load_overlay_guidance(guidance_path)
+    assert Path(loaded["regions"]["1"]["font_path"]) == target_font

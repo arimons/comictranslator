@@ -213,3 +213,142 @@ def test_override_endpoint_persists_and_split_follows_it(tmp_path, monkeypatch):
     assert crops == [[0, 0, 400, 800], [400, 0, 800, 800]]
     assert client.post("/api/pages/override", json={"session_id": "book", "image_id": "001", "mode": "auto"}).json()["page"]["mode"] == "center_crop"
     assert client.post("/api/pages/override", json={"session_id": "book", "image_id": "001", "mode": "split"}).status_code == 400
+
+
+def test_gray_pillarbox_margin_auto_detection_and_in_editor_crop_preserves_work(tmp_path, monkeypatch):
+    from pipeline.manual_guidance import load_json, write_json
+    from pipeline.page_preparation import detect_uniform_margin_rect
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    src = tmp_path / "ext_001.jpg"
+    img = Image.new("RGB", (1200, 800), (52, 52, 52))
+    ImageDraw.Draw(img).rectangle((360, 0, 839, 799), fill=(220, 80, 110))
+    # 옅은 하단 워터마크 흉내(열 높이 2% 미만)
+    ImageDraw.Draw(img).rectangle((100, 770, 220, 782), fill=(120, 90, 70))
+    img.save(src, format="JPEG", quality=95)
+    orig_bytes = src.read_bytes()
+
+    detected = detect_uniform_margin_rect(src)
+    assert detected["has_margin"] is True
+    assert abs(detected["rect"][0] - 360) <= 2 and abs(detected["rect"][2] - 480) <= 4
+    assert page_plan(src)["mode"] == "center_crop"
+
+    data = app.ensure_session("vol4")
+    input_dir = app.session_dir("vol4") / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    link = input_dir / "001.jpg"
+    link.symlink_to(src)
+    data["images"] = [{
+        "id": "001", "name": "001.jpg", "input_path": str(link),
+        "input_storage": "upload",
+        "width": 1200, "height": 800, "wide_spread_candidate": True,
+    }]
+    app.save_session(data)
+
+    # 기존 작업 산출물(regions, manual_guidance, overlay_layout, restore patch, final)을 세팅한다.
+    base = app.session_dir("vol4")
+    write_json(base / "work" / "json" / "001_regions.json", {
+        "regions": [{"region_id": 1, "unboxed_rect": [420, 100, 180, 60], "mask_centroid": [510, 130]}],
+    })
+    write_json(base / "work" / "json" / "001_manual_guidance.json", {
+        "manual_regions": [{"id": "m1", "type": "unboxed", "unboxed_rect": [420, 100, 180, 60]}],
+    })
+    write_json(base / "work" / "json" / "001_overlay_layout.json", {
+        "regions": {"1": {"bbox": [420, 100, 180, 60], "draw": {"inner_rect": [420, 100, 180, 60], "block_y": 110.0, "lines": [{"text": "안녕", "x": 430.0, "y": 110.0}]}}},
+    })
+    final_path = base / "output" / "final" / "001_final.jpg"
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(final_path, format="JPEG", quality=95)
+    restore_dir = base / "work" / "restore" / "001"
+    (restore_dir / "patches").mkdir(parents=True, exist_ok=True)
+    img.save(restore_dir / "preview.png", format="PNG")
+    Image.new("RGB", (520, 200), (10, 200, 30)).save(restore_dir / "patches" / "p1_patch.png")
+    Image.new("L", (520, 200), 255).save(restore_dir / "patches" / "p1_mask.png")
+    # 크롭 경계보다 좌우로 20px씩 튀어나온 AI 패치도 안전하게 잘려야 한다.
+    write_json(restore_dir / "state.json", {
+        "patches": [{"id": "p1", "rect": [340, 500, 520, 200], "patch_png": "patches/p1_patch.png", "mask_png": "patches/p1_mask.png"}],
+    })
+
+    client = TestClient(app.create_app())
+    sug = client.post("/api/page/crop-suggest", json={"session_id": "vol4", "image_id": "001"})
+    assert sug.status_code == 200 and sug.json()["has_margin"] is True
+
+    res = client.post("/api/page/crop", json={"session_id": "vol4", "image_id": "001", "rect": [360, 0, 480, 800]})
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["new_size"] == [480, 800]
+    assert payload["image"]["width"] == 480 and payload["image"]["height"] == 800
+    assert payload["image"]["wide_spread_candidate"] is False
+    assert src.read_bytes() == orig_bytes  # 외부 원본은 무손상
+
+    # 좌표 시프트와 파생 이미지 크롭 검증
+    with Image.open(final_path) as final_img:
+        assert final_img.size == (480, 800)
+    with Image.open(restore_dir / "preview.png") as prev_img:
+        assert prev_img.size == (480, 800)
+    assert load_json(base / "work" / "json" / "001_regions.json")["regions"][0]["unboxed_rect"] == [60, 100, 180, 60]
+    assert load_json(base / "work" / "json" / "001_manual_guidance.json")["manual_regions"][0]["unboxed_rect"] == [60, 100, 180, 60]
+    layout_r1 = load_json(base / "work" / "json" / "001_overlay_layout.json")["regions"]["1"]
+    assert layout_r1["bbox"] == [60, 100, 180, 60]
+    assert layout_r1["draw"]["lines"][0]["x"] == 70.0
+    state = load_json(restore_dir / "state.json")
+    assert state["patches"][0]["rect"] == [0, 500, 480, 200]
+    with Image.open(restore_dir / "patches" / "p1_patch.png") as p_img:
+        assert p_img.size == (480, 200)
+
+
+def test_single_page_split_in_editor_splits_derived_spread_and_preserves_cv_and_work(tmp_path, monkeypatch):
+    from pipeline.manual_guidance import load_json, write_json
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    data = app.ensure_session("vol5")
+    base = app.session_dir("vol5")
+    input_dir = base / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    spread = input_dir / "002.png"
+    img = Image.new("RGB", (1200, 800), (20, 40, 200))
+    ImageDraw.Draw(img).rectangle((600, 0, 1199, 799), fill=(220, 50, 50))
+    img.save(spread, format="PNG")
+    data["images"] = [{
+        "id": "002", "name": "002.png", "input_path": str(spread),
+        "input_storage": "derived", "width": 1200, "height": 800,
+    }]
+    app.save_session(data)
+
+    # CV + regions + final 세팅
+    write_json(base / "work" / "json" / "002_cv.json", [
+        {"box_2d": [100, 100, 140, 200], "label": "왼쪽글자"},
+        {"box_2d": [100, 800, 140, 900], "label": "오른쪽글자"},
+    ])
+    write_json(base / "work" / "json" / "002_regions.json", {
+        "regions": [
+            {"region_id": 1, "unboxed_rect": [100, 100, 120, 40]},
+            {"region_id": 2, "unboxed_rect": [750, 100, 120, 40]},
+        ],
+    })
+    final_path = base / "output" / "final" / "002_final.jpg"
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(final_path, format="JPEG", quality=95)
+
+    client = TestClient(app.create_app())
+    res = client.post("/api/page/split", json={
+        "session_id": "vol5", "image_id": "002", "split_x": 600, "preserve_work": True,
+    })
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["created_ids"] == ["002_p01_R", "002_p02_L"]
+    assert payload["selected_id"] == "002_p01_R"
+    assert [i["id"] for i in payload["images"]] == ["002_p01_R", "002_p02_L"]
+
+    # 오른쪽/왼쪽 이미지 크기·색상 및 CV/regions 분리 검증
+    with Image.open(input_dir / "002_p01_R.png") as r_img:
+        assert r_img.size == (600, 800) and r_img.getpixel((10, 10)) == (220, 50, 50)
+    with Image.open(input_dir / "002_p02_L.png") as l_img:
+        assert l_img.size == (600, 800) and l_img.getpixel((10, 10)) == (20, 40, 200)
+    assert [row["label"] for row in load_json(base / "work" / "json" / "002_p01_R_cv.json")] == ["오른쪽글자"]
+    assert [row["label"] for row in load_json(base / "work" / "json" / "002_p02_L_cv.json")] == ["왼쪽글자"]
+    assert load_json(base / "work" / "json" / "002_p01_R_regions.json")["regions"][0]["unboxed_rect"] == [150, 100, 120, 40]
+    assert load_json(base / "work" / "json" / "002_p02_L_regions.json")["regions"][0]["unboxed_rect"] == [100, 100, 120, 40]
+    assert (base / "output" / "final" / "002_p01_R_final.jpg").is_file()
+    assert (base / "output" / "final" / "002_p02_L_final.jpg").is_file()
+    assert (base / "work" / "crop_backup" / "002.png").is_file()

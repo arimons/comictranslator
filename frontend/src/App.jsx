@@ -19,6 +19,9 @@ import GlossaryPanel from "./GlossaryPanel.jsx";
 import SpeakerPicker from "./SpeakerPicker.jsx";
 import DialogueList, { dialogueFilterMatches } from "./DialogueList.jsx";
 import FloatingPanel from "./FloatingPanel.jsx";
+import OcrJobsDrawer from "./OcrJobsDrawer.jsx";
+import TaskProgressModal from "./TaskProgressModal.jsx";
+import PageCropModal from "./PageCropModal.jsx";
 import { KEYMAP, eventMatches, entryInContext, entryVisibleOnPlatform, shortcutFor, shortcutById } from "./keymap.js";
 import {
   TOOL_LABELS,
@@ -134,14 +137,117 @@ export default function App() {
     const hash = workspaceStarted ? "#editor" : "#home";
     if (window.location.hash !== hash) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
   }, [workspaceStarted]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tool, setTool] = useState("select");
   const [maskBrushWidth, setMaskBrushWidth] = useState(12);
   const [dotsBusy, setDotsBusy] = useState(false);
   const dotsBusyRef = useRef(false);
   const dotsHistoryRef = useRef({ done: [], undone: [] });
   const [dotsDoneCount, setDotsDoneCount] = useState(0);
-  useEffect(() => { dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); }, [selectedId]);
+  const [dotsUndoneCount, setDotsUndoneCount] = useState(0);
+  const [sfxApplyPrompt, setSfxApplyPrompt] = useState(null);
+  useEffect(() => { dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); setDotsUndoneCount(0); setSfxApplyPrompt(null); }, [selectedId]);
+  const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
+  // 단일/선택 작업 실시간 진행 팝업(Schedule-Manager 회의록 진행 창 패턴). 닫아도 작업은 서버에서 계속된다.
+  const [taskProgress, setTaskProgress] = useState(null);
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  function handlePageCropped(result) {
+    if (Array.isArray(result?.images)) setImages(result.images);
+    if (result?.image) {
+      applyImageRecord(result.image);
+      if (selectedIdRef.current === result.image.id) {
+        const nextG = defaultGuidance(result.image);
+        currentGuidanceRef.current = nextG;
+        setGuidance(nextG);
+        resetGuidanceHistory();
+        setOverlayGuidance(defaultOverlayGuidance(result.image));
+        resetOverlayHistory();
+        setSelectedTg(null);
+        setSelectedGuidanceRegionId(null);
+        setSelectedRegionTracked(null);
+      }
+    }
+    const oldSz = result?.old_size ? `${result.old_size[0]}×${result.old_size[1]}` : "";
+    const newSz = result?.new_size ? `${result.new_size[0]}×${result.new_size[1]}` : "";
+    setStatus(oldSz && newSz ? `여백 자르기 완료 (${oldSz} → ${newSz}) · 기존 작업 좌표도 함께 보정했습니다.` : "여백 자르기 완료");
+  }
+  function handlePageSplit(result) {
+    if (Array.isArray(result?.images)) setImages(result.images);
+    if (result?.selected_id) {
+      setSelectedId(result.selected_id);
+      selectedIdRef.current = result.selected_id;
+    }
+    if (result?.image) {
+      applyImageRecord(result.image);
+      const nextG = defaultGuidance(result.image);
+      currentGuidanceRef.current = nextG;
+      setGuidance(nextG);
+      resetGuidanceHistory();
+      setOverlayGuidance(defaultOverlayGuidance(result.image));
+      resetOverlayHistory();
+      setSelectedTg(null);
+      setSelectedGuidanceRegionId(null);
+      setSelectedRegionTracked(null);
+    }
+    const ids = Array.isArray(result?.created_ids) ? result.created_ids.join(", ") : "";
+    setStatus(ids ? `두 쪽으로 분할 완료 (${ids})` : "두 쪽으로 분할 완료");
+  }
+  function startTaskProgress(config) {
+    setTaskProgress({
+      ...config,
+      running: true,
+      startedAt: Date.now(),
+      finishedAt: null,
+      error: "",
+      logs: config.logs || [],
+    });
+    setTaskModalOpen(true);
+  }
+  function pushTaskLog(line, nextStage = null) {
+    if (!line && !nextStage) return;
+    setTaskProgress((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        stage: nextStage || current.stage,
+        logs: line ? [...(current.logs || []), line].slice(-20) : current.logs,
+      };
+    });
+  }
+  function finishTaskProgress({ error = "", note = "", actionLabel = "", actionTargetId = "" } = {}) {
+    setTaskProgress((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        running: false,
+        finishedAt: Date.now(),
+        error,
+        note: note || current.note || "",
+        actionLabel: actionLabel || current.actionLabel || "",
+        actionTargetId: actionTargetId || current.actionTargetId || "",
+      };
+    });
+  }
+  const [jobsDrawerWide, setJobsDrawerWide] = useState(() => readStored("ct.jobsDrawerWide", false, (v) => typeof v === "boolean"));
+  function toggleJobsDrawerWide() {
+    setJobsDrawerWide((current) => {
+      writeStored("ct.jobsDrawerWide", !current);
+      return !current;
+    });
+  }
+  const [inspectorDocked, setInspectorDocked] = useState(() => readStored("ct.inspectorDocked", false, (v) => typeof v === "boolean"));
+  function toggleInspectorDocked() {
+    setInspectorDocked((current) => {
+      writeStored("ct.inspectorDocked", !current);
+      return !current;
+    });
+  }
+  const [wideViewport, setWideViewport] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1280 : true));
+  useEffect(() => {
+    const onResize = () => setWideViewport(window.innerWidth >= 1280);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [selectedTg, setSelectedTg] = useState(null);
   const [selectedGuidanceRegionId, setSelectedGuidanceRegionId] = useState(null);
   const [selectedRegionId, setSelectedRegionId] = useState(null);
@@ -177,12 +283,12 @@ export default function App() {
   // 좁은 창(영역 분석 1279px 이하, 글자 입히기 1400px 이하)에서 보조 창(비교 미리보기·원본)을 접어 캔버스에 자리를 준다.
   // 넓은 창에서는 CSS가 토글과 접힘을 무시하므로 레이아웃이 그대로다.
   const [secondaryPanes, setSecondaryPanes] = useState(() => readStored("ct.secondaryPanes", { compare: true, original: true }, (v) => v && typeof v === "object"));
-  // 글자 입히기 오른쪽 패널의 스타일 설정 접기. 대사 리스트가 이 탭의 주 작업이라 접으면 그 자리를 리스트가 쓴다.
-  // 접어도 스타일 숫자 키(1〜9)는 그대로 선택한 영역에 적용된다.
-  const [overlayStyleOpen, setOverlayStyleOpen] = useState(() => readStored("ct.overlayStyleOpen", true, (v) => typeof v === "boolean"));
+  // 글자 입히기 오른쪽 패널의 세부 스타일(색·외곽선·기본 글꼴) 접기.
+  // 9개 글자 스타일 그리드는 항상 한눈에 보이고, 세부 옵션만 접었다 펼쳐 대사 리스트 자리를 확보한다.
+  const [overlayStyleOpen, setOverlayStyleOpen] = useState(() => readStored("ct.overlayStyleDetailsOpen", false, (v) => typeof v === "boolean"));
   function toggleOverlayStyleOpen() {
     setOverlayStyleOpen((open) => {
-      writeStored("ct.overlayStyleOpen", !open);
+      writeStored("ct.overlayStyleDetailsOpen", !open);
       return !open;
     });
   }
@@ -272,6 +378,7 @@ export default function App() {
   const generationRecommended = selected?.analysis_route !== "standard" && (selected?.image_generation_recommendation?.priority === "recommended" || selected?.analysis_skip_reason === "cover_image_gen_redraw");
   // 처리 제외 페이지는 원본 그대로 출력하므로, 마스크·OCR 시트·최종 출력 모두 지우기 전 깨끗한 원본으로 보여 준다(분석 파일은 남겨 둔다).
   const pageExcluded = Boolean(selected?.processing_excluded);
+  const pageAiTranslated = !pageExcluded && isImageGenerationFallback(selected) && Boolean(selected?.final_url);
   const guidanceCompareTabs = [
     ["ai_erase", "AI 지움 후보", pageExcluded ? null : aiEraseCandidateUrl],
     ["generated", "생성 결과", pageExcluded ? null : latestGeneratedCandidate?.preview_url],
@@ -281,16 +388,15 @@ export default function App() {
     ["final", "최종 출력", pageExcluded ? selected?.input_url : selected?.final_url],
     ["sheet", "OCR 시트", pageExcluded ? selected?.input_url : selected?.indexed_sheet_url],
   ];
-  const preferredCompareMode = guidanceCompareMode === "auto" ? (aiEraseCandidateUrl ? "ai_erase" : latestGeneratedCandidate && generationRecommended ? "generated" : "masked") : guidanceCompareMode;
+  // AI 통번역으로 생성한 페이지는 다른 장을 다녀와도 기본 비교 미리보기에서 '최종 출력'을 우선 보여 준다.
+  const preferredCompareMode = guidanceCompareMode === "auto"
+    ? (aiEraseCandidateUrl ? "ai_erase" : pageAiTranslated ? "final" : latestGeneratedCandidate && generationRecommended ? "generated" : "masked")
+    : guidanceCompareMode;
   const guidanceCompareTab = guidanceCompareTabs.find(([id, _label, url]) => id === preferredCompareMode && url) || guidanceCompareTabs.find(([_id, _label, url]) => url) || guidanceCompareTabs[0];
   const effectiveGuidanceCompareMode = guidanceCompareTab?.[0] || guidanceCompareMode;
   const guidanceCompareUrl = guidanceCompareTab?.[2] || (pageExcluded ? null : selected?.masked_url) || selected?.input_url || null;
   useEffect(() => { setGuidanceCompareMode("auto"); setClearOutputsConfirm(false); }, [selectedKey]);
   const selectedToolLabel = TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool;
-  const disabledCount = guidance.disabled_tg_ids?.length || 0;
-  const splitCount = guidance.tg_splits?.length || 0;
-  const textBasedGuideCount = (guidance.manual_regions || []).filter((item) => regionProcessingBasis(item) === TEXT_BASED).length;
-  const suppressedCount = guidance.suppressed_regions?.length || 0;
   const overlayRegions = overlayControlItems(selected, overlayGuidance);
   // 수동값 키는 영역 참조라 화면에는 현재 R 번호 라벨로 바꿔 보여 준다.
   const overlayKeyLabel = (key) => {
@@ -381,10 +487,6 @@ export default function App() {
   // 이미지 생성(export)은 서버에서 오래 돈다. 전체를 막지 않고 생성 중인 페이지만 막는다.
   const anyBusy = routeBusy || Object.entries(busyTasks).some(([kind, value]) => value && kind !== "export") || selectedInBackgroundOcr || selectedInImageGen;
   const currentIndex = selected ? Math.max(0, images.findIndex((img) => img.id === selected.id)) : -1;
-  const needsAttentionImages = images.filter((img) => {
-    // 분석 전·대상 아님은 할 일이 남은 것이지 문제가 아니다. 실제로 실패한 페이지만 센다.
-    return imageStatuses[img.id]?.status === "failed" || img.ocr_status?.status === "failed";
-  });
   const ocrReadyImages = images.filter((img) => {
     const state = ocrStateForImage(img);
     return !img.processing_excluded && state === "idle" && Boolean(img.indexed_sheet_url) && !img.final_url;
@@ -760,12 +862,17 @@ export default function App() {
       const translation = String(override.text_override ?? baseRegionText(selected, region) ?? "").trim();
       const original = String(regionCluster(selected, region)?.text || "").trim();
       const saved = dialogueReview[`${selected.id}|${rid}`];
+      const manualSize = Number(override.font_size);
+      const fontSizeManual = Number.isFinite(manualSize) && manualSize > 0;
+      const fontSize = fontSizeManual ? Math.round(manualSize) : overlayItemFontSize(region);
       const warnings = [];
       if (!translation) warnings.push("빈 번역");
       return {
         rid,
         region,
         label: overlayItemLabel(region),
+        fontSize,
+        fontSizeManual,
         original,
         translation,
         warnings,
@@ -896,6 +1003,14 @@ export default function App() {
     if (!size) return;
     updateOverlayStyle({ font_size: size }, "size");
     if (isGroupSelection) setStatus(`${groupKeys.length}개 font size ${size}로 통일`);
+  }
+
+  function matchAllOverlayFontSize(sizeValue) {
+    const size = normalizedFontSize(sizeValue);
+    if (!size || !overlayRegions.length) return;
+    const allKeys = overlayRegions.map((region) => overlayItemKey(region));
+    updateOverlayRegions(allKeys, { font_size: size }, "match_all_size");
+    setStatus(`이 페이지 ${allKeys.length}개 박스 글자 크기를 ${size}px로 맞췄습니다`);
   }
 
   function moveSelectedSafeRect(dx, dy) {
@@ -1211,6 +1326,9 @@ export default function App() {
       setActiveTab(tab);
       setStatus(`Tab ${WORKFLOW_TABS.find(([id]) => id === tab)?.[1] || tab}`);
     },
+    "drawer.jobs": () => {
+      setJobsDrawerOpen((open) => !open);
+    },
     "page.prev": () => selectPageByStep(-1),
     "page.next": () => selectPageByStep(1),
     tool: (_event, nextTool) => {
@@ -1326,6 +1444,14 @@ export default function App() {
 
   function handleShortcutKeyDown(event) {
     if (event.target?.closest?.("[role='dialog']")) return;
+    if (jobsDrawerOpen) {
+      if (event.code === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setJobsDrawerOpen(false);
+      }
+      return;
+    }
     // 화자 목록 팝업이 열려 있으면 포커스가 밖에 있어도 캔버스 단축키를 쓰지 않는다.
     if (speakerPickerOpen) {
       if (event.code === "Escape") setSpeakerPickerOpen(false);
@@ -1453,7 +1579,7 @@ export default function App() {
   // 서버 재시작·새로고침 뒤 보던 프로젝트로 돌아가기, 마지막으로 보던 페이지 기억. 세 effect는 이 자리에서 돈다.
   const { reloadAfterServerRestart, forgetOpenWorkspace } = useWorkspaceResume({
     workspaceStarted, sessionId, selectedId, images, activeTab, selectedIdRef,
-    setSelectedId, setActiveTab, setStatus, openSessionForSetup, openRecentSession,
+    setSelectedId, setActiveTab, setJobsDrawerOpen, setStatus, openSessionForSetup, openRecentSession,
   });
 
   // 기억해 둔 프로젝트가 지워졌거나 다른 기기에 있으면(서버 404) 기억을 지우고 안내와 함께 홈으로 간다.
@@ -1736,6 +1862,7 @@ export default function App() {
         currentGuidanceRef.current = next;
         setGuidance(next);
         resetGuidanceHistory();
+        setSfxApplyPrompt(null);
         // 지우기 보정(M)은 여러 번 칠할 수 있게 유지하다가, 적용으로 마스크 영역을 확정하면 선택 도구로 돌아간다.
         setTool((current) => (current === "mask" ? "select" : current));
       }
@@ -1766,32 +1893,58 @@ export default function App() {
 
   async function runFinal(force = false) {
     if (!selected || !pageDetailReady()) return;
+    if (taskLocksRef.current.has("ocr")) {
+      setStatus("번역 작업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
+      return;
+    }
     const requestSid = sessionId;
     const requestImageId = selected.id;
+    const requestImageName = selected.name || selected.id;
     const requestVersion = overlayEditVersionRef.current;
-    await runTask("ocr", "OCR/Overlay", async () => {
-      const result = await api("/api/run-final", {
-        method: "POST",
-        body: JSON.stringify({
-          session_id: requestSid,
-          image_id: requestImageId,
-          extra_prompt: extraPrompt,
-          font_path: fontPath,
-          overlay_guidance: overlayGuidancePayload(overlayGuidance),
-          // 편집기는 전체 상태를 보내므로 병합하지 않고 교체한다(지운 값이 되살아나지 않게).
-          replace: true,
-          force,
-          ocr_model: ocrModelForRequest(),
-        }),
-      });
-      if (sessionIdRef.current !== requestSid) return { logs: `최종 렌더 완료\nFinal: ${result.image.final_jpg}` };
-      applyImageRecord(result.image);
-      // 같은 페이지에 머물러 있고 요청 이후 overlay 편집이 없을 때만 서버 값으로 교체한다.
-      if (selectedIdRef.current === requestImageId && overlayEditVersionRef.current === requestVersion) {
-        setOverlayGuidance(defaultOverlayGuidance(result.image));
-      }
-      return { logs: `최종 렌더 완료\nFinal: ${result.image.final_jpg}` };
+    const modelLabel = (ocrModels.find((m) => m.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델").replace(/\s*\(.*\)$/, "");
+    startTaskProgress({
+      kind: "ocr",
+      title: force ? `페이지 다시 번역 · ${requestImageName}` : `페이지 번역 · ${requestImageName}`,
+      subtitle: `${ROUTE_NAMES[ocrProvider] || "OpenAI"} · ${modelLabel}`,
+      stage: "ocr",
+      steps: [
+        { id: "prepare", label: "영역·화자·번역 메모 준비" },
+        { id: "ocr", label: "OCR·번역 모델 호출" },
+        { id: "render", label: "글자 입히기 최종 렌더" },
+      ],
+      logs: ["서버로 OCR·번역 요청을 보냈습니다…"],
     });
+    let taskError = "";
+    try {
+      await runTask("ocr", "OCR/Overlay", async () => {
+        const result = await api("/api/run-final", {
+          method: "POST",
+          body: JSON.stringify({
+            session_id: requestSid,
+            image_id: requestImageId,
+            extra_prompt: extraPrompt,
+            font_path: fontPath,
+            overlay_guidance: overlayGuidancePayload(overlayGuidance),
+            // 편집기는 전체 상태를 보내므로 병합하지 않고 교체한다(지운 값이 되살아나지 않게).
+            replace: true,
+            force,
+            ocr_model: ocrModelForRequest(),
+          }),
+        });
+        pushTaskLog("글자 입히기 최종 렌더 완료", "render");
+        if (sessionIdRef.current !== requestSid) return { logs: `최종 렌더 완료\nFinal: ${result.image.final_jpg}` };
+        applyImageRecord(result.image);
+        // 같은 페이지에 머물러 있고 요청 이후 overlay 편집이 없을 때만 서버 값으로 교체한다.
+        if (selectedIdRef.current === requestImageId && overlayEditVersionRef.current === requestVersion) {
+          setOverlayGuidance(defaultOverlayGuidance(result.image));
+        }
+        return { logs: `최종 렌더 완료\nFinal: ${result.image.final_jpg}` };
+      }, { rethrow: true });
+    } catch (err) {
+      taskError = String(err?.message || err);
+    } finally {
+      finishTaskProgress({ error: taskError, note: taskError ? "" : "번역과 글자 입히기가 완료되었습니다." });
+    }
   }
 
   // 미완료 페이지 일괄 실행. 여러 장이면 장수와 비용을 한 번 확인받는다.
@@ -1803,10 +1956,35 @@ export default function App() {
   }
 
   async function runFinalStream(target = "all", force = false) {
-    const targetImage = target === "all" ? null : images.find((img) => img.id === target) || selected;
-    if (target !== "all" && !targetImage) return;
+    const targetImage = target === "all" || target === "failed" ? null : images.find((img) => img.id === target) || selected;
+    if (target !== "all" && target !== "failed" && !targetImage) return;
+    if (taskLocksRef.current.has("ocr")) {
+      setStatus("번역 작업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
+      return;
+    }
     const requestSid = sessionId;
     const startSelectedId = selectedIdRef.current;
+    const modelLabel = (ocrModels.find((m) => m.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델").replace(/\s*\(.*\)$/, "");
+    const titleLabel = target === "all"
+      ? `미완료 페이지 일괄 번역 (${ocrReadyImages.length}장)`
+      : target === "failed"
+        ? `실패 페이지 재시도 (${ocrNeedsAttentionImages.length}장)`
+        : `${force ? "이 페이지 다시 번역" : "이 페이지 번역"} · ${targetImage?.name || target}`;
+    startTaskProgress({
+      kind: "ocr",
+      title: titleLabel,
+      subtitle: `${ROUTE_NAMES[ocrProvider] || "OpenAI"} · ${modelLabel}`,
+      stage: "prepare",
+      steps: [
+        { id: "prepare", label: "영역·화자·번역 메모 준비" },
+        { id: "ocr", label: "OCR·번역 모델 호출" },
+        { id: "render", label: "글자 입히기 최종 렌더" },
+      ],
+      logs: ["작업을 시작합니다…"],
+    });
+    let streamError = "";
+    let partialFailed = false;
+    try {
     await runTask("ocr", target === "all" ? "전체 OCR/번역" : "현재 이미지 OCR/번역", async () => {
       const logLines = [];
       setOcrLog("");
@@ -1822,6 +2000,10 @@ export default function App() {
         logLines.push(message);
         setOcrLog(logLines.join("\n"));
         setStatus(logLines.join("\n"));
+        const lower = String(message || "").toLowerCase();
+        const nextStage = lower.includes("overlay") || lower.includes("렌더") ? "render"
+          : lower.includes("ocr") || lower.includes("번역") ? "ocr" : null;
+        pushTaskLog(message, nextStage);
       };
       await apiStream(
         "/api/run-final-stream",
@@ -1856,23 +2038,31 @@ export default function App() {
               }));
             }
           }
-          if (event.type === "final_error") appendLog(event.message);
+          if (event.type === "final_error") {
+            partialFailed = true;
+            appendLog(event.message);
+          }
           if (event.type === "image_status") {
             setImageStatuses((current) => ({
               ...current,
               [event.image_id]: { phase: "ocr", status: event.status, detail: event.detail || "" },
             }));
+            if (event.status === "running") pushTaskLog(null, "ocr");
             if (event.image) {
               applyImageRecord(event.image);
             }
           }
           if (event.type === "error") {
             appendLog(event.message);
+            streamError = String(event.message || "OCR/번역 오류");
             throw new Error(event.message);
           }
           if (event.type === "complete") {
             setImages(event.images || []);
-            if (!event.ok) appendLog("일부 이미지 OCR/번역 실패");
+            if (!event.ok) {
+              partialFailed = true;
+              appendLog("일부 이미지 OCR/번역 실패");
+            }
             appendLog(`${(event.images || []).length}개 이미지 상태 갱신`);
           }
         },
@@ -1883,7 +2073,17 @@ export default function App() {
         selectedIdRef.current = targetImage.id;
       }
       return { logs: logLines.join("\n") };
-    });
+    }, { rethrow: true });
+    } catch (err) {
+      streamError = streamError || String(err?.message || err);
+    } finally {
+      finishTaskProgress({
+        error: streamError || (partialFailed ? "일부 페이지 번역에 실패했습니다. ‘번역·작업’ 드로어에서 재시도할 수 있습니다." : ""),
+        note: streamError || partialFailed ? "" : "번역과 글자 입히기가 완료되었습니다.",
+        actionLabel: !streamError && !partialFailed && targetImage?.id ? "최종 출력 보기" : "",
+        actionTargetId: targetImage?.id || "",
+      });
+    }
   }
 
   // 확인한 페이지만 모아 OCR·번역을 백그라운드로 돌린다. 작업 잠금(busyTasks)을 쓰지 않아 다른 페이지는 계속 편집할 수 있다.
@@ -2037,6 +2237,40 @@ export default function App() {
     setStatus("작업 결과 zip 다운로드를 시작했습니다.");
   }
 
+  async function renumberSessionFiles() {
+    if (!sessionId || !images.length || anyBusy) return;
+    const needsRenumber = images.some((img, idx) => img.id !== String(idx + 1).padStart(5, "0"));
+    if (!needsRenumber) {
+      setStatus("모든 페이지 파일명이 이미 00001부터 순서대로 정리되어 있습니다.");
+      return;
+    }
+    if (!await askConfirm({
+      title: "파일명 순번 정리 (00001…)",
+      message: `현재 프로젝트의 ${images.length}장 페이지 파일명과 연관 작업 파일(JSON·마스크·복원 패치·최종 이미지)을 현재 순서대로 00001부터 5자리 숫자로 통일합니다. 외부 원본 파일과 원래 확장자는 그대로 유지됩니다.`,
+      confirmLabel: "순번 정리 실행",
+    })) return;
+    const requestSid = sessionId;
+    const prevIndex = Math.max(0, images.findIndex((img) => img.id === selectedIdRef.current));
+    await runTask("input", "파일명 순번 정리", async () => {
+      const result = await api("/api/session/renumber", {
+        method: "POST",
+        body: JSON.stringify({ session_id: requestSid, digits: 5 }),
+      });
+      if (sessionIdRef.current !== requestSid) return { logs: "순번 정리 완료" };
+      const nextImages = result.images || [];
+      setImages(nextImages);
+      setExportGenerateIds([]);
+      setExportFocusedId("");
+      const nextTarget = nextImages[Math.min(prevIndex, Math.max(0, nextImages.length - 1))];
+      if (nextTarget) {
+        setSelectedId(nextTarget.id);
+        selectedIdRef.current = nextTarget.id;
+        setPageDetail(null);
+      }
+      return { logs: `순번 정리 완료 (${result.renamed_pages || 0}장 변경 · 파일 ${result.moved_files || 0}개 이동)` };
+    });
+  }
+
   async function generateMissingFinals(options = {}) {
     if (!sessionId) {
       setStatus("세션이 없어 이미지 생성을 시작할 수 없습니다.");
@@ -2058,7 +2292,30 @@ export default function App() {
     const genModel = exportImageModel || "gpt-image-2.5-sunburst";
     const genNames = targetIds.map((id) => images.find((img) => img.id === id)?.name || id);
     setImageGen({ running: true, ids: targetIds, names: genNames, model: genModel, logs: ["요청 보냄 · 모델 응답 대기"], startedAt: Date.now(), finishedAt: null, generated: 0, failed: 0 });
-    const genLog = (line) => setImageGen((current) => current ? { ...current, logs: [...current.logs, line].slice(-20) } : current);
+    startTaskProgress({
+      kind: "image_gen",
+      title: `AI로 통번역 · ${genNames.length === 1 ? genNames[0] : `${genNames.length}장`}`,
+      subtitle: genModel,
+      stage: exportAnalyzeFirst ? "guide" : "generate",
+      steps: [
+        ...(exportAnalyzeFirst ? [{ id: "guide", label: "번역·레이아웃 가이드 추출" }] : []),
+        { id: "generate", label: "이미지 모델로 페이지 다시 그리기" },
+        { id: "register", label: "결과 등록 및 화면 갱신" },
+      ],
+      logs: ["요청 보냄 · 모델 응답 대기"],
+    });
+    const genLog = (line) => {
+      setImageGen((current) => current ? { ...current, logs: [...current.logs, line].slice(-20) } : current);
+      const lower = String(line || "").toLowerCase();
+      const stage = lower.includes("완료") || lower.includes("등록") ? "register"
+        : lower.includes("생성") || lower.includes("편집") || lower.includes("redraw") || lower.includes("image") ? "generate"
+        : lower.includes("가이드") || lower.includes("분석") ? "guide" : null;
+      pushTaskLog(line, stage);
+    };
+    let genError = "";
+    let lastGeneratedId = "";
+    let finalGeneratedCount = 0;
+    let finalFailedCount = 0;
     try {
     await runTask("export", "Missing final 이미지 생성", async () => {
       let latestImages = images;
@@ -2093,28 +2350,48 @@ export default function App() {
         }
         if (event.type === "error") {
           failedCount += 1;
-          appendLog(`ERROR ${event.message || "이미지 생성 실패"}`);
-          genLog(`실패: ${event.message || "이미지 생성 실패"}`);
-          setStatus(event.message || "이미지 생성 실패");
+          finalFailedCount = failedCount;
+          genError = event.message || "이미지 생성 실패";
+          appendLog(`ERROR ${genError}`);
+          genLog(`실패: ${genError}`);
+          setStatus(genError);
           return;
         }
         if (event.type === "complete") {
           latestImages = event.images || latestImages;
           generatedCount = event.generated?.length || 0;
           failedCount = event.failed?.length || failedCount;
-          if (event.generated?.length) setExportFocusedId(event.generated[event.generated.length - 1]);
+          finalGeneratedCount = generatedCount;
+          finalFailedCount = failedCount;
+          if (event.generated?.length) {
+            lastGeneratedId = event.generated[event.generated.length - 1];
+            setExportFocusedId(lastGeneratedId);
+          }
           appendLog(`완료. 생성 ${generatedCount}개, 실패 ${failedCount}개`);
+          pushTaskLog(`완료 · 생성 ${generatedCount}개${failedCount ? `, 실패 ${failedCount}개` : ""}`, "register");
         }
       });
       if (sessionIdRef.current === requestSid) {
         setImages(latestImages || []);
         setExportGenerateIds([]);
+        if (generatedCount > 0 && targetIds.includes(selectedIdRef.current)) {
+          setGuidanceCompareMode("final");
+          reloadSelectedPage();
+        }
       }
       setImageGen((current) => current ? { ...current, generated: generatedCount, failed: failedCount } : current);
       return { logs: `이미지 생성 완료. 생성 ${generatedCount}개, 실패 ${failedCount}개` };
-    });
+    }, { rethrow: true });
+    } catch (err) {
+      genError = genError || String(err?.message || err);
     } finally {
       setImageGen((current) => current ? { ...current, running: false, finishedAt: Date.now() } : current);
+      finishTaskProgress({
+        error: genError || (finalFailedCount && !finalGeneratedCount ? `이미지 생성 실패 (${finalFailedCount}건)` : ""),
+        note: finalGeneratedCount ? `통번역 결과 ${finalGeneratedCount}장이 반영되었습니다.` : "",
+        actionLabel: finalGeneratedCount && lastGeneratedId ? "결과 보기" : "",
+        actionTargetId: lastGeneratedId,
+      });
     }
   }
 
@@ -2339,6 +2616,7 @@ export default function App() {
       const id = await postDotFill(shape);
       dotsHistoryRef.current = { done: [...dotsHistoryRef.current.done, { id, shape }], undone: [] };
       setDotsDoneCount(dotsHistoryRef.current.done.length);
+      setDotsUndoneCount(0);
       setStatus("주변 도트로 채웠습니다. 왼쪽 마스크 미리보기에 반영됐습니다 (Ctrl+Z로 되돌리기).");
     });
   }
@@ -2351,6 +2629,7 @@ export default function App() {
       const { done, undone } = dotsHistoryRef.current;
       dotsHistoryRef.current = { done: done.slice(0, -1), undone: [...undone, last.shape] };
       setDotsDoneCount(dotsHistoryRef.current.done.length);
+      setDotsUndoneCount(dotsHistoryRef.current.undone.length);
       setStatus("방금 채운 곳을 되돌렸습니다.");
     });
   }
@@ -2363,6 +2642,7 @@ export default function App() {
       const { done, undone } = dotsHistoryRef.current;
       dotsHistoryRef.current = { done: [...done, { id, shape }], undone: undone.slice(0, -1) };
       setDotsDoneCount(dotsHistoryRef.current.done.length);
+      setDotsUndoneCount(dotsHistoryRef.current.undone.length);
       setStatus("주변 채우기를 다시 실행했습니다.");
     });
   }
@@ -2403,6 +2683,7 @@ export default function App() {
       return next;
     }, `효과음 ${items.length}개 추가`);
     const reads = items.map((item) => item.text).filter(Boolean).join(", ");
+    setSfxApplyPrompt({ count: items.length, reads });
     setStatus(`효과음 ${items.length}개${reads ? `(${reads})` : ""}를 텍스트 기반 영역으로 추가했습니다. 변경사항 적용(${shortcutById("guidance.apply")})으로 반영하고, 박스가 작으면 크기를 조절하세요.`);
   }
 
@@ -2412,16 +2693,31 @@ export default function App() {
     const modelLabel = ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델";
     if (!await askConfirm({ title: "효과음 찾기", message: `이 페이지 이미지를 ${modelLabel}에 보내 그림 위의 효과음 위치를 찾습니다(쪽당 1회 호출, 비용은 센트 미만). 찾은 위치는 텍스트 기반 영역으로 추가되며 변경사항 적용을 눌러야 반영됩니다. 박스가 효과음 일부만 감싸면 크기를 조절하세요.`, confirmLabel: "효과음 찾기" })) return;
     setStatus("효과음을 찾는 중…");
+    startTaskProgress({
+      kind: "sfx",
+      title: `효과음 찾기 · ${selected.name || selected.id}`,
+      subtitle: modelLabel.replace(/\s*\(.*\)$/, ""),
+      stage: "locate",
+      steps: [
+        { id: "locate", label: "비전 모델로 효과음 위치 탐색 및 정밀 다듬기" },
+        { id: "apply", label: "텍스트 기반 영역 후보 추가" },
+      ],
+      logs: ["페이지 이미지를 모델로 보냈습니다…"],
+    });
     try {
       const result = await api("/api/sfx/locate", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id, ocr_model: effectiveOcrModel || null }) });
       const items = result.items || [];
       if (!items.length) {
         setStatus("새로 찾은 효과음이 없습니다. 있다면 U 도구로 직접 지정하세요.");
+        finishTaskProgress({ note: "새로 찾은 효과음이 없습니다. 필요하면 U 도구로 직접 지정하세요." });
         return;
       }
+      pushTaskLog(`효과음 ${items.length}개 후보를 찾았습니다.`, "apply");
       addSfxRegions(items);
+      finishTaskProgress({ note: `효과음 ${items.length}개 후보를 가이드에 추가했습니다. 변경사항 적용(${shortcutById("guidance.apply")})으로 반영하세요.` });
     } catch (err) {
       setStatus(`효과음 찾기 실패: ${err.message}`);
+      finishTaskProgress({ error: `효과음 찾기 실패: ${err.message}` });
     }
   }
 
@@ -2538,8 +2834,93 @@ export default function App() {
     /><DialogHost /></>;
   }
 
+  const guidanceDocked = activeTab === "guidance" && inspectorDocked && wideViewport;
+  const prefetchingName = prefetchingId ? (images.find((img) => img.id === prefetchingId)?.name || prefetchingId) : "";
+  const jobsActive = Boolean(ocrBusy || bgOcr.running || prefetchingId || imageGen?.running);
+  const jobsChipLabel = bgOcr.running
+    ? `번역 중 ${bgOcr.done}/${bgOcr.total}`
+    : ocrBusy
+      ? "번역 실행 중"
+      : imageGen?.running
+        ? "이미지 생성 중"
+        : ocrNeedsAttentionImages.length > 0
+          ? `번역·작업 · 실패 ${ocrNeedsAttentionImages.length}`
+          : ocrReadyImages.length > 0
+            ? `번역·작업 · 대기 ${ocrReadyImages.length}`
+            : prefetchingId
+              ? "번역·작업 · 미리 분석"
+              : "번역·작업";
+  const jobsChipTone = jobsActive ? "running" : ocrNeedsAttentionImages.length > 0 ? "attention" : "";
+
+  const aiEraseNode = (
+    <AiErasePanel
+      sessionId={sessionId}
+      page={selected?.detail_loaded ? selected : null}
+      region={aiEraseTarget === "region" && selectedGuidanceRegion ? { id: regionId(selectedGuidanceRegion) } : null}
+      disabled={anyBusy || selected?.processing_excluded}
+      onCandidate={handleAiEraseCandidate}
+      onApplied={reloadSelectedPage}
+      onPatches={setAiPatches}
+      onSfxFound={addSfxRegions}
+      setStatus={setStatus}
+      ocrModel={effectiveOcrModel}
+      imageModel={ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai}
+      confirmOpen={aiEraseConfirmOpen}
+      onConfirmClose={() => setAiEraseConfirmOpen(false)}
+      onRequestConfirm={() => setAiEraseConfirmOpen(true)}
+    />
+  );
+
+  const guidanceInspectorBody = (selectedGuidanceRegion || selectedTg != null) ? (
+    <div className="inspector">
+      {selectedIsTextBased ? <div className="inspector-row">
+        <span className="inspector-label">지우기</span>
+        <div className="segmented" role="radiogroup" aria-label="지우기 방식">
+          {ERASE_OPTIONS.map(({ value, label, hint }) => {
+            const active = value === "ai" ? Boolean(regionAiPatch) : !regionAiPatch && effectiveEngine === value;
+            return (
+              <button key={label} role="radio" aria-checked={active} className={active ? "active" : ""} disabled={anyBusy} onClick={() => chooseRegionErase(value)}
+                title={hint}>{label}{value === "ai" ? TOKEN_TAG : null}</button>
+            );
+          })}
+        </div>
+        {regionAiPatch ? <small className="inspector-pending">AI로 지운 배경 적용됨 · 다른 방식을 고르면 해제됩니다</small>
+          : enginePending !== engineSaved ? <small className="inspector-pending">변경사항 적용 시 반영</small> : null}
+      </div> : null}
+      <div className="inspector-row">
+        <span className="inspector-label">원문 <small>CV</small></span>
+        <textarea aria-label="선택 영역 CV 텍스트" readOnly value={selectedCvText} placeholder="연결된 CV 텍스트가 없습니다." rows={3} />
+      </div>
+      {selectedGuidanceRegion ? <div className="inspector-row">
+        <span className="inspector-label">화자 <strong>{speakerLabels[regionId(selectedGuidanceRegion)] || "미지정"}</strong></span>
+        {speakerCharacters.length ? <div className="speaker-keys">
+          {speakerCharacters.map((row, index) => (
+            <button key={row.id} onClick={() => assignSpeaker(index + 1)} title={row.speech || row.personality || ""}>
+              <kbd>{index + 1}</kbd>{row.name}{row.protagonist ? " ★" : ""}
+            </button>
+          ))}
+          {allSpeakerCharacters.length > 0 ? <button onClick={() => assignSpeaker(9)}><kbd>9</kbd>기타{allSpeakerCharacters.length > 8 ? ` (${allSpeakerCharacters.length - 8})` : ""}…</button> : null}
+          <button onClick={() => assignSpeaker("narration")}><kbd>N</kbd>내레이션</button>
+          <button onClick={() => assignSpeaker(0)}><kbd>0</kbd>해제</button>
+        </div> : <p className="hint">상단 작품 메모에 인물을 추가하면 숫자키로 화자를 지정할 수 있습니다.</p>}
+      </div> : <p className="hint">TG만 선택했습니다. 화자는 R(처리 영역)을 선택해 지정합니다. 같은 곳을 한 번 더 클릭하면 R이 선택됩니다.</p>}
+      {selectedGuidanceRegion ? <div className="inspector-row">
+        <label className="inspector-label" htmlFor="region-context-input">번역 메모 <small>이 영역 번역에만 · 선택</small></label>
+        <textarea id="region-context-input" rows={2} maxLength={500} value={regionContextValue}
+          placeholder="예: 비꼬는 말투 / 앞 칸 대사에 대한 대답 / 효과음이라 짧게"
+          onChange={(event) => setContextDraft(event.target.value)}
+          onBlur={saveRegionContext}
+          onKeyDown={(event) => { if (event.key === "Escape") { setContextDraft(null); event.currentTarget.blur(); } }} />
+        <small className="inspector-note">{contextDraft != null && contextDraft.trim() !== savedRegionContext ? "칸을 벗어나면 저장" : savedRegionContext ? "저장됨 · 다음 번역 때 반영" : "작품 메모·화자와 함께 번역 가이드로 들어갑니다"}</small>
+      </div> : null}
+      <div className="inspector-actions">
+        <button onClick={() => editorCanvasRef.current?.excludeSelection()} disabled={anyBusy} title={`선택한 ${selectedGuidanceRegion ? "R" : "TG"}을 처리에서 제외 (${shortcutById("guidance.tg.delete")})`}>{selectedGuidanceRegion ? "이 영역 제외" : "이 TG 제외"} <kbd>{shortcutById("guidance.tg.delete")}</kbd></button>
+      </div>
+    </div>
+  ) : null;
+
   return (
-    <div className={`app workspace-mode ${toolsOpen ? "" : "tools-collapsed"} ${activeTab === "overlay" ? "overlay-mode" : ""} ${activeTab === "ocr" ? "ocr-mode" : ""} ${activeTab === "export" ? "export-mode" : ""} ${activeTab === "guidance" ? "guidance-mode" : ""}`}>
+    <div className={`app workspace-mode ${toolsOpen ? "" : "tools-collapsed"} ${activeTab === "overlay" ? "overlay-mode" : ""} ${activeTab === "export" ? "export-mode" : ""} ${activeTab === "guidance" ? "guidance-mode" : ""} ${guidanceDocked ? "guidance-docked" : ""}`}>
       <header className="workspace-global-topbar">
         <div className="workspace-brand-group"><button className="workspace-brand" type="button" onClick={returnToStartPage} title="홈으로 돌아가기">Comic Translator Studio</button><ServerStatus onRestarted={reloadAfterServerRestart} /></div>
         <div className="project-identity">
@@ -2568,14 +2949,43 @@ export default function App() {
           </select>
         </label>
         </div>
-        <nav className="workflow-tabs top-workflow-tabs">
-          {WORKFLOW_TABS.map(([id, label]) => (
-            <button key={id} className={activeTab === id ? "active" : ""} onClick={() => setActiveTab(id)} title={`${label} (${shortcutById(`tab.${id}`)})`}>
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="file-navigator top-file-nav">
+        <div className="topbar-mode-cluster">
+          <nav className="workflow-tabs top-workflow-tabs">
+            {WORKFLOW_TABS.map(([id, label]) => (
+              <button key={id} className={activeTab === id ? "active" : ""} onClick={() => setActiveTab(id)} title={`${label} (${shortcutById(`tab.${id}`)})`}>
+                {label}
+              </button>
+            ))}
+          </nav>
+          <button
+            type="button"
+            className={`jobs-drawer-trigger ${jobsChipTone}${jobsDrawerOpen ? " active" : ""}`}
+            onClick={() => setJobsDrawerOpen((open) => !open)}
+            aria-expanded={jobsDrawerOpen}
+            title={`번역·작업 드로어 열기/닫기 (${shortcutById("drawer.jobs")})`}
+          >
+            <i className="jobs-dot" aria-hidden="true" />
+            <span>{jobsChipLabel}</span>
+          </button>
+          {taskProgress?.running && !taskModalOpen ? (
+            <button
+              type="button"
+              className="task-reopen-pill"
+              onClick={() => setTaskModalOpen(true)}
+              title="백그라운드에서 진행 중인 작업의 진행 팝업을 다시 엽니다"
+            >진행 보기</button>
+          ) : null}
+        </div>
+        <div className={`file-navigator top-file-nav${selected?.processing_excluded ? " has-excluded-pill" : ""}`}>
+          {selected?.processing_excluded ? (
+            <button
+              type="button"
+              className="page-excluded-pill"
+              disabled={anyBusy}
+              onClick={togglePageProcessing}
+              title="이 페이지는 처리 제외 상태(원본 그대로 출력)입니다. 클릭하면 처리 대상으로 복원합니다."
+            >제외됨</button>
+          ) : null}
           <PageJump key={selected?.id || "none"} current={currentIndex + 1} total={images.length} disabled={!images.length} onGo={(number) => selectImageByIndex(number - 1)} />
           <button onClick={() => selectImageByIndex(currentIndex - 1)} disabled={currentIndex <= 0}>‹</button>
           <select value={selected?.id || ""} onChange={(event) => selectImage(images.find((img) => img.id === event.target.value))}>
@@ -2586,102 +2996,6 @@ export default function App() {
           {sourceLinksControl}
         </div>
       </header>
-      <aside className={`sidebar ${sidebarOpen ? "open" : "collapsed"}`}>
-        <div className="brand">
-          {sidebarOpen ? <h1>Comic Review</h1> : <span className="side-label">Review</span>}
-          <button className="icon-button" onClick={() => setSidebarOpen(!sidebarOpen)} title={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}>
-            {sidebarOpen ? "‹" : "›"}
-          </button>
-        </div>
-
-        {sidebarOpen ? <>
-        <div className="section">
-          <h2>Input</h2>
-          <div className="field">
-            <label>로컬 폴더 경로</label>
-            <input value={folderPath} onChange={(e) => setFolderPath(e.target.value)} placeholder="C:/Developer/..." />
-          </div>
-          <div className="row">
-            <button onClick={importPath} disabled={inputBusy || !folderPath}>Import</button>
-            <button onClick={() => fileRef.current?.click()} disabled={inputBusy}>Files</button>
-          </div>
-          <input ref={fileRef} type="file" multiple accept="image/*" hidden onChange={(e) => uploadFromInput(e.currentTarget)} />
-        </div>
-
-        <div className="section">
-          <h2>Run</h2>
-          <div className="row">
-            <button className="primary" onClick={() => analyze("all")} disabled={analyzeBusy || guidanceBusy || !images.length}>Analyze All</button>
-            <button onClick={() => selected && analyze(selected.id)} disabled={analyzeBusy || guidanceBusy || !selected}>One</button>
-          </div>
-          <div className="field">
-            <label>Analyze workers</label>
-            <input
-              type="number"
-              min="1"
-              max="12"
-              value={analyzeWorkers}
-              onChange={(e) => setAnalyzeWorkers(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
-            />
-          </div>
-          <div className="field">
-            <label>기본 글꼴</label>
-            <select value={fontPath} onChange={(e) => updateFontPath(e.target.value)}>
-              <option value={fontPath}>{fontPath ? "기본" : "글꼴"}</option>
-              {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label>Extra prompt</label>
-            <textarea value={extraPrompt} onChange={(e) => updateExtraPrompt(e.target.value)} />
-          </div>
-          <div className="row">
-            <button className="primary" onClick={applyGuidance} onKeyDown={preventPlainAnalysisEnter} disabled={guidanceBusy || analyzeBusy || !selected || selected.processing_excluded}>변경사항 적용 ({shortcutById("guidance.apply")})</button>
-            <button onClick={() => runFinal()} disabled={ocrBusy || !selected || selected.processing_excluded}>Run Final</button>
-          </div>
-          <button className="wide" onClick={() => setActiveTab("export")} disabled={!sessionId || !images.length}>Export Page</button>
-        </div>
-
-        <div className="section">
-          <h2>Status</h2>
-          <div className="metric-grid">
-            <div className="metric"><strong>{images.length}</strong><span>images</span></div>
-            <div className="metric"><strong>{disabledCount}</strong><span>TG off</span></div>
-            <div className="metric"><strong>{splitCount}</strong><span>TG split</span></div>
-            <div className="metric"><strong>{textBasedGuideCount}</strong><span>텍스트 기반</span></div>
-            <div className="metric"><strong>{suppressedCount}</strong><span>R off</span></div>
-            <div className="metric"><strong>{selected?.regions?.regions?.length || 0}</strong><span>regions</span></div>
-          </div>
-          <div className="image-status-list">
-            {images.map((img) => {
-              const state = imageStatuses[img.id]?.status || "idle";
-              const detail = imageStatuses[img.id]?.detail || "";
-              return (
-                <div key={img.id} className="image-status-row-wrap">
-                  <button className={`image-status ${state} ${selected?.id === img.id ? "active" : ""}`} onClick={() => selectImage(img)}>
-                    <span>{img.name}</span>
-                    <strong>{statusLabel[state] || state}</strong>
-                    {detail ? <em>{detail}</em> : null}
-                  </button>
-                  <button
-                    className="image-status-delete"
-                    type="button"
-                    onClick={() => removeLoadedImage(img.id)}
-                    disabled={inputBusy || analyzeBusy || guidanceBusy}
-                    title="세션에서 파일 삭제"
-                  >
-                    ×
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          <div className="field">
-            <div className="log">{status || "대기 중"}</div>
-          </div>
-        </div>
-        </> : null}
-      </aside>
 
       <main className="workspace">
         {activeTab === "guidance" ? (
@@ -2698,6 +3012,10 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              {pageAiTranslated ? <div className="ai-translated-strip" role="status">
+                <span><strong>AI 통번역 결과 적용됨</strong> · 최종 출력으로 저장되어 있습니다{selected?.export_recovery?.model ? ` (${selected.export_recovery.model})` : ""}.</span>
+                {effectiveGuidanceCompareMode !== "final" ? <button type="button" onClick={() => setGuidanceCompareMode("final")}>최종 출력 보기</button> : null}
+              </div> : null}
               {!selected?.processing_excluded && selected?.ocr_stale ? <div className="generation-preview-notice" role="status">
                 <span>번역한 뒤 영역이 바뀌어 기존 번역이 지금 영역과 맞지 않을 수 있습니다.</span>
                 <button type="button" onClick={retranslateSelectedPage} disabled={anyBusy}>현재 영역으로 다시 번역</button>
@@ -2734,58 +3052,103 @@ export default function App() {
                   <span className={`guidance-change-state ${guidanceDirty ? "dirty" : ""}`} role="status">
                     {selected?.processing_excluded ? "페이지 처리 제외 · 원본 출력" : guidanceDirty ? "미적용 변경 있음" : selected?.has_analysis && selected?.ocr_region_count === 0 ? "처리 대상 없음 · 원본 유지" : "적용할 변경 없음"}
                   </span>
-                  <button
-                    className="guidance-retranslate"
-                    onClick={retranslateSelectedPage}
-                    disabled={anyBusy || ocrBusy || guidanceDirty || !selected?.indexed_sheet_url || selected.processing_excluded}
-                    title={guidanceDirty ? "변경사항 적용을 먼저 하세요" : "이 페이지만 OCR·번역을 다시 실행합니다. 화자·번역 메모가 반영됩니다. LLM 비용이 발생합니다."}
-                  >{selected?.has_integrated_json || selected?.final_url ? "이 페이지 다시 번역" : "이 페이지 번역"}</button>
                   <button className="primary guidance-apply" onClick={applyGuidance} onKeyDown={preventPlainAnalysisEnter} disabled={anyBusy || !selected?.detail_loaded || selected.processing_excluded} title="그어 둔 가이드로 마스크·OCR 영역을 다시 계산합니다. Cloud Vision·번역은 실행하지 않습니다.">변경사항 적용 <kbd>{shortcutById("guidance.apply")}</kbd></button>
-                  <button className="icon-button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && !guidanceHistory.length)} aria-label="편집 실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
-                  <button className="icon-button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} aria-label="편집 다시 실행" title={`다시 실행 (${shortcutById("edit.redo")})`}>↷</button>
+                  <button
+                    type="button"
+                    className={selected?.wide_spread_candidate ? "page-layout-btn highlight" : "page-layout-btn"}
+                    disabled={!selected || anyBusy}
+                    onClick={() => { setGuidanceMenu(null); setCropModalOpen(true); }}
+                    title="현재 페이지의 좌우·상하 여백을 자르거나, 가로 펼침을 오른쪽→왼쪽 두 쪽으로 나눕니다."
+                  >자르기·분할</button>
+                  <button
+                    type="button"
+                    className={selected?.processing_excluded ? "page-excluded-control" : ""}
+                    disabled={!selected || anyBusy}
+                    onClick={togglePageProcessing}
+                    title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 처리에서 제외하고 원본 그대로 출력합니다."}
+                  >{selected?.processing_excluded ? "제외됨" : "제외"}</button>
                   <div className="topbar-popover-wrap">
-                    <button className={guidanceMenu === "history" ? "active" : ""} onClick={() => setGuidanceMenu(guidanceMenu === "history" ? null : "history")} aria-expanded={guidanceMenu === "history"}>기록 {guidanceHistory.length} ▾</button>
-                    {guidanceMenu === "history" ? <div className="topbar-popover history-popover" role="dialog" aria-label="편집 기록">
-                      <p className="hint">항목을 누르면 그 가이드를 지웁니다. 실행 취소로 되돌릴 수 있습니다.</p>
-          {guidanceHistory.length ? (
-            <div className="history-list side-history-list">
-              {guidanceHistory.slice().reverse().map((item) => (
-                <div key={item.key} className="history-row-wrap">
-                  <button className="history-row" title={`${item.detail || item.label} 제거`} onClick={() => removeGuidanceHistoryItem(item)}>
-                    <span>{item.label}</span>
-                    {item.detail ? <em>{item.detail}</em> : null}
-                  </button>
-                  {item.isTextBased ? (
                     <button
-                      className={`history-engine-toggle${item.forcedLama ? " active" : ""}`}
-                      title={item.forcedLama ? "LaMa 강제 해제 (배경에 따라 자동 선택)" : "이 텍스트 기반 영역을 LaMa로 지우기"}
-                      onClick={() => toggleTextBasedForcedLama(item)}
-                    >
-                      LaMa
-                    </button>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="history-empty side-history-empty">아직 추가한 가이드가 없습니다.</div>
-          )}
+                      type="button"
+                      className={`ai-tools-trigger${guidanceMenu === "ai" ? " active" : ""}`}
+                      onClick={() => setGuidanceMenu(guidanceMenu === "ai" ? null : "ai")}
+                      aria-expanded={guidanceMenu === "ai"}
+                      title="이 페이지에서 실행하는 유료 AI 도구(번역·효과음 찾기·AI 지우기·통번역)"
+                    >AI 도구 ▾</button>
+                    {guidanceMenu === "ai" ? <div className="topbar-popover ai-tools-popover" role="dialog" aria-label="AI 도구">
+                      <p className="hint">이 페이지에 모델 호출(토큰 비용)을 실행합니다.</p>
+                      <button
+                        type="button"
+                        onClick={() => { setGuidanceMenu(null); retranslateSelectedPage(); }}
+                        disabled={anyBusy || ocrBusy || guidanceDirty || !selected?.indexed_sheet_url || selected.processing_excluded}
+                        title={guidanceDirty ? "변경사항 적용을 먼저 하세요" : "이 페이지만 OCR·번역을 다시 실행합니다. 화자·번역 메모가 반영됩니다. LLM 비용이 발생합니다."}
+                      >
+                        <span>{selected?.has_integrated_json || selected?.final_url ? "이 페이지 다시 번역" : "이 페이지 번역"}{guidanceDirty ? " (적용 필요)" : ""}</span>
+                        {TOKEN_TAG}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
+                        onClick={locateSfx}
+                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "Cloud Vision이 못 잡는 그림 위 효과음의 위치를 모델에게 물어 텍스트 기반 영역으로 추가합니다. 요청할 때만 실행되며 쪽당 1회 호출됩니다."}
+                      >
+                        <span>효과음 찾기</span>
+                        {TOKEN_TAG}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
+                        onClick={() => { setAiEraseTarget("page"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
+                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "이미지 모델로 이 페이지의 글자를 지웁니다. 대화 영역만 지울지 쪽 전체 글자를 지울지 확인 창에서 고릅니다. 비용이 발생합니다."}
+                      >
+                        <span>AI로 쪽 전체 지우기</span>
+                        {TOKEN_TAG}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selected || anyBusy || selected.processing_excluded}
+                        onClick={() => { setGuidanceMenu(null); translatePageWithImageModel(); }}
+                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "이미지 생성 모델로 이 페이지 전체를 한국어로 다시 그려 최종 출력으로 씁니다. 이미지 생성 비용이 발생합니다."}
+                      >
+                        <span>AI로 통번역</span>
+                        {TOKEN_TAG}
+                      </button>
                     </div> : null}
                   </div>
                   <div className="topbar-popover-wrap">
-                    <button className={guidanceMenu === "more" ? "active" : ""} onClick={() => setGuidanceMenu(guidanceMenu === "more" ? null : "more")} aria-expanded={guidanceMenu === "more"} aria-label="더 보기" title="페이지 처리 제외 · 표시 설정 · 고급 편집">⋯</button>
+                    <button className={guidanceMenu === "more" ? "active" : ""} onClick={() => setGuidanceMenu(guidanceMenu === "more" ? null : "more")} aria-expanded={guidanceMenu === "more"} aria-label="더 보기" title="실행 취소·편집 기록 · 표시 설정 · 고급 편집">⋯{guidanceHistory.length ? <span className="more-count-dot" aria-hidden="true" /> : null}</button>
                     {guidanceMenu === "more" ? <div className="topbar-popover more-popover" role="dialog" aria-label="더 보기">
-                      <button type="button" className={selected?.processing_excluded ? "page-excluded-control" : ""} disabled={!selected || anyBusy} onClick={togglePageProcessing} title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 처리에서 제외하고 원본 그대로 출력합니다."}>{selected?.processing_excluded ? "처리 대상으로 복원" : "페이지 처리 제외"}</button>
-                      <button type="button" disabled={!selected || anyBusy || selected.processing_excluded} onClick={translatePageWithImageModel}
-                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "이미지 생성 모델로 이 페이지 전체를 한국어로 다시 그려 최종 출력으로 씁니다. 이미지 생성 비용이 발생합니다."}>AI로 통번역{TOKEN_TAG}</button>
-                      <button type="button" disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
-                        onClick={() => { setAiEraseTarget("page"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
-                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "이미지 모델로 이 페이지의 글자를 지웁니다. 대화 영역만 지울지 쪽 전체 글자를 지울지 확인 창에서 고릅니다. 비용이 발생합니다."}>AI로 쪽 전체 지우기{TOKEN_TAG}</button>
-                      <button type="button" disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded} onClick={locateSfx}
-                        title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "Cloud Vision이 못 잡는 그림 위 효과음의 위치를 모델에게 물어 텍스트 기반 영역으로 추가합니다. 요청할 때만 실행되며 쪽당 1회 호출됩니다."}>효과음 찾기{TOKEN_TAG}</button>
-                      <button type="button" className="danger-text-button" disabled={!selected || inputBusy || analyzeBusy || guidanceBusy}
-                        onClick={() => { setGuidanceMenu(null); if (selected) removeLoadedImage(selected.id); }}
-                        title="현재 페이지를 이 프로젝트에서 삭제합니다. 확인 창이 한 번 뜹니다.">이 페이지를 프로젝트에서 삭제</button>
+                      <div className="more-undo-row">
+                        <button type="button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && !guidanceHistory.length)} title={`실행 취소 (${shortcutById("edit.undo")})`}>↶ 실행 취소</button>
+                        <button type="button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} title={`다시 실행 (${shortcutById("edit.redo")})`}>↷ 다시 실행</button>
+                      </div>
+                      <details className="guidance-disclosure">
+                        <summary>편집 기록 {guidanceHistory.length ? <span>{guidanceHistory.length}건</span> : null}</summary>
+                        <p className="hint">항목을 누르면 그 가이드를 지웁니다. 실행 취소로 되돌릴 수 있습니다.</p>
+                        {guidanceHistory.length ? (
+                          <div className="history-list side-history-list">
+                            {guidanceHistory.slice().reverse().map((item) => (
+                              <div key={item.key} className="history-row-wrap">
+                                <button className="history-row" title={`${item.detail || item.label} 제거`} onClick={() => removeGuidanceHistoryItem(item)}>
+                                  <span>{item.label}</span>
+                                  {item.detail ? <em>{item.detail}</em> : null}
+                                </button>
+                                {item.isTextBased ? (
+                                  <button
+                                    className={`history-engine-toggle${item.forcedLama ? " active" : ""}`}
+                                    title={item.forcedLama ? "LaMa 강제 해제 (배경에 따라 자동 선택)" : "이 텍스트 기반 영역을 LaMa로 지우기"}
+                                    onClick={() => toggleTextBasedForcedLama(item)}
+                                  >
+                                    LaMa
+                                  </button>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="history-empty side-history-empty">아직 추가한 가이드가 없습니다.</div>
+                        )}
+                      </details>
                       <div className="prefetch-setting">
                         <label className="check">
                           <input type="checkbox" checked={prefetchEnabled} onChange={(e) => changePrefetchEnabled(e.target.checked)} />
@@ -2832,6 +3195,9 @@ export default function App() {
             </div>}
           </div>
                       </details>
+                      <button type="button" className="danger-text-button" disabled={!selected || inputBusy || analyzeBusy || guidanceBusy}
+                        onClick={() => { setGuidanceMenu(null); if (selected) removeLoadedImage(selected.id); }}
+                        title="현재 페이지를 이 프로젝트에서 삭제합니다. 확인 창이 한 번 뜹니다.">이 페이지를 프로젝트에서 삭제</button>
                     </div> : null}
                   </div>
                 </div>
@@ -2854,82 +3220,55 @@ export default function App() {
                 setStatus={setStatus}
                 maskBrushWidth={maskBrushWidth}
               />
-              <div className="guidance-ai-dock">
-        <AiErasePanel
-          sessionId={sessionId}
-          page={selected?.detail_loaded ? selected : null}
-          region={aiEraseTarget === "region" && selectedGuidanceRegion ? { id: regionId(selectedGuidanceRegion) } : null}
-          disabled={anyBusy || selected?.processing_excluded}
-          onCandidate={handleAiEraseCandidate}
-          onApplied={reloadSelectedPage}
-          onPatches={setAiPatches}
-          onSfxFound={addSfxRegions}
-          setStatus={setStatus}
-          ocrModel={effectiveOcrModel}
-          imageModel={ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai}
-          confirmOpen={aiEraseConfirmOpen}
-          onConfirmClose={() => setAiEraseConfirmOpen(false)}
-          onRequestConfirm={() => setAiEraseConfirmOpen(true)}
-        />
-              </div>
-              {selectedGuidanceRegion || selectedTg != null ? <FloatingPanel id="guidance-inspector" avoidKey={`${selectedGuidanceRegion ? regionBindingKey(selectedGuidanceRegion) : `tg${selectedTg}`}`} avoidRect={() => selectedGuidanceRegion ? editorCanvasRef.current?.regionScreenRect?.(selectedGuidanceRegion) : null} title={selectedGuidanceRegion ? `R${regionId(selectedGuidanceRegion)}` : `TG${selectedTg}`} subtitle={selectedGuidanceRegion ? regionDetectionLabel(selectedGuidanceRegion) : ""} className="guidance-inspector">
-                <div className="inspector">
-                  {selectedIsTextBased ? <div className="inspector-row">
-                    <span className="inspector-label">지우기</span>
-                    <div className="segmented" role="radiogroup" aria-label="지우기 방식">
-                      {ERASE_OPTIONS.map(({ value, label, hint }) => {
-                        const active = value === "ai" ? Boolean(regionAiPatch) : !regionAiPatch && effectiveEngine === value;
-                        return (
-                          <button key={label} role="radio" aria-checked={active} className={active ? "active" : ""} disabled={anyBusy} onClick={() => chooseRegionErase(value)}
-                            title={hint}>{label}{value === "ai" ? TOKEN_TAG : null}</button>
-                        );
-                      })}
+              {(tool === "dots" && !selected?.processing_excluded) || (sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded) ? (
+                <div className="guidance-canvas-banners">
+                  {tool === "dots" && !selected?.processing_excluded ? (
+                    <div className="dots-mode-banner" role="status">
+                      <strong>주변 채우기 모드</strong>
+                      <span>즉시 저장 · 페이지 이동 시 실행 취소 초기화 · AI 지우기 뒤 사용 권장</span>
+                      <div className="dots-mode-actions">
+                        <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title={`방금 채운 곳 되돌리기 (${shortcutById("edit.undo")})`}>되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button>
+                        <button type="button" onClick={redoDotFill} disabled={dotsBusy || dotsUndoneCount === 0} title={`다시 실행 (${shortcutById("edit.redo")})`}>다시 실행</button>
+                        <button type="button" onClick={() => setTool("select")} title="선택 도구로 돌아가기 (Esc)">끝내기</button>
+                      </div>
                     </div>
-                    {regionAiPatch ? <small className="inspector-pending">AI로 지운 배경 적용됨 · 다른 방식을 고르면 해제됩니다</small>
-                      : enginePending !== engineSaved ? <small className="inspector-pending">변경사항 적용 시 반영</small> : null}
-                  </div> : null}
-                  <div className="inspector-row">
-                    <span className="inspector-label">원문 <small>CV</small></span>
-                    <textarea aria-label="선택 영역 CV 텍스트" readOnly value={selectedCvText} placeholder="연결된 CV 텍스트가 없습니다." rows={3} />
-                  </div>
-                  {selectedGuidanceRegion ? <div className="inspector-row">
-                    <span className="inspector-label">화자 <strong>{speakerLabels[regionId(selectedGuidanceRegion)] || "미지정"}</strong></span>
-                    {speakerCharacters.length ? <div className="speaker-keys">
-                      {speakerCharacters.map((row, index) => (
-                        <button key={row.id} onClick={() => assignSpeaker(index + 1)} title={row.speech || row.personality || ""}>
-                          <kbd>{index + 1}</kbd>{row.name}{row.protagonist ? " ★" : ""}
-                        </button>
-                      ))}
-                      {allSpeakerCharacters.length > 0 ? <button onClick={() => assignSpeaker(9)}><kbd>9</kbd>기타{allSpeakerCharacters.length > 8 ? ` (${allSpeakerCharacters.length - 8})` : ""}…</button> : null}
-                      <button onClick={() => assignSpeaker("narration")}><kbd>N</kbd>내레이션</button>
-                      <button onClick={() => assignSpeaker(0)}><kbd>0</kbd>해제</button>
-                    </div> : <p className="hint">상단 작품 메모에 인물을 추가하면 숫자키로 화자를 지정할 수 있습니다.</p>}
-                  </div> : <p className="hint">TG만 선택했습니다. 화자는 R(처리 영역)을 선택해 지정합니다. 같은 곳을 한 번 더 클릭하면 R이 선택됩니다.</p>}
-                  {selectedGuidanceRegion ? <div className="inspector-row">
-                    <label className="inspector-label" htmlFor="region-context-input">번역 메모 <small>이 영역 번역에만 · 선택</small></label>
-                    <textarea id="region-context-input" rows={2} maxLength={500} value={regionContextValue}
-                      placeholder="예: 비꼬는 말투 / 앞 칸 대사에 대한 대답 / 효과음이라 짧게"
-                      onChange={(event) => setContextDraft(event.target.value)}
-                      onBlur={saveRegionContext}
-                      onKeyDown={(event) => { if (event.key === "Escape") { setContextDraft(null); event.currentTarget.blur(); } }} />
-                    <small className="inspector-note">{contextDraft != null && contextDraft.trim() !== savedRegionContext ? "칸을 벗어나면 저장" : savedRegionContext ? "저장됨 · 다음 번역 때 반영" : "작품 메모·화자와 함께 번역 가이드로 들어갑니다"}</small>
-                  </div> : null}
-                  <div className="inspector-actions">
-                    <button onClick={() => editorCanvasRef.current?.excludeSelection()} disabled={anyBusy} title={`선택한 ${selectedGuidanceRegion ? "R" : "TG"}을 처리에서 제외 (${shortcutById("guidance.tg.delete")})`}>{selectedGuidanceRegion ? "이 영역 제외" : "이 TG 제외"} <kbd>{shortcutById("guidance.tg.delete")}</kbd></button>
-                  </div>
+                  ) : null}
+                  {sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded ? (
+                    <div className="sfx-apply-banner" role="status">
+                      <span>효과음 {sfxApplyPrompt.count}개 후보{sfxApplyPrompt.reads ? ` (${sfxApplyPrompt.reads})` : ""}를 가이드에 추가했습니다.</span>
+                      <button type="button" className="primary" onClick={applyGuidance} disabled={anyBusy}>지금 변경사항 적용</button>
+                      <button type="button" className="icon-button" onClick={() => setSfxApplyPrompt(null)} aria-label="안내 닫기">×</button>
+                    </div>
+                  ) : null}
                 </div>
-              </FloatingPanel> : null}
+              ) : null}
+              {!guidanceDocked ? <div className="guidance-ai-dock">{aiEraseNode}</div> : null}
+              {!guidanceDocked && (selectedGuidanceRegion || selectedTg != null) ? (
+                <FloatingPanel
+                  id="guidance-inspector"
+                  avoidKey={`${selectedGuidanceRegion ? regionBindingKey(selectedGuidanceRegion) : `tg${selectedTg}`}`}
+                  avoidRect={() => selectedGuidanceRegion ? editorCanvasRef.current?.regionScreenRect?.(selectedGuidanceRegion) : null}
+                  title={selectedGuidanceRegion ? `R${regionId(selectedGuidanceRegion)}` : `TG${selectedTg}`}
+                  subtitle={selectedGuidanceRegion ? regionDetectionLabel(selectedGuidanceRegion) : ""}
+                  headerAction={wideViewport ? (
+                    <button type="button" className="dock-toggle-button" onClick={toggleInspectorDocked} title="오른쪽 패널로 고정(도킹)해 캔버스를 가리지 않게 씁니다">고정</button>
+                  ) : null}
+                  className="guidance-inspector"
+                >
+                  {guidanceInspectorBody}
+                </FloatingPanel>
+              ) : null}
               {TOOL_HINTS[tool] && !selected?.processing_excluded ? <div className="tool-hint" role="status">
                 <strong>{TOOL_LABELS.find(([id]) => id === tool)?.[1]} <kbd>{shortcutFor("guidance", "tool", tool)}</kbd></strong>
                 <span>{tool === "mask" || tool === "dots" ? `${TOOL_HINTS[tool]} · 굵기 ${maskBrushWidth}px ([ ])` : TOOL_HINTS[tool]}</span>
-                {tool === "dots" ? <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title="방금 채운 곳을 되돌립니다 (Ctrl+Z)">되돌리기</button> : null}
+                {tool === "dots" ? <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title="방금 채운 곳을 되돌립니다 (Ctrl+Z)">되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button> : null}
                 <em>Esc 취소</em>
               </div> : null}
               <div className="floating-toolbox" aria-label="영역 분석 도구">
                 {TOOL_LABELS.map(([id, label]) => (
                   <button
                     key={id}
-                    className={`${tool === id ? "active" : ""} ${["tg-delete","wall"].includes(id) ? "tool-group-start" : ""}`}
+                    className={`${tool === id ? "active" : ""} ${["tg-delete", "mask"].includes(id) ? "tool-group-start" : ""}`}
                     onClick={() => id === "tg-delete" ? editorCanvasRef.current?.excludeSelection() : id === "mask" ? startMaskTool() : setTool(id)}
                     disabled={id === "tg-delete" && selectedTg == null && selectedGuidanceRegionId == null}
                     aria-pressed={id === "tg-delete" ? undefined : tool === id}
@@ -2944,120 +3283,6 @@ export default function App() {
             </section>
           </div>
         </div>
-        ) : null}
-
-        {activeTab === "ocr" ? (
-          <div className="ocr-workspace">
-            <section className="viewer-card">
-              <div className="ocr-job-header">
-                <div className="ocr-job-title">
-                  <h1>글자인식·번역 작업 목록</h1>
-                  <span>{ROUTE_NAMES[ocrProvider] || "OpenAI"} · {(ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델").replace(/\s*\(.*\)$/, "")}</span>
-                </div>
-                <div className="ocr-job-actions">
-                  <label>
-                    동시 작업 수
-                    <input
-                      type="number"
-                      min="1"
-                      max="12"
-                      value={analyzeWorkers}
-                      onChange={(e) => setAnalyzeWorkers(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
-                    />
-                  </label>
-                  <button onClick={() => selected && runFinalStream(selected.id)} disabled={ocrBusy || !selected || selected.processing_excluded || !selected.indexed_sheet_url} title="현재 페이지의 글자인식·번역을 실행합니다. LLM 호출 비용이 발생합니다.">현재 페이지 실행{TOKEN_TAG}</button>
-                  <button onClick={() => selected && runFinalStream(selected.id, true)} disabled={ocrBusy || !selected || selected.processing_excluded || !selected.indexed_sheet_url} title="현재 페이지의 기존 글자인식·번역 결과를 무시하고 다시 실행합니다. LLM 호출 비용이 발생합니다.">현재 페이지 다시 실행{TOKEN_TAG}</button>
-                  <button className="danger" onClick={() => runFinalStream("failed")} disabled={ocrBusy || !ocrNeedsAttentionImages.length} title="실패한 페이지만 다시 실행합니다. LLM 호출 비용이 발생합니다.">실패 {ocrNeedsAttentionImages.length}장 재시도{TOKEN_TAG}</button>
-                  <button className="primary" onClick={runUnfinishedOcr} disabled={ocrBusy || !ocrReadyImages.length} title="이미 결과가 있는 페이지는 건너뛰고 미완료 페이지만 실행합니다. 페이지마다 LLM 호출 비용이 발생합니다.">미완료 {ocrReadyImages.length}장 실행{TOKEN_TAG}</button>
-                </div>
-              </div>
-              <div className="ocr-panel">
-                <div className="ocr-prompt-panel">
-                  <label className="ocr-model-field">
-                    글자인식·번역 모델
-                    <select
-                      value={effectiveOcrModel}
-                      onChange={(e) => updateOcrModel(e.target.value)}
-                      disabled={ocrBusy || !ocrModels.length}
-                      title={ocrModels.find((model) => model.id === effectiveOcrModel)?.note || undefined}
-                    >
-                      {["openai", "gemini", "vertex"].map((provider) => {
-                        const group = ocrModels.filter((model) => model.provider === provider);
-                        return group.length ? <optgroup key={provider} label={`${ROUTE_NAMES[provider]}${ocrKeyReady[provider] === false ? " · 키 없음" : ""}`}>
-                          {group.map((model) => (
-                            <option key={model.id} value={model.id} title={model.note || undefined}>
-                              {model.label || model.id}
-                            </option>
-                          ))}
-                        </optgroup> : null;
-                      })}
-                    </select>
-                  </label>
-                  <label>추가 번역 프롬프트</label>
-                  <textarea
-                    value={extraPrompt}
-                    onChange={(e) => updateExtraPrompt(e.target.value)}
-                    placeholder="번역 톤, 고유명사, 말투, 문맥 힌트를 적어두면 OCR/번역 요청에 함께 전달됩니다."
-                  />
-                </div>
-                <div className="ocr-queue-sections">
-                  <section className="ocr-queue-group ready">
-                    <div className="ocr-queue-head">
-                      <strong>대기</strong>
-                      <span title={`번역 가능 ${ocrReadyImages.length} · 분석 전 ${ocrUnanalyzedImages.length}`}>{ocrReadyImages.length}{ocrUnanalyzedImages.length ? ` + ${ocrUnanalyzedImages.length}` : ""}</span>
-                    </div>
-                    <div
-                      className="image-status-list large ocr-drop-zone"
-                      title={forceDropLabel}
-                      onDragOver={(event) => {
-                        if (ocrBusy) return;
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "move";
-                      }}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        if (ocrBusy) return;
-                        const imageId = event.dataTransfer.getData("text/plain");
-                        const image = images.find((item) => item.id === imageId);
-                        if (!image?.indexed_sheet_url) return;
-                        selectImage(image);
-                        runFinalStream(image.id, true);
-                      }}
-                    >
-                      {ocrQueueImages.length ? ocrQueueImages.map(renderOcrImageButton) : <div className="empty compact-empty">대기 파일 없음</div>}
-                    </div>
-                  </section>
-                  <section className="ocr-queue-group progress">
-                    <div className="ocr-queue-head">
-                      <strong>진행 중</strong>
-                      <span>{ocrInProgressImages.length}</span>
-                    </div>
-                    <div className="image-status-list large">
-                      {ocrInProgressImages.length ? ocrInProgressImages.map(renderOcrImageButton) : <div className="empty compact-empty">진행 중인 파일 없음</div>}
-                    </div>
-                  </section>
-                  <section className="ocr-queue-group success">
-                    <div className="ocr-queue-head">
-                      <strong>완료</strong>
-                      <span>{successImages.length}</span>
-                    </div>
-                    <div className="image-status-list large">
-                      {successImages.length ? successImages.map(renderOcrImageButton) : <div className="empty compact-empty">완료 파일 없음</div>}
-                    </div>
-                  </section>
-                  <section className="ocr-queue-group attention">
-                    <div className="ocr-queue-head">
-                      <strong>재시도 필요</strong>
-                      <span>{ocrNeedsAttentionImages.length}</span>
-                    </div>
-                    <div className="image-status-list large">
-                      {ocrNeedsAttentionImages.length ? ocrNeedsAttentionImages.map(renderOcrImageButton) : <div className="empty compact-empty">OCR·번역 실패 없음</div>}
-                    </div>
-                  </section>
-                </div>
-              </div>
-            </section>
-          </div>
         ) : null}
 
         {activeTab === "overlay" ? (
@@ -3096,6 +3321,7 @@ export default function App() {
                     onToggleRegion={toggleRegionInGroup}
                     onSelectRegions={selectRegionsInGroup}
                     onFocusRect={setOverlayFocusRect}
+                    onMatchAllFontSize={matchAllOverlayFontSize}
                     setStatus={setStatus}
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
                   />
@@ -3165,6 +3391,14 @@ export default function App() {
                   </div>
                   <div className="export-preview-actions">
                     <button
+                      type="button"
+                      onClick={renumberSessionFiles}
+                      disabled={anyBusy || !sessionId || !images.length}
+                      title="현재 프로젝트의 모든 페이지와 작업 파일을 00001부터 5자리 순번으로 통일합니다(외부 원본·확장자 유지)"
+                    >
+                      순번 정리 (00001…)
+                    </button>
+                    <button
                       onClick={() => exportFocusedImage && generateMissingFinals({ imageIds: [exportFocusedImage.id], force: true })}
                       disabled={anyBusy || !exportFocusedImage}
                       title="이 페이지를 이미지 생성 모델로 다시 만듭니다. 이미지 생성 비용이 발생합니다."
@@ -3185,12 +3419,16 @@ export default function App() {
         ) : null}
       </main>
 
-      <aside className={`tools ${toolsOpen ? "open" : "collapsed"}`}>
+      <aside className={`tools ${toolsOpen || guidanceDocked ? "open" : "collapsed"}`}>
         <div className="tools-head">
-          <h2>{activeTab === "guidance" ? "영역 편집" : "작업"}</h2>
-          <button className="icon-button" onClick={() => setToolsOpen(!toolsOpen)} title={toolsOpen ? "패널 접기" : "패널 열기"}>
-            {toolsOpen ? "›" : "‹"}
-          </button>
+          <h2>{activeTab === "guidance" ? (selectedGuidanceRegion ? `R${regionId(selectedGuidanceRegion)}` : selectedTg != null ? `TG${selectedTg}` : "선택 정보") : "작업"}</h2>
+          {activeTab === "guidance" ? (
+            <button className="dock-toggle-button" type="button" onClick={toggleInspectorDocked} title="오른쪽 고정을 풀고 캔버스 위 플로팅 패널로 전환">플로팅</button>
+          ) : (
+            <button className="icon-button" onClick={() => setToolsOpen(!toolsOpen)} title={toolsOpen ? "패널 접기" : "패널 열기"}>
+              {toolsOpen ? "›" : "‹"}
+            </button>
+          )}
         </div>
 
         {activeTab !== "guidance" ? <div className="page-processing-controls">
@@ -3198,7 +3436,15 @@ export default function App() {
           <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
         </div> : null}
 
-        {toolsOpen ? <>
+        {guidanceDocked ? (
+          <div className="guidance-docked-body">
+            {selectedGuidanceRegion ? <div className="docked-region-sub">{regionDetectionLabel(selectedGuidanceRegion)}</div> : null}
+            {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 지우기 방식·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
+            <div className="guidance-docked-ai">{aiEraseNode}</div>
+          </div>
+        ) : null}
+
+        {toolsOpen && !guidanceDocked ? <>
         {activeTab === "overlay" ? <>
         <div className="section compact-section">
           <div className="row">
@@ -3244,19 +3490,22 @@ export default function App() {
                   </div>
                   <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
                 </div>
-              ) : selectedRegion ? null : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
+              ) : selectedRegion ? (
+                <div className="overlay-single-size-bar">
+                  <strong>{overlayItemLabel(selectedRegion)}</strong>
+                  {renderFontSizeControl()}
+                  {selectedFontSize > 0 ? (
+                    <button
+                      type="button"
+                      className="size-match-all-button"
+                      onClick={() => matchAllOverlayFontSize(selectedFontSize)}
+                      title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${selectedFontSize}px로 맞춥니다 (Ctrl+Z로 되돌리기)`}
+                    >전체 맞춤</button>
+                  ) : null}
+                </div>
+              ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
             </div>
             <div className={`selected-overlay-pane overlay-style-section${overlayStyleOpen ? "" : " collapsed"}`}>
-              <div className="side-section-head overlay-style-head">
-                <button type="button" className="overlay-style-toggle" onClick={toggleOverlayStyleOpen} aria-expanded={overlayStyleOpen}
-                  title={overlayStyleOpen ? "스타일 설정 접기 · 대사 리스트를 넓게" : "스타일 설정 펼치기"}>
-                  <span aria-hidden="true">{overlayStyleOpen ? "▾" : "▸"}</span><h2>글자 스타일</h2>
-                </button>
-                {!overlayStyleOpen ? <span className="overlay-style-summary">
-                  {FONT_STYLES.find(([id]) => id === (isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle))?.[2] || "-"} · 숫자 키 1〜9로 바꿈
-                </span> : null}
-              </div>
-              {overlayStyleOpen ? <>
               <div className="font-style-toolbar">
                 {FONT_STYLES.map(([id, _short, label, sample]) => (
                   <button
@@ -3272,43 +3521,42 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div className="overlay-style-fields">
-                {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === "etc" ? (
-                  <>
-                    <div className="field compact-field">
-                      <label>기타 글꼴</label>
-                      <select
-                        value={(isGroupSelection ? groupValue((o) => o.font_path || "") : selectedOverlayOverride.font_path) || ""}
-                        onChange={(e) => updateOverlayStyle({ font_path: e.target.value })}
-                        disabled={!selectedRegionRefValue()}
-                      >
-                        <option value="">기본</option>
-                        {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
-                      </select>
-                    </div>
-                    <div className="field compact-field">
-                      <label>굵기</label>
-                      <select
-                        value={(isGroupSelection ? groupValue((o) => o.font_weight || "") : selectedOverlayOverride.font_weight) || ""}
-                        onChange={(e) => updateOverlayStyle({ font_weight: e.target.value })}
-                        disabled={!selectedRegionRefValue()}
-                      >
-                        <option value="">기본</option>
-                        {[100, 200, 300, 400, 500, 600, 700, 800, 900].map((weight) => (
-                          <option key={weight} value={weight}>{weight}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </>
-                ) : (
+              {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === "etc" ? (
+                <div className="overlay-etc-inline-row">
                   <div className="field compact-field">
-                    <label>기본 글꼴</label>
-                    <select value={fontPath} onChange={(e) => updateFontPath(e.target.value)}>
-                      <option value={fontPath}>{fontPath ? "기본" : "글꼴"}</option>
+                    <label>기타 글꼴</label>
+                    <select
+                      value={(isGroupSelection ? groupValue((o) => o.font_path || "") : selectedOverlayOverride.font_path) || ""}
+                      onChange={(e) => updateOverlayStyle({ font_path: e.target.value })}
+                      disabled={!selectedRegionRefValue()}
+                    >
+                      <option value="">기본</option>
                       {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
                     </select>
                   </div>
-                )}
+                  <div className="field compact-field">
+                    <label>굵기</label>
+                    <select
+                      value={(isGroupSelection ? groupValue((o) => o.font_weight || "") : selectedOverlayOverride.font_weight) || ""}
+                      onChange={(e) => updateOverlayStyle({ font_weight: e.target.value })}
+                      disabled={!selectedRegionRefValue()}
+                    >
+                      <option value="">기본</option>
+                      {[100, 200, 300, 400, 500, 600, 700, 800, 900].map((weight) => (
+                        <option key={weight} value={weight}>{weight}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
+              <div className="side-section-head overlay-style-head">
+                <button type="button" className="overlay-style-toggle" onClick={toggleOverlayStyleOpen} aria-expanded={overlayStyleOpen}
+                  title={overlayStyleOpen ? "색·외곽선·기본 글꼴 접기" : "색·외곽선·기본 글꼴 펼치기"}>
+                  <span aria-hidden="true">{overlayStyleOpen ? "▾" : "▸"}</span><h2>색 · 외곽선 · 기본 글꼴</h2>
+                </button>
+              </div>
+              {overlayStyleOpen ? <>
+              <div className="overlay-style-fields">
                 {renderColorField("글자색", "font_color", "#000000", "글자색. 기본은 검정입니다")}
                 <div className="field compact-field">
                   <label>외곽선 두께</label>
@@ -3323,6 +3571,15 @@ export default function App() {
                 </div>
                 {renderColorField("외곽선색", "stroke_color", "#ffffff", "외곽선색. 기본은 흰색입니다")}
               </div>
+              {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) !== "etc" ? (
+                <div className="project-default-font-row">
+                  <label>프로젝트 기본 글꼴 <small>전체 적용</small></label>
+                  <select value={fontPath} onChange={(e) => updateFontPath(e.target.value)} title="선택 영역이 아니라 프로젝트 전체의 기본 글꼴을 바꿉니다">
+                    <option value={fontPath}>{fontPath ? "기본" : "글꼴"}</option>
+                    {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
+                  </select>
+                </div>
+              ) : null}
               </> : null}
             </div>
           </div>
@@ -3341,25 +3598,6 @@ export default function App() {
             }}
             onStatus={setDialogueStatus}
           />
-        </div>
-        </> : null}
-
-        {activeTab === "ocr" ? <>
-        <div className="section compact-section">
-          <h2>글자인식 현황</h2>
-          <div className="metric-grid">
-            <div className="metric"><strong>{ocrNeedsAttentionImages.length}</strong><span>재시도</span></div>
-            <div className="metric"><strong>{ocrReadyImages.length}</strong><span>대기</span></div>
-            <div className="metric"><strong>{successImages.length}</strong><span>완료</span></div>
-            <div className="metric"><strong>{analyzeWorkers}</strong><span>동시 작업</span></div>
-          </div>
-        </div>
-        <div className="section ocr-log-section">
-          <div className="side-section-head">
-            <h2>작업 기록</h2>
-            <span>{ocrBusy ? "실행 중" : "대기"}</span>
-          </div>
-          <div className="log side-log">{ocrLog || status || "대기 중"}</div>
         </div>
         </> : null}
         {activeTab === "export" ? <>
@@ -3437,7 +3675,7 @@ export default function App() {
             </label>
             <button
               className="primary wide"
-              onClick={generateMissingFinals}
+              onClick={() => generateMissingFinals()}
               disabled={anyBusy || !selectedExportMissingIds.length}
               title={selectedExportMissingIds.length ? "선택한 후보만 이미지 생성" : "왼쪽 후보를 먼저 선택하세요"}
             >
@@ -3470,14 +3708,47 @@ export default function App() {
       </aside>
 
       <footer className="status-bar">
-        {activeTab === "ocr"
-          ? `상태: ${ocrBusy ? "실행 중" : "대기"} | 동시 작업: ${analyzeWorkers} | 실패: ${needsAttentionImages.length} | 완료: ${successImages.length}`
-          : activeTab === "overlay"
-            ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"} | 영역: ${selectedRegion ? overlayItemLabel(selectedRegion) : "-"}`
-            : activeTab === "export"
-              ? `상태: ${anyBusy ? "실행 중" : "대기"} | 결과: ${finalImages.length}/${images.length} | 프로젝트: ${sessionId || "-"}`
-            : `상태: ${guidanceBusy || analyzeBusy ? "실행 중" : "대기"} | 도구: ${TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool} | 파일: ${selected?.name || "-"}${prefetchingId ? ` | 미리 분석: ${images.find((img) => img.id === prefetchingId)?.name || prefetchingId}` : ""}`}
+        {activeTab === "overlay"
+          ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"} | 영역: ${selectedRegion ? overlayItemLabel(selectedRegion) : "-"}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`
+          : activeTab === "export"
+            ? `상태: ${anyBusy ? "실행 중" : "대기"} | 결과: ${finalImages.length}/${images.length} | 프로젝트: ${sessionId || "-"}`
+            : `상태: ${guidanceBusy || analyzeBusy ? "실행 중" : "대기"} | 도구: ${TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool} | 파일: ${selected?.name || "-"}${prefetchingName ? ` | 미리 분석: ${prefetchingName}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`}
       </footer>
+      <OcrJobsDrawer
+        open={jobsDrawerOpen}
+        wide={jobsDrawerWide}
+        onClose={() => setJobsDrawerOpen(false)}
+        onToggleWide={toggleJobsDrawerWide}
+        ocrProvider={ocrProvider}
+        ocrModels={ocrModels}
+        effectiveOcrModel={effectiveOcrModel}
+        ocrKeyReady={ocrKeyReady}
+        onUpdateOcrModel={updateOcrModel}
+        extraPrompt={extraPrompt}
+        onUpdateExtraPrompt={updateExtraPrompt}
+        analyzeWorkers={analyzeWorkers}
+        onChangeAnalyzeWorkers={setAnalyzeWorkers}
+        selected={selected}
+        ocrBusy={ocrBusy}
+        ocrLog={ocrLog}
+        status={status}
+        prefetchingName={prefetchingName}
+        bgOcr={bgOcr}
+        imageGen={imageGen}
+        ocrReadyImages={ocrReadyImages}
+        ocrUnanalyzedImages={ocrUnanalyzedImages}
+        ocrQueueImages={ocrQueueImages}
+        ocrInProgressImages={ocrInProgressImages}
+        successImages={successImages}
+        ocrNeedsAttentionImages={ocrNeedsAttentionImages}
+        renderOcrImageButton={renderOcrImageButton}
+        forceDropLabel={forceDropLabel}
+        images={images}
+        selectImage={selectImage}
+        runFinalStream={runFinalStream}
+        runUnfinishedOcr={runUnfinishedOcr}
+        tokenTag={TOKEN_TAG}
+      />
       {shortcutToast ? <div className="shortcut-toast" role="status" aria-live="polite">{shortcutToast}</div> : null}
       <DialogHost />
       <SpeakerPicker
@@ -3503,8 +3774,31 @@ export default function App() {
         selectedLocked={selectedInBackgroundOcr}
       />
       {lastPagePrompt && !bgOcr.running ? <LastPagePrompt prompt={lastPagePrompt} onTranslate={translateRemainingFromLastPage} onLater={() => setLastPagePrompt(null)} /> : null}
+      <TaskProgressModal
+        task={taskProgress}
+        open={taskModalOpen}
+        onHide={() => setTaskModalOpen(false)}
+        onClose={() => { setTaskModalOpen(false); setTaskProgress(null); }}
+        onAction={() => {
+          const targetId = taskProgress?.actionTargetId;
+          const img = targetId ? images.find((item) => item.id === targetId) : null;
+          if (img) selectImage(img);
+          setGuidanceCompareMode("final");
+          setTaskModalOpen(false);
+          setTaskProgress(null);
+          setImageGen(null);
+        }}
+      />
+      <PageCropModal
+        open={cropModalOpen}
+        sessionId={sessionId}
+        image={selected}
+        onClose={() => setCropModalOpen(false)}
+        onCropped={handlePageCropped}
+        onSplit={handlePageSplit}
+      />
       <ImageGenProgress
-        job={imageGen}
+        job={taskModalOpen && taskProgress?.kind === "image_gen" ? null : imageGen}
         selectedLocked={selectedInImageGen}
         onShow={() => { const id = imageGen?.ids?.[imageGen.ids.length - 1]; const img = images.find((item) => item.id === id); if (img) selectImage(img); setImageGen(null); }}
         onClose={() => setImageGen(null)}

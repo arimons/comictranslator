@@ -188,7 +188,7 @@ const ROTATION_SNAP_DEG = 15;
 
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, setStatus, onRequestApply, tool = "select", setTool }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -1268,11 +1268,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const labelStageRect = toStageRect(labelRect);
         const lx = labelStageRect.x;
         const ly = labelStageRect.y;
-        // 오버레이에는 R 번호만 둔다. 처리 기준 배지(경계 기반·텍스트 기반)는 다른 박스 선택을 가려서 뺀다.
+        const shownFontSize = Number(override.font_size) || overlayItemFontSize(region) || 0;
+        const tagText = shownFontSize ? `${labelText} · ${shownFontSize}px` : labelText;
+        // 오버레이에는 R 번호와 현재 글자 크기만 간결히 둔다. 처리 기준 배지는 다른 박스 선택을 가려서 뺀다.
         const label = new Konva.Label({ x: lx, y: Math.max(0, ly - 18), listening: false });
-        label.opacity(selected ? 0.95 : 0.55);
-        label.add(new Konva.Tag({ fill: selected ? "#ef4444" : regionColor }));
-        label.add(new Konva.Text({ text: labelText, fill: "white", padding: 3, fontSize: 11, fontStyle: "bold" }));
+        label.opacity(selected ? 0.96 : 0.78);
+        label.add(new Konva.Tag({ fill: selected ? "#ef4444" : regionColor, cornerRadius: 3 }));
+        label.add(new Konva.Text({ text: tagText, fill: "white", padding: 3, fontSize: 11, fontStyle: "bold" }));
         layer.add(label);
       }
     });
@@ -1742,6 +1744,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                     }}
                   />
                   <button type="button" onClick={() => patch({ font_size: Math.min(160, fontImg + 1) }, `size:${floatingEditor.rid}`)}>+</button>
+                  {onMatchAllFontSize ? (
+                    <button
+                      type="button"
+                      className="inplace-match-all"
+                      onClick={() => onMatchAllFontSize(fontImg)}
+                      title={`이 페이지의 모든 박스를 ${fontImg}px로 맞춥니다 (실행 취소 가능)`}
+                    >전체 맞춤</button>
+                  ) : null}
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="정렬">

@@ -1,9 +1,9 @@
 # 코드베이스 파일 맵
 
-> 마지막 확인: 2026-10-06. 현재 구조 트리와 pipeline 파일 섹션을 실제 모듈 기준으로 정리하고, app 안전성 보강(파일 서빙 제한, subprocess 공유, atomic JSON 쓰기 등)을 반영했다.
+> 마지막 확인: 2026-11-28. 현재 구조 트리와 프론트엔드·파이프라인·스크립트 섹션을 실제 모듈 기준으로 갱신했다.
 > 표준 진입점은 `app.py`(편집기)와 `run_pipeline.py`(CLI)다.
 
-작성일: 2026-05-05 / 최종 갱신: 2026-10-20
+작성일: 2026-05-05 / 최종 갱신: 2026-11-28
 
 2026-10-20: 근거 검증형 용어집을 작품 메모(인물·말투·고유 용어)와 영역별 화자 지정으로 단순화했다. 흐름은 [WORK_GLOSSARY.md](WORK_GLOSSARY.md) 참고.
 
@@ -27,8 +27,23 @@ NEW_COMIC_TRANSLATOR/
 │   ├── final.py            # OCR·번역 실행(run-final), 글자 입히기 적용, 내보내기, 이미지 생성 결과, /api/file
 │   ├── restore.py          # /api/restore/* (AI 글자 지우기·배경 복원)
 │   └── system.py           # 서버 상태·재시작, LaMa 작업 프로세스, OCR 모델·글꼴 목록, 사용자 매뉴얼
-├── scripts/run_editor_mcp.py           # UI 독립 stdio MCP 진입점 (조회·검토 초안)
-├── scripts/configure_editor_mcp.py     # 프로젝트 로컬 Codex/Claude MCP 설정 생성
+├── scripts/                # MCP·디버그·배치·마이그레이션·메모리 측정 스크립트
+│   ├── run_editor_mcp.py       # UI 독립 stdio MCP 진입점 (조회·검토 초안)
+│   ├── configure_editor_mcp.py # 프로젝트 로컬 Codex/Claude MCP 설정 생성
+│   ├── run_debug_pipeline.py   # Debug 이미지 일괄 실행 wrapper
+│   ├── visualize_debug.py      # Debug bbox 시각화
+│   ├── run_page_flow.py        # 단일 페이지 편집기 흐름 일괄 실행(bind→analyze→regions→erase→final)
+│   ├── series_batch.py         # 권 단위 일괄 처리(생성→스크리닝→편집기 흐름 처리)
+│   ├── series_select.py        # 로컬 분석 기반 AI 처리 대상 페이지 선별
+│   ├── series_spend.py         # 프로젝트 누적 지출 추정·예산 한도 점검
+│   ├── series_translate.py     # 권 단위 LLM 스크리닝 및 선별 페이지 이미지 통번역
+│   ├── series_triage.py        # 썸네일 시트 기반 특별 페이지(표지·컬러 등) 저비용 선별
+│   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기
+│   ├── prepare_workspace.py    # 데이터 홈 기본 폴더·안내 생성
+│   ├── migrate_workspace.py    # 로컬 작업 데이터를 데이터 홈으로 APFS 백업 이전
+│   ├── migrate_input_sources.py # 일반 페이지 원본 해시 재연결 마이그레이션
+│   ├── probe_lama_shape_memory.py # LaMa(MPS) 입력 크기 변화 메모리 footprint 측정
+│   └── probe_step3_memory.py   # Step 3 반복 호출 메모리 증가 측정
 ├── web/                      # app.py 정적 자산 (index.html, styles.css, app.bundle.js)
 ├── frontend/                    # web 프론트엔드 소스 + esbuild 빌드 설정
 │   ├── package.json
@@ -39,17 +54,30 @@ NEW_COMIC_TRANSLATOR/
 │       ├── StartScreen.jsx      # 홈: 파일·폴더 불러오기, 최근 프로젝트, 분석 방법
 │       ├── ServerFolderPicker.jsx # 홈: 서버 폴더(외장 /Volumes 포함) 둘러보기·선택 창
 │       ├── PagePreparation.jsx  # 가로 이미지 나누기: 미리보기 창(시작 화면)과 같은 프로젝트에 적용
+│       ├── SourceLinks.jsx      # 원본 폴더 재연결 미리보기·적용 컨트롤
 │       ├── ServerStatus.jsx     # 서버 연결·코드 버전 상태등 (재시작·새로고침 필요 표시, 작업 진행률과 별개)
-│       ├── ImagePreview.jsx     # 비교 이미지 확대·전체/너비 맞춤
+│       ├── ImagePreview.jsx     # 비교 이미지 확대·전체/너비 맞춤 (버전 갱신 시 깜박임 방지)
+│       ├── OriginalFocusPane.jsx # 글자 입히기 원본 패널 (선택 박스 확대 연동)
 │       ├── GlossaryPanel.jsx    # 프로젝트명 옆 작품 메모: 작품 연결·인물/용어 표 편집·URL 초안
+│       ├── SpeakerPicker.jsx    # 기타(9) 화자 검색 선택 대화상자
 │       ├── EditorCanvas.jsx      # Step 3 영역 분석 캔버스 (Konva)
 │       ├── OverlayCanvas.jsx     # Step 5 텍스트 오버레이 편집 캔버스 (Konva)
+│       ├── FloatingPanel.jsx     # 캔버스 위 드래그·접기·선택영역 자동 회피 플로팅 패널
 │       ├── DialogueList.jsx      # 글자 입히기 탭 대사 리스트 (원문·번역·검수 상태·필터)
 │       ├── AiErasePanel.jsx      # AI 글자 지우기: 확인 창 + 진행·후보·적용 카드 (이미지 편집 모델, 영역 모드와 쪽 전체 모드)
+│       ├── ImageGenerationPanel.jsx # 이미지 생성 권장 배지·미검토 생성 후보 비교 대화상자
 │       ├── PageJump.jsx          # 상단의 [쪽 번호] / 전체 쪽수 입력 이동
+│       ├── DialogHost.jsx        # 브라우저 confirm/prompt 대체 앱 내 확인·입력 대화상자 호스트
+│       ├── dialogs.js            # askConfirm()/askText() 대화상자 요청 창구
+│       ├── GuidanceToolIcon.jsx  # 영역 분석 도구 공통 SVG 선 아이콘
+│       ├── canvasLabels.js       # 영역 분석 캔버스 TG/R 번호 겹침 회피 배치 계산
+│       ├── regionExclusion.js    # TG/R 제외 미리보기 및 삭제된 수동 가이드 정리
 │       ├── keymap.js             # 키보드·마우스 단축키 단일 정의
 │       ├── viewportControls.js   # 두 캔버스 공용 확대/이동/맞춤
 │       ├── OcrBatchPrompt.jsx    # 수동 작업 60%·80% 진행 시 백그라운드 번역을 묻는 알림·진행 표시
+│       ├── OcrJobsDrawer.jsx     # 상단 '번역·작업' 드로어: OCR·번역 대기열, 추가 프롬프트, 넓게 보기(4단 보드)
+│       ├── TaskProgressModal.jsx # 번역·재번역·AI 통번역·효과음 찾기 실시간 진행 팝업(단계·경과 시간·로그, 백그라운드 숨김)
+│       ├── PageCropModal.jsx   # 편집기 내 단일 페이지 여백 자동 감지·드래그 크롭 모달(원본 보존·기존 좌표 보정)
 │       ├── ImageGenProgress.jsx  # AI로 통번역(이미지 생성) 진행 창: 모델·경과 시간·진행 메시지, 완료 뒤 결과 보기
 │       ├── ShortcutHelp.jsx      # ? 단축키 도움말
 │       ├── regionTypes.js        # 경계 기반/텍스트 기반 용어 및 과거 타입 호환
@@ -64,8 +92,6 @@ NEW_COMIC_TRANSLATOR/
 │       ├── RegionTypeBadge.jsx   # 공통 처리 기준 배지
 │       └── lib.js                # 공용 순수 헬퍼 함수 + 상수
 ├── run_pipeline.py             # CLI 진입점
-├── scripts/run_debug_pipeline.py       # Debug 이미지 일괄 실행 wrapper
-├── scripts/visualize_debug.py          # Debug bbox 시각화
 ├── pytest.ini                  # pytest 수집 경로를 tests/로 고정
 ├── ruff.toml                   # 린트 기준 (ruff check .)
 ├── .github/workflows/ci.yml    # push·PR마다 린트와 테스트 자동 실행
@@ -80,7 +106,9 @@ NEW_COMIC_TRANSLATOR/
 └── pipeline/
     ├── pipeline_runner.py      # 5단계 파이프라인 실행 엔진 + stream_subprocess()
     ├── input_preprocessor.py   # 입력 정리 (가로 2페이지 spread 자동 분할)
-    ├── page_preparation.py     # UI 입력: 중앙 표지 crop·우→좌 펼침 계획(page_plan·build_plan)과 같은 프로젝트 안 분할(split_in_place, 원본 보존)
+    ├── page_preparation.py     # UI 입력: 중앙 표지 crop(흰색·회색 등 균일 여백 포함)·우→좌 펼침 계획(page_plan·build_plan)과 같은 프로젝트 안 분할(split_in_place, 원본 보존)
+    ├── page_crop.py            # 편집기 내 단일 페이지 여백 자르기·크롭 엔진(외부 원본 무손상, 기존 작업 JSON·마스크·복원 패치·최종 이미지 좌표/크기 보정)
+    ├── page_renumber.py        # 프로젝트 내 페이지 파일명과 연관 작업 산출물을 5자리 순번(00001…)으로 원자적 일괄 리네이밍(외부 원본 무손상·고아 파일 격리)
     ├── cloud_vision_api.py     # Step 1
     ├── text_group_builder_v2.py  # Step 2
     ├── dialogue_extractor.py   # Step 3 진입점 (경계 기반 검출 + 텍스트 기반 지우기 + OCR sheet)
@@ -97,6 +125,10 @@ NEW_COMIC_TRANSLATOR/
     ├── manual_guidance.py      # 편집기 guidance → 유효 TG 생성, atomic JSON 쓰기
     ├── region_types.py         # 처리 기준 상수·기존 JSON 타입 호환·비파괴 projection
     ├── editor_review_bridge.py # 세션 산출물 조회·이미지 crop·revision·미적용 검토 초안
+    ├── image_generation_bridge.py # 이미지 생성 권장·요청·미검토 후보 등록 브리지
+    ├── paths.py                # 데이터 홈(`~/ComicTranslator`, `COMIC_TRANSLATOR_HOME`) 경로 정의
+    ├── project_paths.py        # 프로젝트 JSON 상대 경로 저장·실행 시 절대 경로 해석
+    ├── source_library.py       # 원본 폴더 직접 참조 및 호스트별 해시 재연결
     ├── geometry.py             # 사각형 좌표 유틸
     ├── gemini_ocr_translate_v5.py  # Step 4 (GPT-6.1 Terra 기본, OpenAI Responses API · Gemini generate_content 선택)
     ├── openai_tasks.py        # OpenAI 작업별 Terra/Sol/Luna 라우팅·JSON 출력·제한 승격
@@ -115,7 +147,7 @@ NEW_COMIC_TRANSLATOR/
     ├── gemini_image.py         # Gemini 이미지 모델(Nano Banana 2.1) 편집. 비율 프리셋 덧대기·축소·잘라내기
     ├── openai_image_redraw.py  # 렌더 생략 페이지 이미지 재생성 (app export, OpenAI·Gemini 분기)
     ├── vis/                    # pipeline 진단 시각화 도구
-    ├── experimental/           # pipeline 승격 후보 실험 모듈
+    ├── experimental/           # pipeline 승격 후보 실험 모듈 (`inpaint_candidate.py`, `clone_stamp.py`)
     ├── ocr_reference/          # 글꼴 스타일 참고 이미지
     ├── archive/                # 폐기 모듈 보관 (floodfill_anchor_probe.py, apply_masking.py 등)
     └── __init__.py
@@ -235,9 +267,19 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/keymap.js` | 단축키 단일 정의(키 조합, 탭 범위, 조건, 동작 id, 설명). App 디스패처·툴바 tooltip·도움말이 읽고, `tests/test_docs_sync.py`가 `docs/editor_manual.html` 단축키 표와 대조 |
 | `frontend/src/viewportControls.js` | 두 Konva 캔버스 공용 보기 조작 — 휠=이동, 핀치·Ctrl/Cmd+휠=확대, Space·휠버튼·Hand 도구 드래그 이동, 맞춤/100%/선택 확대 |
 | `frontend/src/OcrBatchPrompt.jsx` | 확인한 페이지(영역 분석 탭에서 적용 안 한 변경 없이 넘긴 페이지, `hooks/useReviewProgress.js`가 브라우저에 세션별로 기억)의 비율이 처리 대상 페이지의 60%, 80%를 넘을 때마다 한 번씩 비차단 알림을 띄우고, 시작하면 `image_id: "batch"`로 백그라운드 OCR·번역을 돌린다. 진행 중에는 그 페이지만 편집을 잠그고, 번역이 끝난 페이지는 묶음이 끝나기 전이라도 바로 풀린다(`bgOcr.finishedIds`). 마지막 처리 대상 페이지에 도착하면 60%·80% 설정과 상관없이 항상 `LastPagePrompt`로 남은 페이지(분석 끝, 번역 전) 전부를 번역할지 묻는다(지금 페이지 포함 선택 가능) |
+| `frontend/src/OcrJobsDrawer.jsx` | 상단 `번역·작업` 칩(`Alt+4`)으로 여는 공용 슬라이드 드로어. OCR·번역 대기열·실행 버튼·모델·추가 번역 프롬프트·작업 기록·백그라운드 진행 상태를 탭 전환 없이 확인하며, `넓게 보기`로 4단 보드 전환을 지원한다 |
+| `frontend/src/TaskProgressModal.jsx` | 페이지 번역·재번역·AI 통번역·효과음 찾기 실행 시 단계·경과 시간·최근 서버 로그를 띄우는 실시간 진행 팝업. 닫아도 서버에서 작업이 계속되며 상단 칩으로 다시 열 수 있다 |
+| `frontend/src/PageCropModal.jsx` | 편집기 상단 `자르기·분할` 버튼에서 여는 모달. 좌우·상하 균일 여백 자동 감지·드래그 크롭(`POST /api/page/crop-suggest`, `/api/page/crop`)과 단일 페이지 분할선 드래그 우→좌 2쪽 나누기(`POST /api/page/split`)를 함께 제공한다 |
+| `pipeline/page_crop.py` | 단일 페이지 크롭·분할 시 외부 원본을 건드리지 않고 프로젝트 소유 PNG로 저장하며, 기존 CV·TG·영역·가이드·오버레이·AI 복원 패치·최종 출력의 좌표와 크기를 함께 보정·분할한다 |
+| `pipeline/page_renumber.py` | 프로젝트의 모든 페이지와 연관 작업 파일(`input`, `work/json`, `masked`, `vis`, `sheets`, `speakers`, `page_policy`, `restore`, `image_generation`, `output/final`)을 5자리 순번(`00001…`)으로 2단계 원자적 리네이밍한다 |
 | `frontend/src/ImageGenProgress.jsx` | 편집기의 AI로 통번역·내보내기 탭 이미지 생성(`/api/export/generate-missing/stream`)의 비차단 진행 창. 모델·페이지·경과 시간과 서버 진행 메시지 마지막 4줄을 보여 준다. 생성 중에는 그 페이지만 잠그고(`App.jsx`의 `selectedInImageGen`), 이미지 생성(export) 작업은 화면 전체 잠금(`anyBusy`)에서 뺀다. 이미지 모델은 OCR·번역 모델의 제공자를 따르고(Gemini면 나노바나나), 확인 창에 따라간 모델을 적는다 |
 | `frontend/src/ShortcutHelp.jsx` | `?`로 여는 단축키 도움말. 현재 탭의 keymap 항목을 묶어 표시 |
 | `frontend/src/AiErasePanel.jsx` | 영역 분석 탭의 AI 글자 지우기. 텍스트 기반 영역의 "지우기" 줄 `AI` 칸(`App.jsx`)이 여는 확인 창(경로·시간·비용 안내, 취소 포커스, Esc 닫기)에서 시작한다. 쪽 전체는 상단 `⋯` 메뉴의 `AI로 쪽 전체 지우기`가 같은 확인 창을 쪽 모드로 연다(`App.jsx`의 `aiEraseTarget`). 오른쪽 패널에는 진행·후보·적용됨 상태일 때만 카드가 뜨고, 후보는 비교 미리보기 "AI 지움 후보" 탭에 띄워 적용·버리기·해제한다. 영역 모드 결과는 같은 영역 패치만, 쪽 전체 결과는 이전 쪽 전체 패치만 교체한다. 적용된 패치 목록은 `onPatches`로 `App.jsx`에 알려 `AI` 칸의 선택 표시에 쓴다. 카드의 `×`는 카드를 `AI 지움 N건` 칩으로 접고 그 상태를 `localStorage`(`ai-erase-card-collapsed`)에 저장해 쪽을 옮겨도 유지한다(칩을 누르면 펼침). 작업 중·후보 준비·오류일 때는 접어 두었어도 카드가 보인다 |
+| `frontend/src/FloatingPanel.jsx` | 캔버스 위 드래그·접기 플로팅 패널(`guidance-inspector` 등). 창 오른쪽 끝 기준 위치를 기억하고 선택 영역과 겹치면 자동으로 비킨다 |
+| `frontend/src/OriginalFocusPane.jsx` | 글자 입히기 탭 왼쪽 원본 패널. 캔버스에서 박스를 클릭해 확대할 때 원본도 같은 영역(`focusRect`)으로 연동 확대한다 |
+| `frontend/src/DialogHost.jsx`, `dialogs.js` | 브라우저 기본 `confirm()`/`prompt()`를 대체하는 앱 내 확인·입력 대화상자(`askConfirm`, `askText`). 위험 동작은 취소 버튼에 먼저 초점을 둔다 |
+| `frontend/src/SpeakerPicker.jsx` | 영역 분석 탭 화자 지정 `9`(기타) 단축키로 여는 전체 인물 검색 선택 창 |
+| `frontend/src/SourceLinks.jsx` | 프로젝트 원본 폴더 연결 상태 확인 및 해시 기반 재연결 미리보기·적용 컨트롤 |
 | `frontend/src/PageJump.jsx` | 상단 파일 이동의 `[쪽 번호] / 전체 쪽수` 입력. Enter나 포커스 이탈 때 이동하고, 범위 밖 번호는 가까운 쪽으로 맞춘다 |
 | `frontend/src/DialogueList.jsx` | 글자 입히기 탭 오른쪽 패널의 대사 리스트 — 읽는 순서, 원문·번역, 확인/질문 상태, 빈 번역 경고, 필터. Shift/Cmd+클릭으로 여러 박스를 고르면 `extraKeys`에 든 행을 `grouped`로 강조하고, 클릭 이벤트를 `onSelect(rid, event)`로 넘긴다. 상태 계산과 J/K/Y/Q 동작, 다중 선택 처리는 `App.jsx`가 맡는다 |
 | `frontend/src/App.jsx` | 세션 관리, 이미지 목록·페이지 선택, 워크플로우 탭(분석/OCR/오버레이/내보내기)의 편집 상태와 화면 조립. 탭끼리 함께 쓰는 상태(선택 페이지, guidance·overlayGuidance, 편집 버전, 단축키 디스패처)는 여기 두고, 따로 떼어 낼 수 있는 상태 묶음은 아래 `hooks/` 훅이 맡는다. Action History의 텍스트 기반 줄에서 LaMa 강제 토글(`manual_regions[].inpaint_engine = "lama"`). 선택한 텍스트 기반 영역(자동·수동 모두)은 도구 모음 LaMa 버튼·오른쪽 패널로 영역 키에 고정하며(`guidance.inpaint_engine_overrides = [{target_key, engine: "lama"}]`), 분석 적용 때 Step 3가 반영한다 |
@@ -283,6 +325,22 @@ Debug 산출물 시각화 도구다.
 - 빨간색: sentence/union bbox
 - 파란색: matched cluster bbox
 - 초록색: line bbox
+
+### 기타 `scripts/` 운영·일괄 처리·진단 스크립트
+
+| 파일 | 역할 |
+| --- | --- |
+| `scripts/run_page_flow.py` | 한 페이지를 편집기와 같은 흐름(`bind → analyze → regions → erase → final`)으로 처리해 프로젝트에 R·배경 패치·오버레이 기록 |
+| `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
+| `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
+| `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
+| `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
+| `scripts/series_spend.py` | 프로젝트 누적 지출 추정 및 예산 한도(`--limit`) 검사 |
+| `scripts/cover_title_redraw.py` | 표지 작품명 영역만 크롭해 이미지 모델로 한국어화 후 원본에 합성 |
+| `scripts/prepare_workspace.py` | 데이터 홈(`~/ComicTranslator`) 기본 폴더와 안내 생성 |
+| `scripts/migrate_workspace.py` | 로컬 작업 데이터를 APFS clone 백업과 함께 데이터 홈으로 이전·롤백 |
+| `scripts/migrate_input_sources.py` | 일반 페이지를 해시 일치 원본 폴더에 재연결하고 분할 조각을 프로젝트 소유로 보존 |
+| `scripts/probe_lama_shape_memory.py`, `scripts/probe_step3_memory.py` | LaMa(MPS) 입력 크기 변화·Step 3 반복 호출 메모리 footprint 진단 ([조사 메모](BATCH_MEMORY_GROWTH_NOTES.md)) |
 
 ## Proof 영역
 
@@ -434,14 +492,18 @@ region_type 분류 (`_classify_anchor_region`): `bubble`, `narration_like`, `noi
 - 출력: `proof/overlay-branch/_debug/inflection_lines/`
 - 기존 proof/src wrapper는 제거됐고 이 모듈을 직접 사용한다.
 
-### `pipeline/experimental/inpaint_candidate.py`
+### `pipeline/experimental/inpaint_candidate.py`, `clone_stamp.py`
 
-flood 실패 후보에 TELEA inpaint를 적용하는 승격 후보 실험 모듈이다.
+승격 후보 실험 모듈이다.
 
-- 입력: `proof/json/{num}_flood_vis.json`, `test_image/{num}.jpg`
-- 출력: `proof/inpaint/`
-- 기존 inpaint 실험 스크립트는 이 모듈로 흡수됐다.
-- 검증 실행 wrapper는 현재 없다. 모듈을 직접 호출한다.
+- `inpaint_candidate.py`: flood 실패 후보에 TELEA inpaint를 적용하는 실험 모듈(입력 `proof/json/{num}_flood_vis.json`, 출력 `proof/inpaint/`).
+- `clone_stamp.py`: 마스크 영역을 생성 대신 같은 이미지의 다른 위치 픽셀로 복사해 채우는 클론 스탬프 실험 모듈.
+
+### `pipeline/paths.py`, `project_paths.py`, `source_library.py`
+
+- `paths.py`: 데이터 홈(`~/ComicTranslator`, `COMIC_TRANSLATOR_HOME` 오버라이드)과 프로젝트·캐시·모델·내보내기 경로 정의 ([저장 위치 안내](STORAGE_LAYOUT.md)).
+- `project_paths.py`: 프로젝트 JSON 경로를 상대 경로로 저장하고 실행 시 절대 경로로 복원(구 절대 경로 호환).
+- `source_library.py`: 원본 폴더 직접 참조, 분할 소유 입력 관리, 기기별 해시 기반 원본 재연결 미리보기·적용 ([입력 원본 안내](INPUT_SOURCES.md)).
 
 ### `pipeline/gemini_ocr_translate_v5.py`
 

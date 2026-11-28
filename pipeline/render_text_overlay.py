@@ -129,7 +129,11 @@ def load_overlay_guidance(path: Path | None) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    from pipeline.project_paths import runtime_json
+
+    return runtime_json(path, data)
 
 
 def overlay_region_overrides(overlay_guidance: dict) -> dict[str, dict]:
@@ -668,7 +672,13 @@ def font_path_from_overlay_override(override: dict | None, default_font_path: Pa
         if font_style == "etc":
             raw_path = override.get("font_path") or override.get("custom_font_path")
             if raw_path:
-                candidate = Path(str(raw_path))
+                raw_text = str(raw_path)
+                if raw_text.startswith("@repo/"):
+                    from pipeline.paths import REPO_ROOT
+
+                    candidate = REPO_ROOT / raw_text[6:]
+                else:
+                    candidate = Path(raw_text)
                 if candidate.exists():
                     return candidate
             return default_font_path

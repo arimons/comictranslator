@@ -41,9 +41,9 @@ export const KEYMAP = [
 
   // 탭·페이지: 모든 탭
   { id: "tab.guidance", context: "global", group: "탭·페이지", label: "영역 분석 탭", kind: "key", keys: [["Alt", "1"]], match: { code: DIGIT_CODES(1), alt: true }, action: "tab", arg: "guidance" },
-  { id: "tab.ocr", context: "global", group: "탭·페이지", label: "글자인식/번역 탭", kind: "key", keys: [["Alt", "2"]], match: { code: DIGIT_CODES(2), alt: true }, action: "tab", arg: "ocr" },
-  { id: "tab.overlay", context: "global", group: "탭·페이지", label: "글자 입히기 탭", kind: "key", keys: [["Alt", "3"]], match: { code: DIGIT_CODES(3), alt: true }, action: "tab", arg: "overlay" },
-  { id: "tab.export", context: "global", group: "탭·페이지", label: "내보내기 탭", kind: "key", keys: [["Alt", "4"]], match: { code: DIGIT_CODES(4), alt: true }, action: "tab", arg: "export" },
+  { id: "tab.overlay", context: "global", group: "탭·페이지", label: "글자 입히기 탭", kind: "key", keys: [["Alt", "2"]], match: { code: DIGIT_CODES(2), alt: true }, action: "tab", arg: "overlay" },
+  { id: "tab.export", context: "global", group: "탭·페이지", label: "내보내기 탭", kind: "key", keys: [["Alt", "3"]], match: { code: DIGIT_CODES(3), alt: true }, action: "tab", arg: "export" },
+  { id: "drawer.jobs", context: "global", group: "탭·페이지", label: "번역·작업 드로어 열기/닫기", kind: "key", keys: [["Alt", "4"]], match: { code: DIGIT_CODES(4), alt: true }, action: "drawer.jobs" },
   { id: "page.prev", context: "global", group: "탭·페이지", label: "이전 페이지", kind: "key", keys: [["PgUp"], ["Alt", "←"]], match: [{ code: "PageUp" }, { code: "ArrowLeft", alt: true }], action: "page.prev" },
   { id: "page.prev.arrow", context: "global", group: "탭·페이지", label: "이전 페이지 (선택한 region·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["←"]], match: { code: "ArrowLeft" }, action: "page.prev" },
   { id: "page.next.arrow", context: "global", group: "탭·페이지", label: "다음 페이지 (선택한 region·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["→"]], match: { code: "ArrowRight" }, action: "page.next" },
