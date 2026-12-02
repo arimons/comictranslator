@@ -383,7 +383,9 @@ def crop_page_artifacts(
     work = session_base / "work"
     json_dir = work / "json"
     _save_cropped_image(work / "masked" / f"{stem}_masked.jpg", box, expected)
+    _save_cropped_image(work / "masked" / f"{stem}_cleaning_layer.png", box, expected)
     _save_cropped_image(work / "vis" / f"{stem}_bubble_vis.jpg", box, expected)
+    _save_cropped_image(work / "ctd_mask" / f"{stem}_ctd_seg.png", box, expected)
     _save_cropped_image(session_base / "output" / "final" / f"{stem}_final.jpg", box, expected)
     _crop_restore_dir(work / "restore" / stem, cx, cy, cw, ch, expected)
 
@@ -644,7 +646,9 @@ def split_page_artifacts(
 
                 if preserve_work:
                     _copy_cropped_image(work / "masked" / f"{stem}_masked.jpg", work / "masked" / f"{child_stem}_masked.jpg", box, expected)
+                    _copy_cropped_image(work / "masked" / f"{stem}_cleaning_layer.png", work / "masked" / f"{child_stem}_cleaning_layer.png", box, expected)
                     _copy_cropped_image(work / "vis" / f"{stem}_bubble_vis.jpg", work / "vis" / f"{child_stem}_bubble_vis.jpg", box, expected)
+                    _copy_cropped_image(work / "ctd_mask" / f"{stem}_ctd_seg.png", work / "ctd_mask" / f"{child_stem}_ctd_seg.png", box, expected)
                     child_final = session_base / "output" / "final" / f"{child_stem}_final.jpg"
                     has_final = _copy_cropped_image(session_base / "output" / "final" / f"{stem}_final.jpg", child_final, box, expected)
                     _copy_cropped_restore_dir(work / "restore" / stem, work / "restore" / child_stem, hx, hy, hw, hh, expected)

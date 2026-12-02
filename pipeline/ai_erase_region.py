@@ -21,6 +21,8 @@ ERASE_MARGIN = 60
 STROKE_DILATE = 8
 # 확정한 패치를 쪽 재분석 뒤에도 남길지 정할 때, 영역이 패치 대상 사각형과 이 비율 이상 겹치면 같은 자리로 본다
 PATCH_KEEP_OVERLAP = 0.3
+# run_page_flow.py가 한국어 제목(draws) 합성 마스크를 좌우로 넓히는 비율과 맞춘다
+DRAW_MASK_SPREAD = 0.2
 
 
 def region_erase_rect(region: dict) -> list[int] | None:
@@ -164,3 +166,102 @@ def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[
         if not any(overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP for rect in region_rects):
             stale.append(str(patch["id"]))
     return stale
+
+
+def _valid_rect(raw: object) -> list[int] | None:
+    if isinstance(raw, (list, tuple)) and len(raw) >= 4:
+        x, y, w, h = (int(round(float(v))) for v in raw[:4])
+        if w > 0 and h > 0:
+            return [x, y, w, h]
+    return None
+
+
+def collect_ai_erase_allowed_rects(
+    regions_payload: object,
+    manual_guidance: object = None,
+    ai_draw_payload: object = None,
+) -> list[list[int]]:
+    """영역 기반 AI 지우기 패치를 합성할 때 허용되는 현재 영역 사각형 목록.
+
+    - 현재 `regions.json`의 영역(R) 사각형
+    - 현재 `manual_guidance.json`의 수동 영역(`manual_regions`) 사각형(단, 제외된 수동 영역은 건너뜀)
+    - `ai_draw.json`의 AI 직접 그리기(`draws`, 좌우 `DRAW_MASK_SPREAD` 확장) 사각형
+    """
+    rects: list[list[int]] = []
+    regions = regions_payload.get("regions", []) if isinstance(regions_payload, dict) else (regions_payload if isinstance(regions_payload, list) else [])
+    for region in regions:
+        if not isinstance(region, dict):
+            continue
+        if region.get("preserve_original") is True:
+            continue
+        for key in ("unboxed_rect", "erase_rect", "bubble_rect"):
+            rect = _valid_rect(region.get(key))
+            if rect is not None:
+                rects.append(rect)
+
+    if isinstance(manual_guidance, dict):
+        suppressed_origins = {
+            str(item.get("instance_ref", "")).split("|", 1)[0]
+            for item in (manual_guidance.get("suppressed_regions") or [])
+            if isinstance(item, dict) and item.get("instance_ref")
+        }
+        for guide in manual_guidance.get("manual_regions") or []:
+            if not isinstance(guide, dict):
+                continue
+            gid = guide.get("id")
+            if gid and str(gid) in suppressed_origins:
+                continue
+            for key in ("unboxed_rect", "bubble_rect", "rect"):
+                rect = _valid_rect(guide.get(key))
+                if rect is not None:
+                    rects.append(rect)
+                    break
+
+    draws = ai_draw_payload if isinstance(ai_draw_payload, list) else (ai_draw_payload.get("draws", []) if isinstance(ai_draw_payload, dict) else [])
+    for item in draws:
+        if not isinstance(item, dict):
+            continue
+        rect = _valid_rect(item.get("rect"))
+        if rect is None:
+            continue
+        x, y, w, h = rect
+        gx = int(w * DRAW_MASK_SPREAD)
+        rects.append([max(0, x - gx), y, w + gx * 2, h])
+
+    return rects
+
+
+def deleted_region_rects(prev_rects: list[list[int]], curr_rects: list[list[int]]) -> list[list[int]]:
+    """이전 영역 목록에서 사라진(현재 어느 영역과도 충분히 겹치지 않는) 사각형들."""
+    deleted: list[list[int]] = []
+    for raw in prev_rects:
+        rect = _valid_rect(raw)
+        if rect is None:
+            continue
+        if not any(overlap_ratio(rect, curr) >= PATCH_KEEP_OVERLAP for curr in curr_rects):
+            deleted.append(rect)
+    return deleted
+
+
+def sync_patch_excluded_rects(
+    existing_excluded: list[list[int]] | None,
+    prev_rects: list[list[int]],
+    curr_rects: list[list[int]],
+) -> list[list[int]]:
+    """쪽 전체 AI 지우기 패치의 제외 영역 목록을 최신 영역 목록에 맞춰 갱신한다.
+
+    - 사용자가 다시 살린(현재 영역과 겹치는) 사각형은 제외 목록에서 뺀다.
+    - 이번에 새로 삭제된 영역 사각형은 중복 없이 제외 목록에 더한다.
+    """
+    kept: list[list[int]] = []
+    for raw in existing_excluded or []:
+        rect = _valid_rect(raw)
+        if rect is None:
+            continue
+        if any(overlap_ratio(rect, curr) >= PATCH_KEEP_OVERLAP for curr in curr_rects):
+            continue
+        kept.append(rect)
+    for rect in deleted_region_rects(prev_rects, curr_rects):
+        if not any(overlap_ratio(rect, old) >= 0.8 and overlap_ratio(old, rect) >= 0.8 for old in kept):
+            kept.append(rect)
+    return kept

@@ -388,15 +388,16 @@ def filter_furigana_lines(lines: List[Dict], avg_width: float, image_height: flo
             left_x, left_y, left_w, left_h = left["bbox"]
             left_y_end = left_y + left_h
 
+            # 거리 제한을 먼저 본다. 멀리 있는 넓은 효과음 줄과 폭을 비교하면 대사 열이 후리가나로 지워진다.
+            if left_x < lx - x_search_limit:
+                break
+
             y_overlap = not (line_y_end < left_y - y_tol or ly > left_y_end + y_tol)
 
             if y_overlap:
                 if lw <= left_w * 0.60:
                     is_furigana = True
                     break
-
-            if left_x < lx - x_search_limit:
-                break
 
         if not is_furigana:
             filtered.append(line)

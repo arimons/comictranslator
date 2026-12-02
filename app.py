@@ -70,10 +70,11 @@ load_dotenv()
 
 from pipeline.paths import (REPO_ROOT as ROOT, WEB_DIR as UI_DIR, PROJECTS_DIR as SESSION_ROOT,
                             INPUT_CACHE_DIR, CV_CACHE_DIR, ANALYSIS_CACHE_DIR, GLOSSARY_DIR, DATA_HOME, export_directory)
-ANALYSIS_CACHE_VERSION = "2026-05-29-region-suppress-v1"
+# 2026-12-02: Step 1-2 기본 텍스트 검출기를 로컬 CTD ONNX로 전환하고 text_style_metrics 극성 보정을 적용해
+# 분석 결과가 달라지므로 해시 캐시 버전을 올린다. 기존 프로젝트의 저장된 work/ 파일은 그대로 유지된다.
+ANALYSIS_CACHE_VERSION = "2026-12-02-ctd-local-v1"
 ANALYSIS_CACHE_COMPATIBLE_VERSIONS = {
     ANALYSIS_CACHE_VERSION,
-    "2026-05-29-seed-bright-component-v1",
 }
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 logger = logging.getLogger(__name__)
@@ -165,12 +166,16 @@ ANALYSIS_CACHE_ARTIFACTS = {
     "regions_json": "regions.json",
     "indexed_sheet_jpg": "indexed_sheet.jpg",
     "masked_jpg": "masked.jpg",
+    "cleaning_layer_png": "cleaning_layer.png",
     "bubble_vis_jpg": "bubble_vis.jpg",
+    "ctd_seg_png": "ctd_seg.png",
 }
 ANALYSIS_CACHE_LINK_ARTIFACTS = {
     "indexed_sheet_jpg",
     "masked_jpg",
+    "cleaning_layer_png",
     "bubble_vis_jpg",
+    "ctd_seg_png",
 }
 ANALYSIS_CACHE_REQUIRED = (
     "text_groups_json",
@@ -185,6 +190,7 @@ GUIDANCE_OUTPUT_ARTIFACTS = {
     "regions_json": "regions.json",
     "indexed_sheet_jpg": "indexed_sheet.jpg",
     "masked_jpg": "masked.jpg",
+    "cleaning_layer_png": "cleaning_layer.png",
     "bubble_vis_jpg": "bubble_vis.jpg",
 }
 GUIDANCE_OUTPUT_REQUIRED = (
@@ -1150,6 +1156,8 @@ def _guidance_outputs_in_place(record: dict[str, Any], cache_dir: Path) -> bool:
         if key == "regions_json":
             continue
         src = cache_dir / name
+        if not src.exists():
+            continue
         dest = Path(record[key])
         if key in ANALYSIS_CACHE_LINK_ARTIFACTS:
             if key == "bubble_vis_jpg" and regions_empty and not dest.is_symlink() and _visual_matches_input(record):
@@ -1190,7 +1198,8 @@ def backfill_analysis_cache_from_sessions(image_hash: str) -> bool:
 
 
 def hydrate_analysis_cache(record: dict[str, Any], image_hash: str, force: bool, log_callback, allow_backfill: bool = False) -> bool:
-    if record.get("analysis_route") == "standard":
+    # 명시적으로 고른 경로(기존 방식·표지)는 이미지 해시 공유 캐시를 읽거나 쓰지 않는다.
+    if record.get("analysis_route") in {"standard", "cover"}:
         return False
     if force:
         return False
@@ -1224,7 +1233,8 @@ def hydrate_analysis_cache(record: dict[str, Any], image_hash: str, force: bool,
 
 
 def store_analysis_cache(record: dict[str, Any], image_hash: str) -> bool:
-    if record.get("analysis_route") == "standard":
+    # 명시적으로 고른 경로(기존 방식·표지)는 이미지 해시 공유 캐시를 읽거나 쓰지 않는다.
+    if record.get("analysis_route") in {"standard", "cover"}:
         return False
     if not all(Path(record[key]).exists() for key in ANALYSIS_CACHE_REQUIRED):
         return False
@@ -1279,7 +1289,8 @@ def backfill_guidance_cache_from_sessions(image_hash: str) -> bool:
 
 
 def store_guidance_cache(record: dict[str, Any], image_hash: str) -> bool:
-    if record.get("analysis_route") == "standard":
+    # 명시적으로 고른 경로(기존 방식·표지)는 이미지 해시 공유 캐시를 읽거나 쓰지 않는다.
+    if record.get("analysis_route") in {"standard", "cover"}:
         return False
     guidance_path = Path(record["guidance_json"])
     if not guidance_path.exists():
@@ -1295,7 +1306,8 @@ def store_guidance_cache(record: dict[str, Any], image_hash: str) -> bool:
 
 
 def store_guidance_output_cache(record: dict[str, Any], image_hash: str, guidance: dict[str, Any]) -> bool:
-    if record.get("analysis_route") == "standard":
+    # 명시적으로 고른 경로(기존 방식·표지)는 이미지 해시 공유 캐시를 읽거나 쓰지 않는다.
+    if record.get("analysis_route") in {"standard", "cover"}:
         return False
     if not guidance_has_edits(guidance):
         return False
@@ -1330,7 +1342,8 @@ def store_guidance_output_cache(record: dict[str, Any], image_hash: str, guidanc
 
 
 def hydrate_guidance_output_cache(record: dict[str, Any], image_hash: str, guidance: dict[str, Any], log_callback) -> bool:
-    if record.get("analysis_route") == "standard":
+    # 명시적으로 고른 경로(기존 방식·표지)는 이미지 해시 공유 캐시를 읽거나 쓰지 않는다.
+    if record.get("analysis_route") in {"standard", "cover"}:
         return False
     if not guidance_has_edits(guidance):
         return False
@@ -1565,13 +1578,14 @@ def page_analysis_route(session_id: str, image_id: str) -> str:
     # 페이지 제외와 같은 프로젝트 로컬 정책. 기존 JSON에는 키가 없어도 된다.
     page_processing_excluded(session_id, image_id)
     policy = load_json(session_dir(session_id) / "work/page_policy" / f"{image_id}.json", default={})
-    return "standard" if policy.get("analysis_route") == "standard" else "auto"
+    route = policy.get("analysis_route")
+    return route if route in {"standard", "cover"} else "auto"
 
 
 class PageAnalysisRouteRequest(BaseModel):
     session_id: str
     image_id: str
-    route: Literal["standard", "auto"]
+    route: Literal["standard", "auto", "cover"]
 
 
 class PageProcessingRequest(BaseModel):
@@ -1639,11 +1653,14 @@ def image_record(
         "export_recovery_json": str(export_recovery_path),
         "indexed_sheet_jpg": str(sheets_dir / f"{stem}_indexed_sheet.jpg"),
         "masked_jpg": str(masked_dir / f"{stem}_masked.jpg"),
+        "cleaning_layer_png": str(masked_dir / f"{stem}_cleaning_layer.png"),
         "bubble_vis_jpg": str(vis_dir / f"{stem}_bubble_vis.jpg"),
+        "ctd_seg_png": str(work / "ctd_mask" / f"{stem}_ctd_seg.png"),
         "final_jpg": str(final_path),
         "bubble_vis_url": file_url(vis_dir / f"{stem}_bubble_vis.jpg"),
         "indexed_sheet_url": file_url(sheets_dir / f"{stem}_indexed_sheet.jpg"),
         "masked_url": file_url(masked_dir / f"{stem}_masked.jpg"),
+        "cleaning_layer_url": file_url(masked_dir / f"{stem}_cleaning_layer.png"),
         "final_url": file_url(path if excluded else final_path),
         "restore_dir": str(restore_dir),
         "restore_state_json": str(restore_dir / "state.json"),
@@ -2404,6 +2421,10 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
     clear_guidance_cleared_marker(record)
     guidance_path = Path(record["guidance_json"])
     previous_guidance = load_json(guidance_path, default={})
+    from pipeline.ai_erase_region import region_erase_rect
+
+    prev_regions_raw = (load_json(record["regions_json"], default={}) or {}).get("regions", []) if Path(record["regions_json"]).exists() else []
+    prev_region_rects = [rect for rect in (region_erase_rect(r) for r in prev_regions_raw if isinstance(r, dict)) if rect]
     can_reuse_unboxed_mask = (
         Path(record["masked_jpg"]).exists()
         and Path(record["regions_json"]).exists()
@@ -2436,6 +2457,7 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
         base_masked_path=record["masked_jpg"] if can_reuse_unboxed_mask else None,
         reuse_existing_unboxed_inpaint=can_reuse_unboxed_mask,
         force_standard=record.get("analysis_route") == "standard",
+        force_cover=record.get("analysis_route") == "cover",
     )
     if sheet_result.get("reused_unboxed_inpaint"):
         report["fast_path"] = {
@@ -2445,7 +2467,7 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
     if isinstance(sheet_result, dict) and isinstance(sheet_result.get("manual_guidance_report"), dict):
         report["manual_guidance"] = sheet_result["manual_guidance_report"]
         write_json(record["guidance_report_json"], report)
-    removed_patches = prune_stale_region_ai_patches(record)
+    removed_patches = prune_stale_region_ai_patches(record, prev_rects=prev_region_rects)
     if removed_patches:
         report["removed_ai_patches"] = removed_patches
         write_json(record["guidance_report_json"], report)
@@ -2930,6 +2952,81 @@ def build_session_export_zip(session_id: str) -> Path:
     return zip_path
 
 
+def _export_page_psd_for_record(record: dict[str, Any], output_psd_path: Path) -> tuple[Path, dict[str, Any]]:
+    from pipeline.psd_exporter import build_page_psd
+
+    export_recovery = load_json(Path(record["export_recovery_json"]), default={})
+    ai_redraw = isinstance(export_recovery, dict) and export_recovery.get("status") == "generated"
+    return build_page_psd(
+        original_image_path=record["input_path"],
+        output_psd_path=output_psd_path,
+        masked_image_path=record["masked_jpg"],
+        cleaning_layer_path=record["cleaning_layer_png"],
+        restore_state_path=record["restore_state_json"],
+        integrated_json_path=record["integrated_json"],
+        regions_json_path=record["regions_json"],
+        overlay_guidance_path=record["overlay_guidance_json"],
+        manual_guidance_path=record["guidance_json"],
+        final_image_path=record["final_jpg"],
+        ai_redraw_generated=ai_redraw,
+        processing_excluded=bool(record.get("processing_excluded")),
+    )
+
+
+def build_page_psd_file(session_id: str, image_id: str) -> Path:
+    data = load_session(session_id)
+    item = get_image(session_id, image_id)
+    input_path = Path(item["input_path"])
+    if not input_path.exists():
+        raise HTTPException(status_code=404, detail="원본 이미지가 없습니다.")
+    record = image_record(session_id, input_path, item.get("image_sha256"), item, probe_image=False, include_detail=False)
+    base_name = Path(safe_filename(item.get("name") or input_path.name)).stem
+    psd_dir = export_directory() / data["session_id"] / "psd"
+    psd_dir.mkdir(parents=True, exist_ok=True)
+    psd_path, _layout = _export_page_psd_for_record(record, psd_dir / f"{base_name}.psd")
+    return psd_path
+
+
+def build_session_psd_export_zip(session_id: str) -> Path:
+    from pipeline.psd_exporter import PSD_EXPORT_README, build_photoshop_jsx
+
+    data = load_session(session_id)
+    export_dir = export_directory() / data["session_id"]
+    psd_tmp_dir = export_dir / "psd_stage"
+    psd_tmp_dir.mkdir(parents=True, exist_ok=True)
+    base_zip_name = export_zip_filename(data.get("project_name", ""), data["session_id"])
+    zip_path = export_dir / f"{Path(base_zip_name).stem}_psd.zip"
+    used_stems: set[str] = set()
+
+    def unique_stem(item: dict[str, Any], source_path: Path) -> str:
+        stem = Path(safe_filename(item.get("name") or source_path.name)).stem
+        if stem not in used_stems:
+            used_stems.add(stem)
+            return stem
+        index = 2
+        while f"{stem}_{index}" in used_stems:
+            index += 1
+        renamed = f"{stem}_{index}"
+        used_stems.add(renamed)
+        return renamed
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("README_PSD.txt", PSD_EXPORT_README)
+        for item in sorted_image_records(data.get("images", [])):
+            input_path = Path(item["input_path"])
+            if not input_path.exists():
+                continue
+            record = image_record(data["session_id"], input_path, item.get("image_sha256"), item, probe_image=False, include_detail=False)
+            stem = unique_stem(item, input_path)
+            psd_path = psd_tmp_dir / f"{stem}.psd"
+            written_psd, layout_summary = _export_page_psd_for_record(record, psd_path)
+            zf.write(written_psd, f"psd/{stem}.psd")
+            if layout_summary:
+                jsx = build_photoshop_jsx(stem, layout_summary)
+                zf.writestr(f"scripts/{stem}_text_layers.jsx", jsx)
+    return zip_path
+
+
 def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dict[str, Any]:
     data = load_session(req.session_id)
     requested_ids = set(req.image_ids or [])
@@ -3143,13 +3240,36 @@ def _update_restore_state(record: dict[str, Any], **changes: Any) -> dict[str, A
         return state
 
 
+def _ai_erase_allowed_rects(record: dict[str, Any]) -> list[list[int]] | None:
+    """현재 페이지의 유효 영역(+수동 가이드·AI 직접 그리기) 사각형 목록. regions.json이 없으면 None."""
+    from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
+
+    regions_path = Path(record["regions_json"])
+    if not regions_path.exists():
+        return None
+    regions_payload = load_json(regions_path, default={})
+    guidance_path = Path(record["guidance_json"]) if record.get("guidance_json") else None
+    manual_guidance = load_json(guidance_path, default={}) if guidance_path and guidance_path.exists() else None
+    ai_draw_path = Path(record["work_dir"]) / "json" / f"{Path(record['input_path']).stem}_ai_draw.json"
+    ai_draw_payload = load_json(ai_draw_path, default=None) if ai_draw_path.exists() else None
+    return collect_ai_erase_allowed_rects(
+        regions_payload,
+        manual_guidance=manual_guidance,
+        ai_draw_payload=ai_draw_payload,
+    )
+
+
 def restore_source_image(record: dict[str, Any], source: str):
     """복원 입력 페이지. masked: Step 3 결과에 확정 패치를 얹은 현재 상태, original: 원본 입력."""
     from pipeline.background_restore import apply_restore_patches
 
     if source == "masked" and Path(record["masked_jpg"]).exists():
         image = _read_bgr(record["masked_jpg"])
-        apply_restore_patches(image, Path(record["restore_state_json"]))
+        apply_restore_patches(
+            image,
+            Path(record["restore_state_json"]),
+            allowed_rects=_ai_erase_allowed_rects(record),
+        )
         return image, "masked"
     return _read_bgr(record["input_path"]), "original"
 
@@ -3410,13 +3530,16 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 "timing": {"total_sec": meta["elapsed_sec"]},
                 "usage": {k: meta[k] for k in ("input_tokens", "output_tokens", "estimated_cost_usd", "request_size")},
                 **({k: region_info[k] for k in ("region_id", "region_ref", "region_rect")} if region_info else {}),
-                **({"scope": "regions"} if region_info is None and req.scope == "regions" else {}),
+                **({"scope": req.scope} if region_info is None else {}),
                 **({"sfx_items": sfx_items, "sfx_count": len(sfx_items)} if req.include_sfx and region_info is None else {}),
+                **({"pending_sfx_rects": [item["rect"] for item in sfx_items]} if req.include_sfx and region_info is None and sfx_items else {}),
                 **({"sfx_error": sfx_error} if sfx_error else {}),
             }
             job["result"] = {
                 "crop_before_url": file_url(job_dir / "crop_before.png"),
                 "crop_after_url": preview_url,
+                # 마스크 비교 화면에서 후보가 바꾼 곳을 표시하는 데 쓴다(context_rect 크기, 흰색=지운 곳).
+                "crop_mask_url": file_url(job_dir / "crop_mask.png"),
             }
             job["status"] = "done"
         except Exception as exc:  # noqa: BLE001 - 실패는 작업 상태로 돌려주고 기존 결과는 건드리지 않는다
@@ -3456,7 +3579,7 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
         "source": job.get("source"),
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
         # 영역 모드로 만든 패치는 어느 영역 것인지 남겨 두 가지에 쓴다: 같은 영역을 다시 지울 때 교체, 영역이 지워지면 정리
-        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "scope", "sfx_count") if meta.get(k) is not None},
+        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "scope", "sfx_count", "pending_sfx_rects") if meta.get(k) is not None},
     }
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
@@ -3468,21 +3591,55 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
     return restore_info(record)
 
 
-def prune_stale_region_ai_patches(record: dict[str, Any]) -> list[str]:
-    """영역 모드 AI 지우기 패치 중 대상 영역이 사라진 것을 정리한다. 영역이 남아 있거나 모양만 바뀐 패치는 그대로 둔다.
+def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[int]] | None = None) -> list[str]:
+    """영역 분석 재적용 뒤 확정 AI 지우기 패치를 현재 영역 목록에 맞춰 정리·동기화한다.
 
-    다시 분석할 때 AI를 다시 부르지 않는다. 이미 확정한 패치가 아직 쓸모 있는지만 현재 영역 목록과 견주어 본다."""
-    from pipeline.ai_erase_region import region_erase_rect, stale_patch_ids
+    - 영역 모드(`region_rect`) 패치 중 대상 영역이 사라진 것은 제거한다.
+    - `pending_sfx_rects`는 변경사항 적용이 끝났으므로 비운다(이제 guidance/regions가 기준).
+    - 쪽 전체 AI 지우기 패치(`scope == "page"` 또는 마스크 전체 255)는 이번 변경에서 삭제된 영역을
+      `excluded_rects`에 기록해(되살린 영역은 제거) 삭제한 영역이 원본으로 돌아오게 한다.
+    - 다시 분석할 때 AI를 다시 부르지 않으며, 기존 패치 PNG는 파괴하지 않는다.
+    """
+    import cv2
+
+    from pipeline.ai_erase_region import region_erase_rect, stale_patch_ids, sync_patch_excluded_rects
 
     regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
-    rects = [rect for rect in (region_erase_rect(r) for r in regions) if rect]
+    rects = [rect for rect in (region_erase_rect(r) for r in regions if isinstance(r, dict)) if rect]
+    changed = False
+    has_patches = False
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
-        stale = stale_patch_ids(state.get("patches", []), rects)
+        patches = list(state.get("patches", []))
+        stale = stale_patch_ids(patches, rects)
         if stale:
-            state["patches"] = [p for p in state.get("patches", []) if p.get("id") not in stale]
+            patches = [p for p in patches if p.get("id") not in stale]
+            changed = True
+        restore_dir = Path(record["restore_dir"])
+        for patch in patches:
+            if patch.get("engine") != AI_ERASE_ENGINE:
+                continue
+            if "pending_sfx_rects" in patch:
+                patch.pop("pending_sfx_rects", None)
+                changed = True
+            if prev_rects is not None and not patch.get("region_rect"):
+                is_full_page = patch.get("scope") == "page"
+                if not is_full_page and patch.get("scope") is None and patch.get("mask_png"):
+                    pmask = cv2.imread(str(restore_dir / patch["mask_png"]), cv2.IMREAD_GRAYSCALE)
+                    is_full_page = pmask is not None and bool(pmask.size) and bool((pmask > 127).all())
+                if is_full_page:
+                    updated_excluded = sync_patch_excluded_rects(patch.get("excluded_rects"), prev_rects, rects)
+                    if updated_excluded != (patch.get("excluded_rects") or []):
+                        if updated_excluded:
+                            patch["excluded_rects"] = updated_excluded
+                        else:
+                            patch.pop("excluded_rects", None)
+                        changed = True
+        if changed:
+            state["patches"] = patches
             write_json(record["restore_state_json"], state)
-    if stale:
+        has_patches = bool(patches)
+    if changed or has_patches:
         write_restore_preview(record)
     return stale
 

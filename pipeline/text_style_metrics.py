@@ -8,9 +8,11 @@ import cv2
 import numpy as np
 
 try:
+    from pipeline.bubble_text_filters import is_textless_detector_group
     from pipeline.geometry import as_rect
     from pipeline.unboxed_grouping import text_group_text
 except ImportError:
+    from bubble_text_filters import is_textless_detector_group
     from geometry import as_rect
     from unboxed_grouping import text_group_text
 
@@ -70,11 +72,31 @@ def _ink_metrics(gray: np.ndarray, rect: list[int]) -> tuple[float, float, int]:
     if roi.size == 0:
         return 0.0, 0.0, 0
 
-    otsu, _ = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    # 극성 자동 보정: 박스 바로 바깥 테두리(또는 내부 가장자리)가 어두우면
+    # 검은 배경 위 밝은 글씨로 보고 명암을 반전해 글자 획만 측정한다.
+    bx1, by1 = max(0, x1 - 3), max(0, y1 - 3)
+    bx2, by2 = min(img_w, x2 + 3), min(img_h, y2 + 3)
+    ring_samples: list[np.ndarray] = []
+    if by1 < y1:
+        ring_samples.append(gray[by1:y1, bx1:bx2].ravel())
+    if y2 < by2:
+        ring_samples.append(gray[y2:by2, bx1:bx2].ravel())
+    if bx1 < x1:
+        ring_samples.append(gray[y1:y2, bx1:x1].ravel())
+    if x2 < bx2:
+        ring_samples.append(gray[y1:y2, x2:bx2].ravel())
+    if ring_samples:
+        border_median = float(np.median(np.concatenate(ring_samples)))
+    else:
+        border_median = float(np.median(roi))
+
+    work_roi = (255 - roi) if border_median < 110.0 else roi
+
+    otsu, _ = cv2.threshold(work_roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     threshold = int(max(80, min(170, float(otsu))))
-    dark = roi < threshold
+    dark = work_roi < threshold
     dark_pixels = int(np.count_nonzero(dark))
-    density = dark_pixels / max(1, int(roi.size))
+    density = dark_pixels / max(1, int(work_roi.size))
     if dark_pixels == 0:
         return density, 0.0, 0
 
@@ -84,19 +106,35 @@ def _ink_metrics(gray: np.ndarray, rect: list[int]) -> tuple[float, float, int]:
     return density, fill, dark_pixels
 
 
+def _estimate_textless_char_count(rect: list[int]) -> int:
+    """문자열이 없는 로컬 검출기(CTD) 라인 박스에서 종횡비로 대략적인 글자 수를 추정한다."""
+    _x, _y, w, h = as_rect(rect)
+    if w <= 0 or h <= 0:
+        return 1
+    short_axis = max(8.0, float(min(w, h)))
+    long_axis = float(max(w, h))
+    return max(1, int(round(long_axis / short_axis)))
+
+
 def compute_text_group_style(image: np.ndarray, group: dict[str, Any]) -> dict[str, Any]:
     """TG의 TF 기반 font/ink metric을 char-weighted로 계산한다."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    textless = is_textless_detector_group(group) and not text_group_text(group).strip()
     fragments = []
     for fragment in _iter_text_fragments(group):
         rect = as_rect(fragment.get("bbox", [0, 0, 0, 0]))
-        chars = japanese_char_count(str(fragment.get("text", "")))
-        proxy = _font_proxy(rect, chars)
+        frag_text = str(fragment.get("text", ""))
+        if textless and not frag_text.strip():
+            chars = _estimate_textless_char_count(rect)
+            proxy = float(min(rect[2], rect[3])) if rect[2] > 0 and rect[3] > 0 else 0.0
+        else:
+            chars = japanese_char_count(frag_text)
+            proxy = _font_proxy(rect, chars)
         if proxy <= 0:
             continue
         density, fill, dark_pixels = _ink_metrics(gray, rect)
         fragments.append({
-            "text": str(fragment.get("text", "")),
+            "text": frag_text,
             "bbox": rect,
             "char_count": max(1, chars),
             "font_proxy": proxy,
@@ -108,11 +146,16 @@ def compute_text_group_style(image: np.ndarray, group: dict[str, Any]) -> dict[s
 
     if not fragments:
         rect = as_rect(group.get("tight_rect", group.get("bounding_rect", [0, 0, 0, 0])))
-        chars = japanese_char_count(text_group_text(group))
-        proxy = _font_proxy(rect, chars)
+        raw_text = text_group_text(group)
+        if textless and not raw_text.strip():
+            chars = _estimate_textless_char_count(rect)
+            proxy = float(min(rect[2], rect[3])) if rect[2] > 0 and rect[3] > 0 else 0.0
+        else:
+            chars = japanese_char_count(raw_text)
+            proxy = _font_proxy(rect, chars)
         density, fill, dark_pixels = _ink_metrics(gray, rect)
         fragments = [{
-            "text": text_group_text(group),
+            "text": raw_text,
             "bbox": rect,
             "char_count": max(1, chars),
             "font_proxy": proxy,
@@ -136,9 +179,10 @@ def compute_text_group_style(image: np.ndarray, group: dict[str, Any]) -> dict[s
         return float(np.average([float(f[key]) for f in fragments], weights=weights))
 
     rect = as_rect(group.get("tight_rect", group.get("bounding_rect", [0, 0, 0, 0])))
+    kk_count = total_chars if textless else kana_kanji_count(text_group_text(group))
     return {
         "char_count": total_chars,
-        "kana_kanji_count": kana_kanji_count(text_group_text(group)),
+        "kana_kanji_count": kk_count,
         "tf_count": len(fragments),
         "font_proxy": weighted("font_proxy"),
         "dark_density": weighted("dark_density"),

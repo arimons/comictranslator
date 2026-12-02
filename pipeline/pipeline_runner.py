@@ -21,15 +21,29 @@ PYTHON = sys.executable
 LogCallback = Callable[[str], None]
 
 STEP_TIMEOUT = {
+    "ctd": 180,       # 로컬 CTD ONNX 추론 (최초 모델 자동 다운로드 포함)
     "vision": 60,
     "cluster": 30,
     "extract": 300,   # dialogue_extractor (LaMa 포함)
     "gemini": 300,
     "overlay": 60,
 }
+DEFAULT_TEXT_DETECTOR = "ctd"
+SUPPORTED_TEXT_DETECTORS = ("ctd", "cloud_vision")
 OCR_SKIP_REASON_ANALYSIS_NOT_RUN = "analysis_not_run"
 OCR_SKIP_REASON_NO_REGIONS = "no_ocr_regions"
 OCR_SKIP_REASON_MISSING_SHEET = "missing_ocr_sheet"
+
+
+def resolve_text_detector(detector: str | None = None) -> str:
+    """Step 1-2 텍스트 검출기를 결정한다. 기본값은 로컬 CTD ONNX(`ctd`)."""
+    raw = (detector if detector is not None else os.environ.get("TEXT_DETECTOR", DEFAULT_TEXT_DETECTOR))
+    normalized = str(raw or DEFAULT_TEXT_DETECTOR).strip().lower()
+    if normalized in {"ctd", "local", "ctd_onnx"}:
+        return "ctd"
+    if normalized in {"cloud_vision", "cv", "google"}:
+        return "cloud_vision"
+    raise ValueError(f"지원하지 않는 텍스트 검출기: {raw} (허용: {', '.join(SUPPORTED_TEXT_DETECTORS)})")
 
 
 class PipelineError(Exception):
@@ -48,19 +62,21 @@ def _pipeline_paths(work_dir: Path, name: str) -> dict[str, Path]:
     sheets_dir = work_dir / "sheets"
     merge_dir = work_dir / "merge"
     vis_dir = work_dir / "vis"
+    ctd_mask_dir = work_dir / "ctd_mask"
 
-    for path in (json_dir, masked_dir, sheets_dir, merge_dir, vis_dir):
+    for path in (json_dir, masked_dir, sheets_dir, merge_dir, vis_dir, ctd_mask_dir):
         path.mkdir(parents=True, exist_ok=True)
 
     return {
-        "cv_json":           json_dir   / f"{name}_cv.json",
-        "clusters_json":     json_dir   / f"{name}_text_groups.json",
-        "regions_json":      json_dir   / f"{name}_regions.json",
-        "integrated_json":   json_dir   / f"{name}_integrated.json",
-        "masked_jpg":        masked_dir / f"{name}_masked.jpg",
-        "indexed_sheet_jpg": sheets_dir / f"{name}_indexed_sheet.jpg",
-        "bubble_vis_jpg":    vis_dir    / f"{name}_bubble_vis.jpg",
-        "merge_jpg":         merge_dir  / f"{name}_merge.jpg",
+        "cv_json":           json_dir     / f"{name}_cv.json",
+        "clusters_json":     json_dir     / f"{name}_text_groups.json",
+        "regions_json":      json_dir     / f"{name}_regions.json",
+        "integrated_json":   json_dir     / f"{name}_integrated.json",
+        "masked_jpg":        masked_dir   / f"{name}_masked.jpg",
+        "indexed_sheet_jpg": sheets_dir   / f"{name}_indexed_sheet.jpg",
+        "bubble_vis_jpg":    vis_dir      / f"{name}_bubble_vis.jpg",
+        "merge_jpg":         merge_dir    / f"{name}_merge.jpg",
+        "ctd_seg_png":       ctd_mask_dir / f"{name}_ctd_seg.png",
     }
 
 
@@ -270,6 +286,7 @@ def run_single_image(
     log_callback: LogCallback | None = None,
     stop_after: str = "overlay",
     ocr_model: str | None = None,
+    text_detector: str | None = None,
 ) -> tuple[bool, str]:
     image_path = Path(image_path)
     work_dir = Path(work_dir)
@@ -281,6 +298,7 @@ def run_single_image(
     policy_path = work_dir / "page_policy" / f"{name}.json"
     policy = json.loads(policy_path.read_text()) if policy_path.is_file() else {}
     force_standard = policy.get("analysis_route") == "standard"
+    force_cover = policy.get("analysis_route") == "cover"
     log = []
     t0 = time.time()
 
@@ -296,6 +314,8 @@ def run_single_image(
     indexed_sheet_jpg = paths["indexed_sheet_jpg"]
     bubble_vis_jpg    = paths["bubble_vis_jpg"]
     merge_jpg         = paths["merge_jpg"]
+    ctd_seg_png       = paths["ctd_seg_png"]
+    detector_mode     = resolve_text_detector(text_detector)
 
     _append_log(log, f"📸 {name} 처리 시작", log_callback)
 
@@ -306,37 +326,55 @@ def run_single_image(
         return True, "\n".join(log)
 
     try:
-        # Step 1: Cloud Vision
-        if not _skip_step1:
-            _append_log(log, "\n🔍 Step 1: Cloud Vision", log_callback)
+        if detector_mode == "ctd":
+            # Step 1-2 통합: 로컬 comic-text-detector ONNX → text_groups.json + seg mask
+            _append_log(log, "\n🔍 Step 1-2: 로컬 텍스트 검출 (CTD ONNX)", log_callback)
             step_started = time.time()
-            if not cv_json.exists() or force:
+            if not clusters_json.exists() or force:
                 _run_step(
-                    [PYTHON, str(PIPELINE_DIR / "cloud_vision_api.py"), str(image_path), str(cv_json)],
-                    STEP_TIMEOUT["vision"], "Cloud Vision", log_callback,
+                    [
+                        PYTHON, "-m", "pipeline.ctd_text_detector",
+                        str(image_path), str(clusters_json),
+                        "--seg-mask-out", str(ctd_seg_png),
+                    ],
+                    STEP_TIMEOUT["ctd"], "CTD Text Detector", log_callback,
                 )
                 _append_log(log, "  ✅ 완료", log_callback)
             else:
                 _append_log(log, "  ✅ 캐시 사용", log_callback)
             _append_log(log, f"  ⏱️ 단계 소요 {time.time() - step_started:.1f}s / 누적 {elapsed()}", log_callback)
-
-        # Step 2: Text Grouping
-        _append_log(log, "\n🔗 Step 2: Text Grouping", log_callback)
-        step_started = time.time()
-        if not clusters_json.exists() or force:
-            img = cv2.imread(str(image_path))
-            img_h = img.shape[0] if img is not None else 1920
-            _run_step(
-                [
-                    PYTHON, "-m", "pipeline.text_group_builder_v2",
-                    str(cv_json), str(clusters_json), str(img_h),
-                ],
-                STEP_TIMEOUT["cluster"], "Text Grouping", log_callback,
-            )
-            _append_log(log, "  ✅ 완료", log_callback)
         else:
-            _append_log(log, "  ✅ 캐시 사용", log_callback)
-        _append_log(log, f"  ⏱️ 단계 소요 {time.time() - step_started:.1f}s / 누적 {elapsed()}", log_callback)
+            # Step 1: Cloud Vision (선택 옵션)
+            if not _skip_step1:
+                _append_log(log, "\n🔍 Step 1: Cloud Vision", log_callback)
+                step_started = time.time()
+                if not cv_json.exists() or force:
+                    _run_step(
+                        [PYTHON, str(PIPELINE_DIR / "cloud_vision_api.py"), str(image_path), str(cv_json)],
+                        STEP_TIMEOUT["vision"], "Cloud Vision", log_callback,
+                    )
+                    _append_log(log, "  ✅ 완료", log_callback)
+                else:
+                    _append_log(log, "  ✅ 캐시 사용", log_callback)
+                _append_log(log, f"  ⏱️ 단계 소요 {time.time() - step_started:.1f}s / 누적 {elapsed()}", log_callback)
+
+            # Step 2: Text Grouping
+            _append_log(log, "\n🔗 Step 2: Text Grouping", log_callback)
+            step_started = time.time()
+            if not clusters_json.exists() or force:
+                img = cv2.imread(str(image_path))
+                img_h = img.shape[0] if img is not None else 1920
+                _run_step(
+                    [
+                        PYTHON, "-m", "pipeline.text_group_builder_v2",
+                        str(cv_json), str(clusters_json), str(img_h),
+                    ],
+                    STEP_TIMEOUT["cluster"], "Text Grouping", log_callback,
+                )
+                _append_log(log, "  ✅ 완료", log_callback)
+            else:
+                _append_log(log, "  ✅ 캐시 사용", log_callback)
+            _append_log(log, f"  ⏱️ 단계 소요 {time.time() - step_started:.1f}s / 누적 {elapsed()}", log_callback)
 
         if stop_after == "text_groups":
             # Step 3를 건너뛴다. 영역을 가이던스로 확정하는 흐름은 /api/guidance가 Step 3를 다시 돌리므로 여기서 돌리면 중복이다.
@@ -347,8 +385,11 @@ def run_single_image(
         _append_log(log, "\n🗨️ Step 3: 만화 대사 추출", log_callback)
         step_started = time.time()
         prior_regions = json.loads(regions_json.read_text()) if regions_json.is_file() else {}
-        cover_skip = force_standard and prior_regions.get("skip_reason") == "cover_image_gen_redraw"
-        if not masked_jpg.exists() or not regions_json.exists() or force or cover_skip:
+        prior_cover = prior_regions.get("skip_reason") == "cover_image_gen_redraw"
+        cover_skip = force_standard and prior_cover
+        # 표지로 새로 지정한 페이지는 기존 분석 결과가 있어도 Step 3를 다시 돌려 표지 산출물로 바꾼다.
+        cover_marked = force_cover and regions_json.is_file() and not prior_cover
+        if not masked_jpg.exists() or not regions_json.exists() or force or cover_skip or cover_marked:
             _run_step(
                 [
                     PYTHON, "-m", "pipeline.dialogue_extractor",
@@ -356,6 +397,7 @@ def run_single_image(
                     str(masked_jpg), str(regions_json), str(indexed_sheet_jpg),
                     "--output-vis-path", str(bubble_vis_jpg),
                     *(["--force-standard"] if force_standard else []),
+                    *(["--force-cover"] if force_cover else []),
                 ],
                 STEP_TIMEOUT["extract"], "Dialogue Extractor", log_callback,
             )
@@ -489,11 +531,12 @@ def run_batch_images(
     log_callback: LogCallback | None = None,
     stop_after: str = "overlay",
     ocr_model: str | None = None,
+    text_detector: str | None = None,
 ) -> list[tuple[bool, str, Path]]:
     work_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # 이미지별 병렬 실행. Step 1 Cloud Vision도 각 worker에서 단일 이미지 단위로 수행한다.
+    # 이미지별 병렬 실행. 로컬 CTD ONNX(기본) 또는 Cloud Vision을 각 worker에서 단일 이미지 단위로 수행한다.
     results: list[tuple[bool, str, Path]] = []
     with ThreadPoolExecutor(max_workers=min(max_workers, len(image_paths))) as executor:
         futures = {
@@ -510,6 +553,7 @@ def run_batch_images(
                 log_callback,
                 stop_after,
                 ocr_model,
+                text_detector,
             ): img
             for img in image_paths
         }

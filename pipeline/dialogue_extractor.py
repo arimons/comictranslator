@@ -49,11 +49,31 @@ try:
         _extract_with_lane_retry, _polygon_to_mask, _expand_mask, _erode_mask,
     )
     from pipeline.unboxed_text_detector import _classify_inpaint_background
+    from pipeline.bubble_text_filters import (
+        is_ellipsis_dots_only_bubble as _is_ellipsis_dots_only_bubble,
+        is_symbol_only_text as _is_symbol_only_text,
+        is_textless_detector_group as _is_textless_detector_group,
+    )
+    from pipeline.masking_layer import (
+        build_cleaning_layer_rgba as _build_cleaning_layer_rgba,
+        cleaning_layer_path_for_masked as _cleaning_layer_path_for_masked,
+        save_rgba_png_atomic as _save_rgba_png_atomic,
+    )
     from pipeline.flood_split import collect_inflection_candidates, split_mask_by_erosion_components, split_mask_by_inflection_line
 except ImportError:
     from region_types import TEXT_BASED, BOUNDARY_BASED, region_processing_basis
     from region_refs import annotate_regions, instance_ref_of, instance_ref_is_weak, resolve_instance_record
     from bubble_detector import build_ocr_region_sheet, _load_json, _is_dark_bg_text, _is_horizontal_text_group, _fill_mask_holes
+    from bubble_text_filters import (
+        is_ellipsis_dots_only_bubble as _is_ellipsis_dots_only_bubble,
+        is_symbol_only_text as _is_symbol_only_text,
+        is_textless_detector_group as _is_textless_detector_group,
+    )
+    from masking_layer import (
+        build_cleaning_layer_rgba as _build_cleaning_layer_rgba,
+        cleaning_layer_path_for_masked as _cleaning_layer_path_for_masked,
+        save_rgba_png_atomic as _save_rgba_png_atomic,
+    )
     from geometry import as_rect as _as_rect, union_rect as _union_rect
     from unboxed_grouping import (
         cluster_adjacent_text_groups as _cluster_adjacent_tgs,
@@ -2248,9 +2268,12 @@ def _compute_safe_text_rect(
 
 
 def _is_cover_image_path(image_path: str) -> bool:
-    """표지 이미지는 OCR/masking 후보를 만들지 않고 image-gen 재생성으로 넘긴다."""
-    stem = Path(image_path).stem.lower()
-    return stem == "cover" or stem == "00001"
+    """파일명이 cover인 이미지만 자동으로 표지로 본다.
+
+    수집본은 회차마다 첫 장을 00001로 저장하므로 00001을 표지로 보면 첫 장 대사가 통째로 빠진다.
+    그 밖의 표지는 페이지 정책 analysis_route="cover"로 지정한다(force_cover).
+    """
+    return Path(image_path).stem.lower() == "cover"
 
 
 def _write_cover_skip_outputs(
@@ -2635,6 +2658,31 @@ def _erase_bright_text_on_dark(
     target = masked_image[y:y + apply_h, x:x + apply_w]
     apply_mask = bright[:apply_h, :apply_w] > 0
     target[apply_mask] = lama_roi[:apply_h, :apply_w][apply_mask]
+    return True
+
+
+def _erase_dark_bg_cluster(
+    image: np.ndarray,
+    masked_image: np.ndarray,
+    protected_mask: np.ndarray,
+    groups: List[Dict[str, Any]],
+    context_pad: int = 24,
+) -> bool:
+    """검은 바탕 텍스트 기반 영역의 흰 글자를 지운다. 말풍선 보호 범위는 원래 픽셀로 되돌린다."""
+    rect = _union_rect([_group_rect(group) for group in groups])
+    img_h, img_w = image.shape[:2]
+    x1, y1 = max(0, rect[0] - context_pad), max(0, rect[1] - context_pad)
+    x2, y2 = min(img_w, rect[0] + rect[2] + context_pad), min(img_h, rect[1] + rect[3] + context_pad)
+    if x2 <= x1 or y2 <= y1:
+        return False
+    before = masked_image[y1:y2, x1:x2].copy()
+    # 흰 글자 둘레의 회색 번짐까지 덮어야 획 윤곽이 남지 않는다(수동 Ubox dark_bg와 같은 dilate 6).
+    if not _erase_bright_text_on_dark(
+        image, masked_image, [x1, y1, x2 - x1, y2 - y1], groups, bright_threshold=150, dilate_px=6
+    ):
+        return False
+    protected = protected_mask[y1:y2, x1:x2] > 0
+    masked_image[y1:y2, x1:x2][protected] = before[protected]
     return True
 
 
@@ -3351,6 +3399,27 @@ def _init_masking_state(
     return masked_image, forced_engines, reused_unboxed_inpaint, bubble_base_mask, protected_mask, split_parent_masks
 
 
+def _detect_preserve_original_bubble(
+    gray: np.ndarray,
+    region: Dict[str, Any],
+    region_mask: np.ndarray | None,
+    groups_by_id: Dict[int, Dict[str, Any]],
+) -> Tuple[bool, str | None]:
+    """신규 탐색·분할 포함 경계 기반 영역이 기호/말줄임표 전용이라 원본을 유지해야 하는지 판별한다."""
+    if region.get("preserve_original") is True:
+        return True, str(region.get("preserve_original_reason") or "preserve_original")
+    anchor_ids = [int(aid) for aid in (region.get("anchor_ids") or [])]
+    anchor_texts = [_tg_text(groups_by_id[aid]).strip() for aid in anchor_ids if aid in groups_by_id]
+    joined = "".join(t for t in anchor_texts if t)
+    if joined:
+        if _is_symbol_only_text(joined):
+            return True, "symbol_only_text"
+        return False, None
+    if region_mask is not None and _is_ellipsis_dots_only_bubble(gray, region_mask):
+        return True, "ellipsis_dots_only"
+    return False, None
+
+
 def _build_bubble_crops(
     image: np.ndarray,
     masked_image: np.ndarray,
@@ -3358,31 +3427,53 @@ def _build_bubble_crops(
     valid_regions: List[Dict[str, Any]],
     bubble_base_mask: np.ndarray,
     split_parent_masks: Dict[Tuple[int, int, int, int], np.ndarray],
+    suppressed_split_parents: set[Tuple[int, int, int, int]] | None = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Bubble crop: 유효 경계 기반 region마다 흰칠 마스크를 쌓고 OCR crop을 만든다. 어두운 flood는 글자만 지운다. (crops, 다음 region 번호)를 돌려준다."""
     crops: List[Dict[str, Any]] = []
     region_id_counter = 1
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    groups_by_id = {_tg_id(group, idx): group for idx, group in enumerate(groups, start=1)}
 
+    # 먼저 각 유효 영역의 마스크와 preserve_original 여부를 평가한다.
+    # split 형제 중 하나라도 삭제되거나 preserve_original이면 살아남은 형제가 부모 전체 마스크로 지우지 않게 한다.
+    non_erased_parents = set(suppressed_split_parents or set())
+    prepared_regions: List[Tuple[Dict[str, Any], np.ndarray | None, bool, str | None]] = []
     for region in valid_regions:
-        is_dark_flood_region = region.get("method") == "dark_flood"
         m = region.get("mask") if isinstance(region.get("mask"), np.ndarray) else _polygon_to_mask(region.get("polygon"), image.shape)
-        masking_mask = _mask_for_bubble_erasure(region, m)
+        preserve_original, preserve_reason = _detect_preserve_original_bubble(gray, region, m, groups_by_id)
+        if preserve_original:
+            split_parent_rect = region.get("split_parent_rect")
+            if split_parent_rect and len(split_parent_rect) == 4:
+                non_erased_parents.add(tuple(_as_rect(split_parent_rect)))
+        prepared_regions.append((region, m, preserve_original, preserve_reason))
+
+    for region, m, preserve_original, preserve_reason in prepared_regions:
+        is_dark_flood_region = region.get("method") == "dark_flood"
+        split_parent_rect = region.get("split_parent_rect")
+        parent_key = tuple(_as_rect(split_parent_rect)) if split_parent_rect and len(split_parent_rect) == 4 else None
+        # split 형제 중 일부가 Region 삭제(제외)되거나 원본 유지(preserve_original)라면 부모 전체 마스크를 칠하지 않고 살아남은 자식 마스크만 지운다.
+        erasure_region = (
+            {**region, "split_parent_mask": None}
+            if parent_key is not None and parent_key in non_erased_parents
+            else region
+        )
+        masking_mask = _mask_for_bubble_erasure(erasure_region, m)
         mask_rect = _mask_bounding_rect(m)
         if mask_rect is not None and not region.get("split_parent_rect"):
             region["bubble_rect"] = mask_rect
-        if masking_mask is not None and not is_dark_flood_region:
-            bubble_base_mask[masking_mask > 0] = 255
-            split_parent_rect = region.get("split_parent_rect")
-            if split_parent_rect and len(split_parent_rect) == 4:
-                parent_key = tuple(_as_rect(split_parent_rect))
-                if parent_key not in split_parent_masks:
-                    split_parent_masks[parent_key] = np.zeros(image.shape[:2], dtype=np.uint8)
-                split_parent_masks[parent_key][masking_mask > 0] = 255
-        else:
-            rect = region.get("bubble_rect")
-            if rect and not is_dark_flood_region:
-                x, y, w, h = _as_rect(rect)
-                cv2.rectangle(bubble_base_mask, (x, y), (x + w, y + h), 255, -1)
+        if not preserve_original:
+            if masking_mask is not None and not is_dark_flood_region:
+                bubble_base_mask[masking_mask > 0] = 255
+                if parent_key is not None and parent_key not in non_erased_parents:
+                    if parent_key not in split_parent_masks:
+                        split_parent_masks[parent_key] = np.zeros(image.shape[:2], dtype=np.uint8)
+                    split_parent_masks[parent_key][masking_mask > 0] = 255
+            else:
+                rect = region.get("bubble_rect")
+                if rect and not is_dark_flood_region:
+                    x, y, w, h = _as_rect(rect)
+                    cv2.rectangle(bubble_base_mask, (x, y), (x + w, y + h), 255, -1)
 
         rect = region.get("bubble_rect")
         if not rect:
@@ -3416,14 +3507,14 @@ def _build_bubble_crops(
         else:
             crop_img = image[y:y+h, x:x+w].copy()
 
-        if is_dark_flood_region:
+        if is_dark_flood_region and not preserve_original:
             anchor_groups = [
                 group for idx, group in enumerate(groups, start=1)
                 if _tg_id(group, idx) in {int(aid) for aid in region.get("anchor_ids", [])}
             ]
             _erase_bright_text_on_dark(image, masked_image, rect, anchor_groups)
 
-        crops.append({
+        crop_item = {
             "region_id": region_id_counter,
             "anchor_ids": region.get("anchor_ids", []),
             "source_rect": rect,
@@ -3447,7 +3538,11 @@ def _build_bubble_crops(
             "mask_centroid": _compute_mask_centroid(m),
             "safe_text_rect": safe_text_rect,
             "safe_text_rect_quality": safe_text_rect_quality,
-        })
+        }
+        if preserve_original:
+            crop_item["preserve_original"] = True
+            crop_item["preserve_original_reason"] = preserve_reason
+        crops.append(crop_item)
         region_id_counter += 1
 
     return crops, region_id_counter
@@ -3526,7 +3621,7 @@ def _eligible_unboxed_groups(
         tid = _tg_id(group, idx)
         if tid in suppressed_tg_ids or tid in valid_bubble_tg_ids or tid in non_ocr_tg_ids or tid in manual_unboxed_tg_ids:
             continue
-        if _is_noise(_tg_text(group)):
+        if not (_is_textless_detector_group(group) and not _tg_text(group).strip()) and _is_noise(_tg_text(group)):
             continue
         style_decision = style_decisions_by_tg.get(tid, {})
         if style_decision.get("include_policy") == "exclude":
@@ -3582,23 +3677,32 @@ def _erase_unboxed_clusters(
                     dark_vertical_cluster.append((_tid, group))
 
             if dark_vertical_cluster:
-                crops.append(_make_consolidated_unboxed_crop(
+                # 어두운 글자 마스크가 비는 이유는 검은 바탕 위 흰 글자이기 때문이다.
+                # 밝은 획을 마스크로 뽑아 LaMa로 지운다(수동 Ubox의 dark_bg 처리와 같은 방향).
+                erased = reused_unboxed_inpaint or _erase_dark_bg_cluster(
+                    image, masked_image, protected_mask, [g for _, g in dark_vertical_cluster]
+                )
+                dark_crop = _make_consolidated_unboxed_crop(
                     image,
                     dark_vertical_cluster,
                     img_w,
                     img_h,
                     source_meta_by_anchor,
-                    inpaint_skipped=True,
+                    inpaint_skipped=not erased,
                     source_method="unboxed_consolidated" if len(dark_vertical_cluster) > 1 else "dark_bg_vertical_fallback",
                     source_region_type="dark_bg_text",
                     extra_quality_flags=[
                         "dark_background",
                         "dark_flood_candidate",
                         "vertical_dark_bg_allowed",
-                        "inpaint_skipped_dark_bg",
+                        "dark_bg_bright_lama" if erased else "inpaint_skipped_dark_bg",
                     ] + _style_meta_for_cluster(dark_vertical_cluster).get("quality_flags", []),
                     extra_review_tags=["dark_flood_candidate"] + _style_meta_for_cluster(dark_vertical_cluster).get("review_tags", []),
-                ))
+                )
+                if erased:
+                    dark_crop["inpaint_engine_used"] = DEFAULT_UNBOXED_INPAINT_ENGINE
+                    dark_crop["inpaint_engine_source"] = "auto"
+                crops.append(dark_crop)
                 region_id_counter += 1
             continue
 
@@ -3701,6 +3805,13 @@ def _finalize_masked_image(
     custom_shapes = _custom_mask_shapes(custom_masks, image.shape)
     custom_mask_report = _whiten_custom_masks(masked_image, custom_shapes)
 
+    # 비파괴 클리닝 레이어(RGBA PNG): 원본과 변경된 픽셀(말풍선 흰칠·LaMa·수동 보정)만 불투명하게 저장한다.
+    explicit_mask = bubble_overlay_mask.copy()
+    for shape in custom_shapes:
+        explicit_mask |= shape["mask"]
+    cleaning_rgba = _build_cleaning_layer_rgba(image, masked_image, explicit_mask=explicit_mask)
+    _save_rgba_png_atomic(_cleaning_layer_path_for_masked(output_masked_path), cleaning_rgba)
+
     cv2.imwrite(output_masked_path, masked_image)
 
     return scaled_bubble_mask_erode, custom_shapes, custom_mask_report
@@ -3776,6 +3887,10 @@ def _build_output_regions(
             region_data["region_origin"] = str(item["guide_id"])
         if item.get("split_parent_anchor_ids"):
             region_data["split_parent_anchor_ids"] = [int(v) for v in item["split_parent_anchor_ids"]]
+        if item.get("preserve_original"):
+            region_data["preserve_original"] = True
+            if item.get("preserve_original_reason"):
+                region_data["preserve_original_reason"] = str(item["preserve_original_reason"])
 
         output_regions.append(region_data)
         sheet_x += w + (_SHEET_GAP if i < n_crops - 1 else 0)
@@ -3861,6 +3976,7 @@ def build_dialogue_sheet(
     inpaint_engine_overrides: List[Dict[str, Any]] | None = None,
     force_standard: bool = False,
     custom_masks: List[Dict[str, Any]] | None = None,
+    force_cover: bool = False,
 ) -> Dict[str, Any]:
     """
     1. Bubble 영역 검출 → 흰색 마스킹
@@ -3875,7 +3991,7 @@ def build_dialogue_sheet(
     img_h, img_w = image.shape[:2]
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
-    if _is_cover_image_path(image_path) and not force_standard:
+    if (force_cover or _is_cover_image_path(image_path)) and not force_standard:
         return _write_cover_skip_outputs(
             image,
             image_path,
@@ -3918,9 +4034,15 @@ def build_dialogue_sheet(
     _invalidate_suppressed_regions(regions, [item for item in suppressed_regions or [] if item.get("target_key") or item.get("instance_ref")])
     suppressed_tg_ids.update(_suppressed_text_group_ids(groups, regions, suppressed_regions or []))
 
+    suppressed_split_parents = {
+        tuple(_as_rect(r["split_parent_rect"]))
+        for r in regions
+        if not r.get("is_valid") and r.get("split_parent_rect") and len(r["split_parent_rect"]) == 4
+    }
     valid_regions = [r for r in regions if r.get("is_valid")]
     crops, region_id_counter = _build_bubble_crops(
         image, masked_image, groups, valid_regions, bubble_base_mask, split_parent_masks,
+        suppressed_split_parents=suppressed_split_parents,
     )
 
     manual_unboxed_tg_ids, region_id_counter = _add_manual_unboxed_crops(
@@ -4032,6 +4154,7 @@ def main() -> None:
     parser.add_argument("indexed_output_sheet_path", help="indexed OCR sheet 이미지 출력 경로")
     parser.add_argument("--output-vis-path", default=None, help="bubble vis 이미지 출력 경로 (선택)")
     parser.add_argument("--force-standard", action="store_true", help="표지도 기존 CV/TG/영역 분석으로 처리")
+    parser.add_argument("--force-cover", action="store_true", help="표지로 지정된 페이지: OCR 없이 이미지 생성 대상으로 넘김")
     args = parser.parse_args()
 
     result = build_dialogue_sheet(
@@ -4042,6 +4165,7 @@ def main() -> None:
         indexed_output_sheet_path=args.indexed_output_sheet_path,
         output_vis_path=args.output_vis_path,
         force_standard=args.force_standard,
+        force_cover=args.force_cover,
     )
     n = len(result.get("regions", []))
     print(f"✅ 대사 추출 완료: {n}개 region → {args.output_json_path}")

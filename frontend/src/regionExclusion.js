@@ -145,3 +145,136 @@ export function pruneSupersededResizeGuides(guidance) {
     count: removed.size,
   };
 }
+
+function segmentIntersectsRect(ax, ay, bx, by, x1, y1, x2, y2) {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const checks = [[-dx, ax - x1], [dx, x2 - ax], [-dy, ay - y1], [dy, y2 - ay]];
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+function polylineNearRect(points, rect, pad = 12) {
+  if (!Array.isArray(points) || !points.length || !Array.isArray(rect) || rect.length < 4) return false;
+  const x1 = Number(rect[0]) - pad;
+  const y1 = Number(rect[1]) - pad;
+  const x2 = Number(rect[0]) + Number(rect[2]) + pad;
+  const y2 = Number(rect[1]) + Number(rect[3]) + pad;
+  if (points.length === 1) {
+    const [px, py] = points[0];
+    return px >= x1 && px <= x2 && py >= y1 && py <= y2;
+  }
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (Array.isArray(a) && Array.isArray(b) && a.length >= 2 && b.length >= 2) {
+      if (segmentIntersectsRect(Number(a[0]), Number(a[1]), Number(b[0]), Number(b[1]), x1, y1, x2, y2)) return true;
+    }
+  }
+  return false;
+}
+
+function originIdOf(item) {
+  if (!item || typeof item !== "object") return "";
+  if (item.region_origin && item.region_origin !== "auto") return String(item.region_origin);
+  if (item.guide_id && item.guide_id !== "auto") return String(item.guide_id);
+  const inst = String(item.instance_ref || item.region_instance_ref || "");
+  if (inst.includes("|")) {
+    const head = inst.split("|")[0];
+    if (head && head !== "auto") return head;
+  }
+  return "";
+}
+
+function unionRects(rects) {
+  const valid = rects.filter((r) => Array.isArray(r) && r.length >= 4 && Number(r[2]) > 0 && Number(r[3]) > 0);
+  if (!valid.length) return null;
+  const x1 = Math.min(...valid.map((r) => Number(r[0])));
+  const y1 = Math.min(...valid.map((r) => Number(r[1])));
+  const x2 = Math.max(...valid.map((r) => Number(r[0]) + Number(r[2])));
+  const y2 = Math.max(...valid.map((r) => Number(r[1]) + Number(r[3])));
+  return [x1, y1, x2 - x1, y2 - y1];
+}
+
+// 수동 seed로 만든 영역(분할된 자식들 포함)이 모두 삭제되면, 남겨 둘 이유가 없는 seed와 관련 제외 기록,
+// 그리고 삭제된 영역 위에만 남아 살아있는 영역과는 닿지 않는 split line(split_guides)을 함께 정리한다.
+export function pruneDeletedSeedAndSplitGuides(guidance, regions = []) {
+  if (!guidance || typeof guidance !== "object") return null;
+  const seeds = guidance.manual_seed_points || [];
+  const splits = guidance.split_guides || [];
+  const suppressed = guidance.suppressed_regions || [];
+  if ((!seeds.length && !splits.length) || !suppressed.length) return null;
+
+  const aliveRegions = (regions || []).filter((region) => !regionIsExcluded(region, guidance));
+  const aliveOrigins = new Set(aliveRegions.map(originIdOf).filter(Boolean));
+  const aliveRects = [];
+  aliveRegions.forEach((region) => {
+    for (const key of ["split_parent_rect", "bubble_rect", "unboxed_rect", "erase_rect", "source_rect"]) {
+      const r = region?.[key];
+      if (Array.isArray(r) && r.length >= 4 && Number(r[2]) > 0 && Number(r[3]) > 0) aliveRects.push(r);
+    }
+  });
+
+  const removedSeeds = new Set();
+  const usedSuppress = new Set();
+  const deadRects = [];
+
+  seeds.forEach((seed) => {
+    const sid = seed?.id ? String(seed.id) : "";
+    if (!sid || aliveOrigins.has(sid)) return;
+    const matched = suppressed.filter((item) => originIdOf(item) === sid);
+    if (!matched.length) return;
+    removedSeeds.add(seed);
+    matched.forEach((item) => {
+      usedSuppress.add(item);
+      const r = item.rect || item.bubble_rect || item.unboxed_rect || item.source_rect;
+      if (Array.isArray(r) && r.length >= 4) deadRects.push(r);
+    });
+    const combined = unionRects(matched.map((item) => item.rect || item.bubble_rect || item.unboxed_rect || item.source_rect));
+    if (combined) deadRects.push(combined);
+  });
+
+  suppressed.forEach((item) => {
+    const r = item?.rect || item?.bubble_rect || item?.unboxed_rect || item?.source_rect;
+    if (Array.isArray(r) && r.length >= 4) deadRects.push(r);
+  });
+
+  const removedSplits = new Set();
+  if (splits.length && deadRects.length) {
+    splits.forEach((guide) => {
+      const pts = guide?.polyline || guide?.line;
+      if (!Array.isArray(pts) || pts.length < 2) return;
+      const hitsAlive = aliveRects.some((rect) => polylineNearRect(pts, rect, 12));
+      if (hitsAlive) return;
+      const hitsDead = deadRects.some((rect) => polylineNearRect(pts, rect, 12));
+      if (hitsDead) removedSplits.add(guide);
+    });
+  }
+
+  if (!removedSeeds.size && !removedSplits.size) return null;
+  return {
+    next: {
+      ...guidance,
+      manual_seed_points: seeds.filter((item) => !removedSeeds.has(item)),
+      split_guides: splits.filter((item) => !removedSplits.has(item)),
+      suppressed_regions: suppressed.filter((item) => !usedSuppress.has(item)),
+    },
+    seedCount: removedSeeds.size,
+    splitCount: removedSplits.size,
+  };
+}

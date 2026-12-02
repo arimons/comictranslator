@@ -22,6 +22,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 try:
+    from pipeline.bubble_text_filters import is_symbol_only_text
     from pipeline.region_types import TEXT_BASED, region_processing_basis
     from pipeline.region_refs import annotate_regions
     from pipeline.font_style_analyzer import (
@@ -32,6 +33,7 @@ try:
         _style_features_for_anchor_ids,
     )
 except ImportError:
+    from bubble_text_filters import is_symbol_only_text
     from region_types import TEXT_BASED, region_processing_basis
     from region_refs import annotate_regions
     from font_style_analyzer import (
@@ -629,19 +631,55 @@ def _build_integrated_from_sheet_regions(
 
     for region in sheet_regions:
         region_id = region.get("region_id")
-        gemini_region = gemini_by_id.get(region_id)
-        if not gemini_region:
-            continue
-
         region_anchor_ids = [int(v) for v in region.get("anchor_ids", [])]
-        
         region_type = region.get("type", "bubble")
         processing_basis = region_processing_basis({"type": region_type})
-        _all_details, all_anchor_rects = _cluster_details(region_anchor_ids, cv_cluster_map)
+        all_details, all_anchor_rects = _cluster_details(region_anchor_ids, cv_cluster_map)
         if region_type == "unboxed":
             bubble_rect = region.get("unboxed_rect") or _bbox_union(all_anchor_rects)
         else:
             bubble_rect = region.get("bubble_rect") or region.get("original_rect") or _bbox_union(all_anchor_rects)
+
+        if region.get("preserve_original") is True:
+            used_cv_ids.update(region_anchor_ids)
+            source_text = "".join(str(d.get("text") or "").strip() for d in all_details)
+            final_clusters.append({
+                "sentence_id": region_id,
+                "text": source_text,
+                "text_translated": source_text,
+                "orientation": "vertical",
+                "text_scale_class": "normal",
+                "render_hint": "normal",
+                "render_hint_raw": "normal",
+                "render_hint_final": "normal",
+                "style_features": {},
+                "matched_cluster": region_anchor_ids,
+                "matched_cluster_details": all_details,
+                "union_bbox": bubble_rect,
+                "bounding_rect": bubble_rect,
+                "location": region_type,
+                "processing_basis": processing_basis,
+                "match_score": 1.0,
+                "source_region_id": region_id,
+                "source_region_ref": region.get("region_ref"),
+                "source_region_rect": bubble_rect,
+                "source_segment_index": None,
+                "erase_rect": region.get("erase_rect"),
+                "unboxed_rect": bubble_rect if region_type == "unboxed" else region.get("unboxed_rect"),
+                "consolidated_text_group": region.get("consolidated_text_group") if region_type == "unboxed" else None,
+                "inpaint_skipped": region.get("inpaint_skipped", False),
+                "source_method": region.get("source_method"),
+                "source_region_type": region.get("source_region_type"),
+                "quality_flags": region.get("quality_flags", []),
+                "review_tags": region.get("review_tags", []),
+                "preserve_original": True,
+                "preserve_original_reason": str(region.get("preserve_original_reason") or "region_preserve_original"),
+            })
+            continue
+
+        gemini_region = gemini_by_id.get(region_id)
+        if not gemini_region:
+            continue
 
         segments = _collapse_segments_for_consolidated_unboxed(
             region,
@@ -676,6 +714,9 @@ def _build_integrated_from_sheet_regions(
                 ocr_text,
                 style_features,
             )
+            if not preserve_original and ocr_text and is_symbol_only_text(ocr_text) and is_symbol_only_text(translated):
+                preserve_original = True
+                preserve_reason = "symbol_only_text"
 
             cluster_data = {
                 "sentence_id": int(region_id) * 100 + seg_idx if multi_segment else region_id,
@@ -937,15 +978,16 @@ def _process_sheet_ocr(
         if extra_prompt:
             prompt += f"\n\n추가 지시:\n{extra_prompt}\n"
 
-        # 예상 region ID 목록 파악
+        # Step 3에서 원본 유지(preserve_original)로 판정된 영역은 LLM 번역 호출을 건너뛴다.
+        ocr_target_regions = [r for r in sheet_regions if r.get("preserve_original") is not True]
         expected_ids = set()
-        for r in sheet_regions:
+        for r in ocr_target_regions:
             rid = r.get("region_id")
             if rid is not None:
                 expected_ids.add(int(rid))
 
-        # regions가 없으면 LLM 호출 없이 빈 integrated.json 생성 후 즉시 반환
-        if not sheet_regions:
+        # 번역 대상 region이 없으면 LLM 호출 없이 integrated.json 생성 후 즉시 반환
+        if not ocr_target_regions:
             _build_integrated_from_sheet_regions([], sheet_json_path, cv_clusters_path, output_integrated_path)
             return {
                 "img_name": Path(sheet_image_path).stem,
@@ -955,7 +997,8 @@ def _process_sheet_ocr(
                 "elapsed": 0.0,
             }
 
-        ocr_chunks = _split_regions_for_ocr_chunks(sheet_regions)
+        ocr_chunks = _split_regions_for_ocr_chunks(ocr_target_regions)
+        needs_chunk_sheet = len(ocr_chunks) > 1 or len(ocr_target_regions) < len(sheet_regions)
         style_features_by_region = _measure_region_style_features(sheet_image_path, sheet_json_path, cv_clusters_path)
         if len(ocr_chunks) > 1:
             chunk_log = ", ".join(
@@ -980,7 +1023,7 @@ def _process_sheet_ocr(
             }
             chunk_sheet_path = (
                 _write_indexed_sheet_chunk(sheet_image_path, chunk_regions, chunk_index, sheet_work_dir)
-                if len(ocr_chunks) > 1
+                if needs_chunk_sheet
                 else sheet_image_path
             )
 

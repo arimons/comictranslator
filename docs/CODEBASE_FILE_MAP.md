@@ -56,7 +56,7 @@ NEW_COMIC_TRANSLATOR/
 │       ├── PagePreparation.jsx  # 가로 이미지 나누기: 미리보기 창(시작 화면)과 같은 프로젝트에 적용
 │       ├── SourceLinks.jsx      # 원본 폴더 재연결 미리보기·적용 컨트롤
 │       ├── ServerStatus.jsx     # 서버 연결·코드 버전 상태등 (재시작·새로고침 필요 표시, 작업 진행률과 별개)
-│       ├── ImagePreview.jsx     # 비교 이미지 확대·전체/너비 맞춤 (버전 갱신 시 깜박임 방지)
+│       ├── ImagePreview.jsx     # 비교 이미지 확대·전체/너비 맞춤 (버전 갱신 시 깜박임 방지), marks로 AI 지움 영역 겹쳐 표시
 │       ├── OriginalFocusPane.jsx # 글자 입히기 원본 패널 (선택 박스 확대 연동)
 │       ├── GlossaryPanel.jsx    # 프로젝트명 옆 작품 메모: 작품 연결·인물/용어 표 편집·URL 초안
 │       ├── SpeakerPicker.jsx    # 기타(9) 화자 검색 선택 대화상자
@@ -274,7 +274,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `pipeline/page_renumber.py` | 프로젝트의 모든 페이지와 연관 작업 파일(`input`, `work/json`, `masked`, `vis`, `sheets`, `speakers`, `page_policy`, `restore`, `image_generation`, `output/final`)을 5자리 순번(`00001…`)으로 2단계 원자적 리네이밍한다 |
 | `frontend/src/ImageGenProgress.jsx` | 편집기의 AI로 통번역·내보내기 탭 이미지 생성(`/api/export/generate-missing/stream`)의 비차단 진행 창. 모델·페이지·경과 시간과 서버 진행 메시지 마지막 4줄을 보여 준다. 생성 중에는 그 페이지만 잠그고(`App.jsx`의 `selectedInImageGen`), 이미지 생성(export) 작업은 화면 전체 잠금(`anyBusy`)에서 뺀다. 이미지 모델은 OCR·번역 모델의 제공자를 따르고(Gemini면 나노바나나), 확인 창에 따라간 모델을 적는다 |
 | `frontend/src/ShortcutHelp.jsx` | `?`로 여는 단축키 도움말. 현재 탭의 keymap 항목을 묶어 표시 |
-| `frontend/src/AiErasePanel.jsx` | 영역 분석 탭의 AI 글자 지우기. 텍스트 기반 영역의 "지우기" 줄 `AI` 칸(`App.jsx`)이 여는 확인 창(경로·시간·비용 안내, 취소 포커스, Esc 닫기)에서 시작한다. 쪽 전체는 상단 `⋯` 메뉴의 `AI로 쪽 전체 지우기`가 같은 확인 창을 쪽 모드로 연다(`App.jsx`의 `aiEraseTarget`). 오른쪽 패널에는 진행·후보·적용됨 상태일 때만 카드가 뜨고, 후보는 비교 미리보기 "AI 지움 후보" 탭에 띄워 적용·버리기·해제한다. 영역 모드 결과는 같은 영역 패치만, 쪽 전체 결과는 이전 쪽 전체 패치만 교체한다. 적용된 패치 목록은 `onPatches`로 `App.jsx`에 알려 `AI` 칸의 선택 표시에 쓴다. 카드의 `×`는 카드를 `AI 지움 N건` 칩으로 접고 그 상태를 `localStorage`(`ai-erase-card-collapsed`)에 저장해 쪽을 옮겨도 유지한다(칩을 누르면 펼침). 작업 중·후보 준비·오류일 때는 접어 두었어도 카드가 보인다 |
+| `frontend/src/AiErasePanel.jsx` | 영역 분석 탭의 AI 글자 지우기. 텍스트 기반 영역의 "지우기" 줄 `AI` 칸(`App.jsx`)이 여는 확인 창(경로·시간·비용 안내, 취소 포커스, Esc 닫기)에서 시작한다. 쪽 전체는 상단 `⋯` 메뉴의 `AI로 쪽 전체 지우기`가 같은 확인 창을 쪽 모드로 연다(`App.jsx`의 `aiEraseTarget`). 오른쪽 패널에는 진행·후보·적용됨 상태일 때만 카드가 뜨고, 후보는 비교 미리보기 "마스크" 탭의 후보 화면에 띄우고(`onCandidate(url, { rect, maskUrl })`로 바뀔 곳도 넘겨 주황색으로 표시) 카드에서 적용·버리기·해제한다. 영역 모드 결과는 같은 영역 패치만, 쪽 전체 결과는 이전 쪽 전체 패치만 교체한다. 적용된 패치 목록은 `onPatches`로 `App.jsx`에 알려 `AI` 칸의 선택 표시에 쓴다. 카드의 `×`는 카드를 `AI 지움 N건` 칩으로 접고 그 상태를 `localStorage`(`ai-erase-card-collapsed`)에 저장해 쪽을 옮겨도 유지한다(칩을 누르면 펼침). 작업 중·후보 준비·오류일 때는 접어 두었어도 카드가 보인다 |
 | `frontend/src/FloatingPanel.jsx` | 캔버스 위 드래그·접기 플로팅 패널(`guidance-inspector` 등). 창 오른쪽 끝 기준 위치를 기억하고 선택 영역과 겹치면 자동으로 비킨다 |
 | `frontend/src/OriginalFocusPane.jsx` | 글자 입히기 탭 왼쪽 원본 패널. 캔버스에서 박스를 클릭해 확대할 때 원본도 같은 영역(`focusRect`)으로 연동 확대한다 |
 | `frontend/src/DialogHost.jsx`, `dialogs.js` | 브라우저 기본 `confirm()`/`prompt()`를 대체하는 앱 내 확인·입력 대화상자(`askConfirm`, `askText`). 위험 동작은 취소 버튼에 먼저 초점을 둔다 |

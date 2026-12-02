@@ -1,4 +1,4 @@
-import { BOUNDARY_BASED, TEXT_BASED, regionProcessingBasis, usesEdgeBarrier } from "./regionTypes.js";
+import { BOUNDARY_BASED, TEXT_BASED, isPreserveOriginal, regionProcessingBasis, usesEdgeBarrier } from "./regionTypes.js";
 export { BOUNDARY_BASED, TEXT_BASED, regionProcessingBasis, regionTypeLabel } from "./regionTypes.js";
 
 export const TOOL_LABELS = [
@@ -34,6 +34,7 @@ export const OVERLAY_REGION_COLORS = {
   [BOUNDARY_BASED]: "#1d4ed8",
   edge_barrier: "#22c55e",
   [TEXT_BASED]: "#eab308",
+  preserve_original: "#7c3aed",
 };
 
 export const WORKFLOW_TABS = [
@@ -447,6 +448,7 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
 }
 
 export function overlayRegionColor(region) {
+  if (isPreserveOriginal(region)) return OVERLAY_REGION_COLORS.preserve_original;
   const basis = regionProcessingBasis(region);
   return OVERLAY_REGION_COLORS[usesEdgeBarrier(region) ? "edge_barrier" : basis] || OVERLAY_REGION_COLORS[BOUNDARY_BASED];
 }

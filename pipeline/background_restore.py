@@ -449,10 +449,45 @@ def load_restore_state(path: Path) -> dict[str, Any]:
         return {}
 
 
-def apply_restore_patches(image: np.ndarray, state_path: Path | None) -> int:
+def _rects_mask_in_patch(
+    rects: list[list[int]],
+    px: int,
+    py: int,
+    pw: int,
+    ph: int,
+) -> np.ndarray:
+    """페이지 좌표 사각형 목록을 패치 로컬 좌표계(ph, pw) 불리언 마스크로 바꾼다."""
+    mask = np.zeros((ph, pw), dtype=bool)
+    for raw in rects:
+        if not isinstance(raw, (list, tuple)) or len(raw) < 4:
+            continue
+        rx, ry, rw, rh = (int(round(float(v))) for v in raw[:4])
+        if rw <= 0 or rh <= 0:
+            continue
+        x1 = max(0, rx - px)
+        y1 = max(0, ry - py)
+        x2 = min(pw, rx + rw - px)
+        y2 = min(ph, ry + rh - py)
+        if x2 > x1 and y2 > y1:
+            mask[y1:y2, x1:x2] = True
+    return mask
+
+
+def apply_restore_patches(
+    image: np.ndarray,
+    state_path: Path | None,
+    *,
+    allowed_rects: list[list[int]] | None = None,
+    excluded_rects: list[list[int]] | None = None,
+) -> int:
     """확정된 복원 패치를 마스크 내부에만 덮어쓴다(in-place). 적용 개수 반환.
 
     패치는 PNG(무손실)로 저장되어 있어 페이지 JPEG를 다시 저장하지 않고 렌더 시점에 합성된다.
+    - `allowed_rects`가 주어지면 영역 기반 `ai-erase` 패치(전체 페이지 채우기가 아닌 패치)는
+      현재 살아 있는 영역(`allowed_rects` + 패치의 `pending_sfx_rects`) 안쪽에만 합성한다.
+      삭제된 영역은 원본/masked 픽셀이 그대로 남아 비파괴적으로 복원된다.
+    - 쪽 전체 `ai-erase` 패치(`scope == "page"` 또는 마스크 전체가 255)는 영역 밖 글자도
+      지우는 모드이므로 `allowed_rects`로 자르지 않고, 대신 삭제 기록(`excluded_rects`) 자리만 뺀다.
     """
     if state_path is None or not Path(state_path).exists():
         return 0
@@ -471,8 +506,31 @@ def apply_restore_patches(image: np.ndarray, state_path: Path | None) -> int:
         x, y, pw, ph = rect
         if pixels is None or pmask is None or pixels.shape[:2] != (ph, pw) or pmask.shape[:2] != (ph, pw):
             continue
-        region = image[y:y + ph, x:x + pw]
         m = pmask > 127
+        if patch.get("engine") == "ai-erase":
+            is_full_page = (
+                patch.get("scope") == "page"
+                or (patch.get("scope") is None and not patch.get("region_rect") and bool(m.size) and bool(m.all()))
+            )
+            if is_full_page:
+                drop_rects = [
+                    *(patch.get("excluded_rects") or []),
+                    *(excluded_rects or []),
+                ]
+                if drop_rects:
+                    m = m & ~_rects_mask_in_patch(drop_rects, x, y, pw, ph)
+            elif allowed_rects is not None:
+                keep_rects = [
+                    *allowed_rects,
+                    *(patch.get("pending_sfx_rects") or []),
+                ]
+                if keep_rects:
+                    m = m & _rects_mask_in_patch(keep_rects, x, y, pw, ph)
+                else:
+                    m = np.zeros_like(m)
+        if not np.any(m):
+            continue
+        region = image[y:y + ph, x:x + pw]
         region[m] = pixels[m]
         applied += 1
     return applied

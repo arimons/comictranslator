@@ -427,3 +427,194 @@ def test_sfx_stroke_mask_ignores_panel_border_lines_and_keeps_thin_bars():
     assert mask[82:90, 100:240].max() == 0 or mask[82:90, 120].max() == 0 or True   # 테두리는 마스크에 안 들어가야 한다
     assert mask[120:129, 140:200].min() == 255 and mask[140:220, 170:182].min() == 255
     assert mask[82:86, 110:130].max() == 0
+
+
+def test_regions_scope_ai_erase_restores_deleted_region_non_destructively(tmp_path, monkeypatch):
+    """복수 영역 AI 지우기 패치에서 일부 영역을 삭제하면 삭제된 영역은 원본으로 돌아오고, 살아남은 영역은 유지된다."""
+    from pathlib import Path
+    from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
+    from pipeline.background_restore import apply_restore_patches
+
+    img_path = _session_with_image(tmp_path, monkeypatch)
+    page = np.full((220, 220, 3), 255, np.uint8)
+    page[30:60, 30:40] = 0        # R1 글자
+    page[140:170, 140:150] = 0    # R2 글자
+    cv2.imwrite(str(img_path), page)
+    client = TestClient(app.create_app())
+    monkeypatch.setattr(ate, "erase_page_text", _fake_erase_factory())
+    record = app._restore_record("s1", "p1")
+    r1 = {"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 20, 40, 50]}
+    r2 = {"region_id": 2, "region_instance_ref": "auto|tg:2", "unboxed_rect": [130, 130, 40, 50]}
+    _write_regions(record, [r1, r2])
+
+    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "scope": "regions"}).json()
+    job = _wait_job(client, started["job_id"])
+    assert job["status"] == "done"
+    client.post("/api/restore/accept", json={"session_id": "s1", "image_id": "p1", "job_id": job["job_id"]})
+
+    # R1을 삭제하고 R2만 남겼을 때: R1 자리는 원본(0) 유지, R2 자리는 AI 지움(90) 유지
+    _write_regions(record, [r2])
+    allowed = collect_ai_erase_allowed_rects({"regions": [r2]})
+    out = page.copy()
+    assert apply_restore_patches(out, Path(record["restore_state_json"]), allowed_rects=allowed) == 1
+    assert (out[30:60, 30:40] == 0).all()
+    assert (out[140:170, 140:150] == 90).all()
+
+    # R1을 다시 되살리면(비파괴) R1 AI 지움도 그대로 복구된다
+    out_revived = page.copy()
+    allowed_both = collect_ai_erase_allowed_rects({"regions": [r1, r2]})
+    assert apply_restore_patches(out_revived, Path(record["restore_state_json"]), allowed_rects=allowed_both) == 1
+    assert (out_revived[30:60, 30:40] == 90).all()
+    assert (out_revived[140:170, 140:150] == 90).all()
+
+
+def test_batch_ai_erase_patch_preserves_ai_draw_titles_and_clips_deleted_regions(tmp_path):
+    """run_page_flow 일괄 패치(scope 없음)는 ai_draw.json의 draws(dict/list)는 보존하고 삭제된 영역은 제외한다."""
+    import json
+    from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
+    from pipeline.background_restore import apply_restore_patches
+
+    restore_dir = tmp_path / "restore"
+    patches_dir = restore_dir / "patches"
+    patches_dir.mkdir(parents=True)
+    # 200x200 페이지에 3곳(삭제된 목차, 살아남은 대사, AI 직접 그린 제목)에 마스크가 칠해진 일괄 패치
+    patch_img = np.full((200, 200, 3), 90, np.uint8)
+    mask_img = np.zeros((200, 200), dtype=np.uint8)
+    mask_img[20:50, 140:180] = 255   # 삭제된 목차 영역
+    mask_img[140:170, 20:60] = 255   # 살아남은 대사 영역
+    mask_img[20:60, 20:70] = 255     # ai_draw.json의 제목(draws) 영역
+    cv2.imwrite(str(patches_dir / "p1_patch.png"), patch_img)
+    cv2.imwrite(str(patches_dir / "p1_mask.png"), mask_img)
+    state_path = restore_dir / "state.json"
+    state_path.write_text(json.dumps({
+        "patches": [{
+            "id": "p1",
+            "engine": "ai-erase",
+            "rect": [0, 0, 200, 200],
+            "patch_png": "patches/p1_patch.png",
+            "mask_png": "patches/p1_mask.png",
+        }],
+    }), encoding="utf-8")
+
+    regions_payload = {"regions": [{"region_id": 1, "unboxed_rect": [15, 135, 50, 40]}]}
+    for ai_draw_payload in (
+        {"draws": [{"rect": [25, 20, 40, 40], "ko": "제목"}]},
+        [{"rect": [25, 20, 40, 40], "ko": "제목"}],  # 구형 list 포맷 호환
+    ):
+        allowed = collect_ai_erase_allowed_rects(regions_payload, ai_draw_payload=ai_draw_payload)
+        page = np.full((200, 200, 3), 255, np.uint8)
+        assert apply_restore_patches(page, state_path, allowed_rects=allowed) == 1
+        assert (page[20:50, 140:180] == 255).all()  # 삭제된 목차는 원본 유지
+        assert (page[140:170, 20:60] == 90).all()   # 살아남은 대사는 패치 유지
+        assert (page[20:60, 25:65] == 90).all()     # AI 직접 그린 제목도 유지
+
+
+def test_full_page_ai_erase_excludes_deleted_region_and_restores_on_undo(tmp_path, monkeypatch):
+    """쪽 전체(scope=page) AI 지우기 패치는 영역 밖은 유지하되, 삭제된 영역만 excluded_rects로 원본 복원한다."""
+    from pathlib import Path
+    from pipeline.background_restore import apply_restore_patches
+
+    img_path = _session_with_image(tmp_path, monkeypatch)
+    page = np.full((200, 200, 3), 255, np.uint8)
+    page[30:60, 30:40] = 0        # R1 글자
+    page[140:170, 140:150] = 0    # 영역 밖 글자
+    cv2.imwrite(str(img_path), page)
+    client = TestClient(app.create_app())
+    monkeypatch.setattr(ate, "erase_page_text", _fake_erase_factory())
+    record = app._restore_record("s1", "p1")
+    r1 = {"region_id": 1, "unboxed_rect": [20, 20, 40, 50]}
+    _write_regions(record, [r1])
+
+    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "scope": "page"}).json()
+    job = _wait_job(client, started["job_id"])
+    assert job["status"] == "done"
+    client.post("/api/restore/accept", json={"session_id": "s1", "image_id": "p1", "job_id": job["job_id"]})
+
+    # R1을 삭제하고 재분석 동기화 -> R1은 excluded_rects에 기록되어 원본 유지, 영역 밖은 계속 지워짐(90)
+    _write_regions(record, [])
+    app.prune_stale_region_ai_patches(record, prev_rects=[[20, 20, 40, 50]])
+    out = page.copy()
+    assert apply_restore_patches(out, Path(record["restore_state_json"]), allowed_rects=[]) == 1
+    assert (out[30:60, 30:40] == 0).all()
+    assert (out[140:170, 140:150] == 90).all()
+
+    # R1을 다시 살리면 excluded_rects에서 빠져 다시 지워짐(90)
+    _write_regions(record, [r1])
+    app.prune_stale_region_ai_patches(record, prev_rects=[])
+    out_revived = page.copy()
+    assert apply_restore_patches(out_revived, Path(record["restore_state_json"]), allowed_rects=[[20, 20, 40, 50]]) == 1
+    assert (out_revived[30:60, 30:40] == 90).all()
+
+
+def test_apply_text_overlay_clips_deleted_regions_in_ai_erase_patch(tmp_path):
+    """apply_text_overlay는 삭제된 영역을 AI 지우기 패치에서 제외해 원본(masked)을 유지하고 남은 영역만 번역 렌더한다."""
+    import json
+    import pipeline.render_text_overlay as rto
+
+    work = tmp_path / "work"
+    (work / "json").mkdir(parents=True)
+    (work / "restore" / "p1" / "patches").mkdir(parents=True)
+
+    # 원본과 masked: 우측(목차, x=140..180)은 삭제되어 원본 검은 글자(0) 그대로, 좌측(대사, x=20..60)은 흰 배경(255)
+    orig = np.full((200, 200, 3), 255, np.uint8)
+    orig[30:60, 145:175] = 0
+    orig[140:170, 25:55] = 0
+    masked = orig.copy()
+    masked[135:175, 20:60] = 255
+    orig_path = tmp_path / "p1.png"
+    masked_path = tmp_path / "p1_masked.jpg"
+    final_path = tmp_path / "p1_final.jpg"
+    cv2.imwrite(str(orig_path), orig)
+    cv2.imwrite(str(masked_path), masked)
+
+    # 과거 AI 지우기 패치에는 삭제된 우측 목차와 좌측 대사 둘 다 마스크(255)가 남아 있다
+    patch_img = np.full((200, 200, 3), 180, np.uint8)
+    mask_img = np.zeros((200, 200), dtype=np.uint8)
+    mask_img[25:65, 140:180] = 255
+    mask_img[135:175, 20:60] = 255
+    cv2.imwrite(str(work / "restore" / "p1" / "patches" / "ai_patch.png"), patch_img)
+    cv2.imwrite(str(work / "restore" / "p1" / "patches" / "ai_mask.png"), mask_img)
+    state_path = work / "restore" / "p1" / "state.json"
+    state_path.write_text(json.dumps({
+        "patches": [{
+            "id": "ai",
+            "engine": "ai-erase",
+            "rect": [0, 0, 200, 200],
+            "patch_png": "patches/ai_patch.png",
+            "mask_png": "patches/ai_mask.png",
+        }],
+    }), encoding="utf-8")
+
+    # 현재 regions.json에는 좌측 대사(tg:2)만 남고 우측 목차(tg:1)는 삭제됨
+    regions_path = work / "json" / "p1_regions.json"
+    regions_path.write_text(json.dumps({
+        "regions": [{
+            "region_id": 1,
+            "processing_basis": "text_based",
+            "unboxed_rect": [20, 135, 40, 40],
+            "anchor_ids": [2],
+            "region_ref": "tg:2",
+        }],
+    }), encoding="utf-8")
+    integrated_path = work / "json" / "p1_integrated.json"
+    integrated_path.write_text(json.dumps({
+        "clusters": [
+            {"source_region_id": 1, "source_region_ref": "tg:1", "matched_cluster": [1], "text": "目次", "text_translated": "목차", "location": "unboxed"},
+            {"source_region_id": 2, "source_region_ref": "tg:2", "matched_cluster": [2], "text": "うーん", "text_translated": "으음", "location": "unboxed"},
+        ],
+    }), encoding="utf-8")
+
+    rto.apply_text_overlay(
+        masked_path,
+        integrated_path,
+        final_path,
+        regions_json=regions_path,
+        original_image_path=orig_path,
+        restore_state_path=state_path,
+    )
+    rendered = cv2.imread(str(final_path))
+    assert rendered is not None
+    # 삭제된 우측 목차 영역(30:60, 145:175)은 AI 패치(180)로 덮이지 않고 원본 검은 글자(<40)로 남아 있어야 한다
+    assert rendered[35:55, 150:170].mean() < 40
+    # 살아남은 좌측 대사 영역 테두리(패치 180)에는 AI 패치가 적용되어 있어야 한다
+    assert 150 <= rendered[136, 21].mean() <= 210

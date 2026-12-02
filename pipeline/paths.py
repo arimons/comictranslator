@@ -51,6 +51,7 @@ PROOF_DIR = LEGACY_DIR / "proof_outputs"
 SAMPLES_DIR = DATA_HOME / "samples"
 MODEL_CACHE_DIR = DATA_HOME / "cache/models"
 LAMA_MODEL_PATH = MODEL_CACHE_DIR / "torch/hub/checkpoints/big-lama.pt"
+CTD_MODEL_PATH = MODEL_CACHE_DIR / "ctd/comictextdetector.pt.onnx"
 
 
 def export_directory(home=None):

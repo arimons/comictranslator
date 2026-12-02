@@ -820,7 +820,8 @@
       <ol>
         <li>비교 미리보기의 "마스크" 탭으로 자동 지우기 결과를 봅니다.</li>
         <li>아쉬우면 지우기 줄의 <strong>AI</strong>(또는 ⋯ 메뉴의 <strong>AI로 쪽 전체 지우기</strong>)를 누릅니다. 모델·시간·비용을 알려 주는 확인 창이 뜨고, <strong>AI로 글자 지우기</strong>를 눌러야 시작합니다(취소·Esc는 아무것도 보내지 않습니다). 원본 페이지를 보내 20초 안팎이면 결과가 오고, 비용은 한 장에 3〜5센트 정도입니다. 영역을 선택했다면 그 영역 둘레만 보내고 글자 획 주변에만 합성합니다. 확인 창에는 어느 회사 API로 나가는지(경로)가 표시됩니다. 이미지 경로는 번역 경로와 따로 정해집니다. OpenAI 모델을 골랐으면 gpt-image, Gemini 모델을 골랐으면 Nano Banana 2.1(1K)이고, Vertex로 번역해도 이미지는 OpenAI로 나갑니다.</li>
-        <li>결과는 미리보기의 "AI 지움 후보" 탭에 뜹니다. 괜찮으면 선택 정보 패널 위쪽에 뜨는 카드에서 <strong>적용</strong>, 아니면 <strong>버리기</strong>를 누릅니다.</li>
+        <li>결과는 비교 미리보기 "마스크" 탭의 <strong>AI 지움 후보</strong> 화면에 뜨고, 바뀔 곳이 주황색으로 표시됩니다. 탭 아래 [지금 마스크 | AI 지움 후보]로 전후를 바꿔 볼 수 있습니다. 괜찮으면 선택 정보 패널 위쪽에 뜨는 카드에서 <strong>적용</strong>, 아니면 <strong>버리기</strong>를 누릅니다.</li>
+        <li>적용한 AI 지움은 "마스크" 화면에 파란 점선과 반투명 색으로 표시됩니다. 탭 아래 <strong>AI로 지운 곳 표시</strong>를 끄면 표시 없이 볼 수 있습니다.</li>
         <li>적용하면 "마스크" 탭과 글자 입히기 렌더가 AI로 지운 배경을 씁니다. 적용된 AI 지움은 오른쪽 아래 카드에 목록으로 보이고, 취소하려면 항목의 <strong>되돌리기</strong>를 누릅니다(기본 지우기 결과로 돌아갑니다). 카드의 <strong>×</strong>를 누르면 카드가 작은 <strong>AI 지움 N건</strong> 칩으로 접히고, 쪽을 옮겨도 접힌 채로 있습니다. 칩을 누르면 목록이 다시 펼쳐집니다. 적용된 AI 지움은 접어도 그대로이고, 새 작업이 돌거나 후보가 준비되거나 오류가 났을 때는 접어 두었어도 카드가 자동으로 보입니다.</li>
       </ol>
       <p class="note">
@@ -916,6 +917,10 @@
           <tr data-shortcut="guidance.delete"><td><kbd>Delete</kbd>, <kbd>Backspace</kbd></td><td>선택한 TG/R 제외. 선택이 없으면 포인터 아래 guide/TG/region 삭제</td></tr>
           <tr data-shortcut="guidance.nextRegion"><td><kbd>Tab</kbd></td><td>다음 영역 선택 (읽는 순서)</td></tr>
           <tr data-shortcut="guidance.prevRegion"><td><kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>이전 영역 선택</td></tr>
+          <tr data-shortcut="guidance.compare.masked"><td><kbd>1</kbd></td><td>비교 미리보기를 마스크로 전환 (선택한 영역·TG가 없을 때)</td></tr>
+          <tr data-shortcut="guidance.compare.source"><td><kbd>2</kbd></td><td>비교 미리보기를 원본으로 전환 (선택한 영역·TG가 없을 때)</td></tr>
+          <tr data-shortcut="guidance.compare.final"><td><kbd>3</kbd></td><td>비교 미리보기를 최종 출력으로 전환 (선택한 영역·TG가 없을 때)</td></tr>
+          <tr data-shortcut="guidance.compare.sheet"><td><kbd>4</kbd></td><td>비교 미리보기를 OCR 시트로 전환 (선택한 영역·TG가 없을 때)</td></tr>
           <tr data-shortcut="guidance.speaker"><td><kbd>1-8</kbd></td><td>선택 영역의 화자를 작품 메모 n번 인물로 지정하고 다음 R(번호순)로 이동 (주인공 1번)</td></tr>
           <tr data-shortcut="guidance.speaker.other"><td><kbd>9</kbd></td><td>기타: 전체 인물 목록 팝업에서 검색해 지정 (↑↓, Enter)</td></tr>
           <tr data-shortcut="guidance.speaker.narration"><td><kbd>N</kbd></td><td>내레이션으로 지정 (중립 서술체)</td></tr>
@@ -1014,7 +1019,7 @@
 
     <section id="region-exclusion">
       <h2>페이지를 처리 대상에서 제외하기</h2>
-      <article class="card"><p>오른쪽 작업 패널의 ‘페이지 처리 제외’를 누르면 분석·번역·이미지 생성을 건너뛰고 원본 파일을 그대로 출력합니다. 기존 번역 결과가 있어도 내보내기에는 원본이 우선합니다. ‘처리 대상으로 복원’을 누르면 기존 분석 결과·TG 편집을 유지한 채 다시 대상으로 돌아옵니다. 제외한 동안에는 비교 미리보기의 마스크·OCR 시트·최종 출력 모두 지우기 전 깨끗한 원본으로 보여 주고 AI 지움 후보는 숨깁니다(분석 결과는 지우지 않으므로 복원하면 다시 보입니다). 제외·복원 버튼 자체는 유료 분석을 실행하지 않습니다. 기존 TG 개별 제외는 페이지 복원과 별개로 유지됩니다.</p></article>
+      <article class="card"><p>오른쪽 작업 패널의 ‘페이지 처리 제외’를 누르면 분석·번역·이미지 생성을 건너뛰고 원본 파일을 그대로 출력합니다. 기존 번역 결과가 있어도 내보내기에는 원본이 우선합니다. ‘처리 대상으로 복원’을 누르면 기존 분석 결과·TG 편집을 유지한 채 다시 대상으로 돌아옵니다. 제외한 동안에는 비교 미리보기의 마스크·OCR 시트·최종 출력 모두 지우기 전 깨끗한 원본으로 보여 주고 AI 지움 후보·표시는 숨깁니다(분석 결과는 지우지 않으므로 복원하면 다시 보입니다). 제외·복원 버튼 자체는 유료 분석을 실행하지 않습니다. 기존 TG 개별 제외는 페이지 복원과 별개로 유지됩니다.</p></article>
       <article class="card"><p>자동 검출 Region은 경계 기반·텍스트 기반 모두 우클릭 메뉴의 ‘이 처리 영역 제외’를 선택하고 ‘분석 적용’으로 확정할 수 있습니다. 제외한 Region의 TG는 텍스트 기반 fallback에서도 빠지므로 같은 영역이 다시 생성되지 않습니다. 삭제와 Cmd+Z는 화면 미리보기에 즉시 반영되며, 실제 마스킹·배경 복원은 Cmd/Ctrl+Enter로 현재 페이지에 모아 적용합니다. 제외 기록은 보존하지만 삭제 상자는 캔버스에 남기지 않습니다.</p>
       <p>페이지의 모든 TG를 끄고 분석을 적용하면 Region 0개가 되며 ‘처리 대상 없음 · 원본 유지’로 표시됩니다. Delete/Backspace는 선택한 TG를 우선 제외합니다. 수동으로 만든 영역은 해당 가이드를 삭제합니다.</p></article>
     </section>

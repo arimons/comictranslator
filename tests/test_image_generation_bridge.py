@@ -157,3 +157,100 @@ def test_bad_image_and_inbox_symlink_escape_are_rejected(project):
     returned.symlink_to(outside)
     with pytest.raises(ValueError, match="inbox"):
         store.register("book", "cover", request["request_id"], str(returned))
+
+
+def _client(project, monkeypatch):
+    import app
+    from fastapi.testclient import TestClient
+    root = project[0]
+    monkeypatch.setattr(app, "ROOT", root)
+    monkeypatch.setattr(app, "SESSION_ROOT", root / "data/projects")
+    return app, TestClient(app.create_app())
+
+
+def test_discard_hides_candidate_but_keeps_files(project, monkeypatch):
+    root, base, _, returned, store = project
+    result = store.register("book", "cover", prepare(store)["request_id"], str(returned))
+    _, client = _client(project, monkeypatch)
+    with client:
+        response = client.post("/api/image-generation/discard", json={"session_id": "book", "image_id": "cover", "result_id": result["result_id"]})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["results"] == [] and body["discarded_count"] == 1
+        bad = client.post("/api/image-generation/discard", json={"session_id": "book", "image_id": "cover", "result_id": "../x"})
+        assert bad.status_code == 400
+        # 버린 후보는 적용할 수 없다.
+        assert client.post("/api/image-generation/apply", json={"session_id": "book", "image_id": "cover", "result_id": result["result_id"]}).status_code == 400
+    directory = base / "work/image_generation/cover"
+    assert Path(result["preview_path"]).exists() and Path(result["returned_path"]).exists()
+    assert json.loads((directory / f"result-{result['result_id']}.json").read_text())["status"] == "discarded"
+
+
+def test_apply_writes_final_like_ai_translation_and_revert_restores(project, monkeypatch):
+    root, base, original, returned, store = project
+    final = base / "output/final/cover_final.jpg"
+    final.parent.mkdir(parents=True)
+    Image.new("RGB", (200, 300), "red").save(final)
+    old_final = final.read_bytes()
+    original_bytes = original.read_bytes()
+    result = store.register("book", "cover", prepare(store)["request_id"], str(returned))
+    app, client = _client(project, monkeypatch)
+    directory = base / "work/image_generation/cover"
+    with client:
+        response = client.post("/api/image-generation/apply", json={"session_id": "book", "image_id": "cover", "result_id": result["result_id"]})
+        assert response.status_code == 200, response.text
+        image = response.json()["image"]
+        assert image["export_recovery"]["status"] == "generated"
+        assert image["export_recovery"]["result_id"] == result["result_id"]
+        assert image["has_image_generation_fallback"] is True
+        # 원본 크기로 맞춘 생성 결과가 최종 출력이 되고, 이전 최종 출력은 보존된다.
+        with Image.open(final) as written:
+            assert written.size == (200, 300)
+            assert written.getpixel((100, 150))[2] > 200
+        replaced = list(directory.glob("replaced-final-*.jpg"))
+        assert len(replaced) == 1 and replaced[0].read_bytes() == old_final
+        assert original.read_bytes() == original_bytes
+        assert json.loads((directory / f"result-{result['result_id']}.json").read_text())["status"] == "applied"
+
+        # 적용 중인 후보는 버릴 수 없다(출력과 후보 목록이 어긋나므로 되돌리기가 먼저다).
+        blocked = client.post("/api/image-generation/discard", json={"session_id": "book", "image_id": "cover", "result_id": result["result_id"]})
+        assert blocked.status_code == 409
+
+        # 번역 결과가 없는 페이지는 되돌리면 최종 출력을 비우고 AI 결과는 보존한다.
+        generated_final = final.read_bytes()
+        reverted = client.post("/api/export-recovery/revert", json={"session_id": "book", "image_id": "cover"})
+        assert reverted.status_code == 200, reverted.text
+        assert reverted.json()["rendered"] is False
+        assert not final.exists()
+        assert not reverted.json()["image"].get("has_image_generation_fallback")
+        kept = list(directory.glob("reverted-final-*.jpg"))
+        assert len(kept) == 1 and kept[0].read_bytes() == generated_final
+        # AI 통번역이 적용되지 않은 페이지는 되돌릴 것이 없다.
+        assert client.post("/api/export-recovery/revert", json={"session_id": "book", "image_id": "cover"}).status_code == 409
+
+
+def test_revert_rerenders_overlay_when_translation_exists(project, monkeypatch):
+    root, base, _, returned, store = project
+    app, client = _client(project, monkeypatch)
+    result = store.register("book", "cover", prepare(store)["request_id"], str(returned))
+    calls = []
+
+    def fake_render(record, font_path, tracking_offset=None, log_callback=None):
+        calls.append((font_path, tracking_offset))
+        Path(record["final_jpg"]).write_bytes(b"overlay")
+        app.clear_export_recovery_metadata(record)
+
+    monkeypatch.setattr(app, "render_overlay_for_record", fake_render)
+    with client:
+        assert client.post("/api/image-generation/apply", json={"session_id": "book", "image_id": "cover", "result_id": result["result_id"]}).status_code == 200
+        record = app.image_record("book", base / "input/cover.png", probe_image=False, include_detail=False)
+        Path(record["integrated_json"]).parent.mkdir(parents=True, exist_ok=True)
+        Path(record["integrated_json"]).write_text("{}")
+        Path(record["masked_jpg"]).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (200, 300), "white").save(record["masked_jpg"])
+        response = client.post("/api/export-recovery/revert", json={"session_id": "book", "image_id": "cover", "font_path": "F.ttf", "tracking_offset": 2})
+        assert response.status_code == 200, response.text
+        assert response.json()["rendered"] is True
+        assert calls == [("F.ttf", 2)]
+        assert Path(record["final_jpg"]).read_bytes() == b"overlay"
+        assert not Path(record["export_recovery_json"]).exists()

@@ -723,6 +723,183 @@ def test_split_child_uses_parent_mask_for_bubble_erasure():
     assert erasure_mask[40, 25] == 255
 
 
+def test_suppressed_split_sibling_does_not_get_erased_by_parent_mask():
+    """split된 말풍선 중 한쪽 형제를 Region 삭제하면 살아남은 형제가 부모 전체 마스크로 삭제된 형제까지 지우면 안 된다."""
+    from pipeline.dialogue_extractor import _build_bubble_crops
+
+    image = np.full((80, 120, 3), 255, dtype=np.uint8)
+    image[25:55, 75:95] = 0  # 삭제된 오른쪽 형제(s0)의 글자
+    image[25:55, 20:40] = 0  # 살아남은 왼쪽 형제(s1)의 글자
+    masked_image = image.copy()
+
+    parent = np.zeros((80, 120), dtype=np.uint8)
+    parent[10:70, 10:110] = 255
+    child_s1 = np.zeros_like(parent)
+    child_s1[10:70, 10:55] = 255
+
+    surviving = {
+        "is_valid": True,
+        "method": "manual_bubble_seed_rescue",
+        "bubble_rect": [10, 10, 45, 60],
+        "mask": child_s1,
+        "split_parent_rect": [10, 10, 100, 60],
+        "split_parent_mask": parent,
+        "split_order": 1,
+        "anchor_ids": [],
+    }
+    bubble_base_mask = np.zeros((80, 120), dtype=np.uint8)
+    split_parent_masks = {}
+
+    _build_bubble_crops(
+        image,
+        masked_image,
+        [],
+        [surviving],
+        bubble_base_mask,
+        split_parent_masks,
+        suppressed_split_parents={(10, 10, 100, 60)},
+    )
+
+    assert bubble_base_mask[40, 30] == 255  # 살아남은 형제(s1)는 마스킹됨
+    assert bubble_base_mask[40, 85] == 0    # 삭제된 형제(s0) 자리는 마스킹되지 않고 원본 유지
+    assert (10, 10, 100, 60) not in split_parent_masks
+
+
+def test_ellipsis_dots_only_bubble_marks_preserve_original_and_skips_masking():
+    """말줄임표 점(…………)만 있는 split 형제는 자동으로 preserve_original=True가 되고 마스킹에서 제외된다."""
+    from pipeline.bubble_text_filters import is_ellipsis_dots_only_bubble
+    from pipeline.dialogue_extractor import _build_bubble_crops
+
+    image = np.full((260, 260, 3), 255, dtype=np.uint8)
+    # 오른쪽 형제(s0): 세로로 6개의 둥근 점(5x5)만 그림
+    for idx in range(6):
+        cv2.circle(image, (185, 55 + idx * 20), 2, (0, 0, 0), -1)
+    # 왼쪽 형제(s1): 점 3개 + 큰 글자 획(20x20)
+    for idx in range(3):
+        cv2.circle(image, (75, 55 + idx * 20), 2, (0, 0, 0), -1)
+    cv2.rectangle(image, (65, 130), (85, 152), (0, 0, 0), 2)
+
+    parent = np.zeros((260, 260), dtype=np.uint8)
+    parent[20:220, 30:230] = 255
+    mask_s0 = np.zeros_like(parent)
+    mask_s0[20:220, 135:230] = 255
+    mask_s1 = np.zeros_like(parent)
+    mask_s1[20:220, 30:125] = 255
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    assert is_ellipsis_dots_only_bubble(gray, mask_s0) is True
+    assert is_ellipsis_dots_only_bubble(gray, mask_s1) is False
+
+    r_s0 = {
+        "is_valid": True,
+        "method": "manual_bubble_seed_rescue",
+        "bubble_rect": [135, 20, 95, 200],
+        "mask": mask_s0,
+        "split_parent_rect": [30, 20, 200, 200],
+        "split_parent_mask": parent,
+        "split_order": 0,
+        "anchor_ids": [],
+    }
+    r_s1 = {
+        "is_valid": True,
+        "method": "manual_bubble_seed_rescue",
+        "bubble_rect": [30, 20, 95, 200],
+        "mask": mask_s1,
+        "split_parent_rect": [30, 20, 200, 200],
+        "split_parent_mask": parent,
+        "split_order": 1,
+        "anchor_ids": [],
+    }
+    bubble_base_mask = np.zeros((260, 260), dtype=np.uint8)
+    split_parent_masks = {}
+    crops, _ = _build_bubble_crops(image, image.copy(), [], [r_s0, r_s1], bubble_base_mask, split_parent_masks)
+
+    assert crops[0].get("preserve_original") is True
+    assert crops[0].get("preserve_original_reason") == "ellipsis_dots_only"
+    assert not crops[1].get("preserve_original")
+    # s0(원본 유지)는 마스킹되지 않고, s1만 마스킹된다
+    assert bubble_base_mask[100, 185] == 0
+    assert bubble_base_mask[140, 75] == 255
+
+
+def test_step4_skips_llm_for_preserve_original_regions_and_marks_symbol_only_outputs(tmp_path, monkeypatch):
+    """Step 4는 preserve_original=True 영역은 LLM 호출을 건너뛰고, LLM이 순수 기호만 반환한 영역도 preserve_original=True로 표시한다."""
+    import json
+    import pipeline.gemini_ocr_translate_v5 as ocr
+    import pipeline.render_text_overlay as rto
+
+    sheet_img = np.full((120, 320, 3), 255, dtype=np.uint8)
+    sheet_img_path = tmp_path / "p1_indexed_sheet.jpg"
+    cv2.imwrite(str(sheet_img_path), sheet_img)
+    regions_path = tmp_path / "p1_regions.json"
+    regions_path.write_text(json.dumps({
+        "regions": [
+            {
+                "region_id": 1,
+                "type": "bubble",
+                "processing_basis": "boundary_based",
+                "bubble_rect": [10, 10, 60, 80],
+                "indexed_sheet_rect": [0, 0, 100, 100],
+                "anchor_ids": [],
+                "preserve_original": True,
+                "preserve_original_reason": "ellipsis_dots_only",
+            },
+            {
+                "region_id": 2,
+                "type": "bubble",
+                "processing_basis": "boundary_based",
+                "bubble_rect": [100, 10, 60, 80],
+                "indexed_sheet_rect": [110, 0, 100, 100],
+                "anchor_ids": [1],
+            },
+            {
+                "region_id": 3,
+                "type": "bubble",
+                "processing_basis": "boundary_based",
+                "bubble_rect": [180, 10, 60, 80],
+                "indexed_sheet_rect": [220, 0, 100, 100],
+                "anchor_ids": [2],
+            },
+        ],
+    }), encoding="utf-8")
+    cv_path = tmp_path / "p1_text_groups.json"
+    cv_path.write_text(json.dumps([
+        {"cluster_id": 1, "text": "！？", "bounding_rect": [105, 15, 30, 50], "lines": []},
+        {"cluster_id": 2, "text": "うーん", "bounding_rect": [185, 15, 30, 50], "lines": []},
+    ]), encoding="utf-8")
+    out_integrated = tmp_path / "p1_integrated.json"
+
+    called_images = []
+    def fake_run(image_paths, prompt, temperature, **_kw):
+        called_images.extend(image_paths)
+        return {
+            "regions": [
+                {"region_id": 2, "ocr_text": "！？", "text_translated": "!?"},
+                {"region_id": 3, "ocr_text": "うーん", "text_translated": "으음"},
+            ]
+        }, 0.1
+
+    monkeypatch.setattr(ocr, "_run_model_json", fake_run)
+    res = ocr._process_sheet_ocr(
+        str(sheet_img_path), str(regions_path), str(cv_path), str(out_integrated)
+    )
+    assert res["success"] is True
+    assert len(called_images) == 1
+    # R1(preserve_original)이 빠졌으므로 원본 시트가 아니라 chunk 시트를 잘라 보냈다
+    assert called_images[0] != str(sheet_img_path)
+
+    integ = json.loads(out_integrated.read_text(encoding="utf-8"))
+    by_rid = {c["source_region_id"]: c for c in integ["clusters"]}
+    assert by_rid[1]["preserve_original"] is True
+    assert by_rid[1]["preserve_original_reason"] == "ellipsis_dots_only"
+    assert by_rid[2]["preserve_original"] is True
+    assert by_rid[2]["preserve_original_reason"] == "symbol_only_text"
+    assert not by_rid[3].get("preserve_original")
+    # Step 5에서도 기존 순수 기호 클러스터를 원본 보존 대상으로 판정한다
+    assert rto._should_preserve_original_cluster({"text": "…………", "text_translated": "…………"}) is True
+    assert rto._should_preserve_original_cluster({"text": "……う", "text_translated": "……으"}) is False
+
+
 def test_edge_erasure_mask_closes_small_internal_gap():
     mask = np.zeros((120, 120), dtype=np.uint8)
     mask[20:100, 20:100] = 255

@@ -11,21 +11,23 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from pipeline.input_preprocessor import prepare_pipeline_inputs
-from pipeline.pipeline_runner import run_batch_images
+from pipeline.pipeline_runner import resolve_text_detector, run_batch_images
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def delete_intermediate_files(work_dir: Path, image_name: str) -> None:
     paths = [
-        work_dir / "json"    / f"{image_name}_cv.json",
-        work_dir / "json"    / f"{image_name}_text_groups.json",
-        work_dir / "json"    / f"{image_name}_regions.json",
-        work_dir / "json"    / f"{image_name}_integrated.json",
-        work_dir / "masked"  / f"{image_name}_masked.jpg",
-        work_dir / "sheets"  / f"{image_name}_indexed_sheet.jpg",
-        work_dir / "vis"     / f"{image_name}_bubble_vis.jpg",
-        work_dir / "merge"   / f"{image_name}_merge.jpg",
+        work_dir / "json"     / f"{image_name}_cv.json",
+        work_dir / "json"     / f"{image_name}_text_groups.json",
+        work_dir / "json"     / f"{image_name}_regions.json",
+        work_dir / "json"     / f"{image_name}_integrated.json",
+        work_dir / "masked"   / f"{image_name}_masked.jpg",
+        work_dir / "masked"   / f"{image_name}_cleaning_layer.png",
+        work_dir / "sheets"   / f"{image_name}_indexed_sheet.jpg",
+        work_dir / "vis"      / f"{image_name}_bubble_vis.jpg",
+        work_dir / "merge"    / f"{image_name}_merge.jpg",
+        work_dir / "ctd_mask" / f"{image_name}_ctd_seg.png",
     ]
     for path in paths:
         if path.exists():
@@ -58,6 +60,7 @@ def process_folder(
     split_landscape: bool,
     landscape_split_ratio: float,
     ocr_model: str | None = None,
+    text_detector: str | None = None,
 ):
     images = sorted(p for p in input_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS)
     if not images:
@@ -77,7 +80,11 @@ def process_folder(
     print(f"📁 {len(images)}개 입력 → {len(prepared_images)}개 처리 이미지 ({input_dir})")
     if split_count:
         print(f"📖 landscape spread {split_count}개 자동 분할: {split_dir}")
-    print("☁️ Cloud Vision 단일 이미지 병렬 모드")
+    resolved_det = resolve_text_detector(text_detector)
+    if resolved_det == "ctd":
+        print("🧠 로컬 CTD ONNX 텍스트 검출 병렬 모드")
+    else:
+        print("☁️ Cloud Vision 단일 이미지 병렬 모드")
 
     def emit_log(message: str) -> None:
         print(message, flush=True)
@@ -88,6 +95,7 @@ def process_folder(
         log_callback=emit_log,
         stop_after=stop_after,
         ocr_model=ocr_model,
+        text_detector=resolved_det,
     )
 
     success = 0
@@ -115,6 +123,7 @@ def main():
     parser.add_argument("--workers", type=int, default=4, help="폴더 처리 시 병렬 워커 수")
     parser.add_argument("--stop-after", choices=["extract", "overlay"], default="overlay", help="extract면 Gemini OCR 직전까지만 실행")
     parser.add_argument("--ocr-model", default=None, help="Step 4 OCR/번역 모델. gemini-* 또는 gpt-* (미지정 시 파이프라인 기본값)")
+    parser.add_argument("--detector", choices=["ctd", "cloud_vision"], default=None, help="Step 1-2 텍스트 검출기 (기본: ctd 로컬 ONNX, 선택: cloud_vision)")
     parser.add_argument("--pre-ocr", action="store_true", help="Gemini OCR/번역 직전 Step 3까지만 실행")
     parser.add_argument("--no-split-landscape", action="store_true", help="landscape 2-page spread 자동 분할을 끕니다")
     parser.add_argument("--landscape-split-ratio", type=float, default=1.25, help="이 가로/세로 비율 이상이면 center split합니다")
@@ -145,6 +154,7 @@ def main():
             split_landscape,
             args.landscape_split_ratio,
             args.ocr_model,
+            args.detector,
         )
     else:
         # 단일 이미지도 동일한 batch runner를 사용한다.
@@ -165,6 +175,7 @@ def main():
             log_callback=lambda message: print(message, flush=True),
             ocr_model=args.ocr_model,
             stop_after=stop_after,
+            text_detector=args.detector,
         )
         ok = all(item[0] for item in batch_results)
         if not args.keep_cache and stop_after not in {"extract", "pre_ocr"}:

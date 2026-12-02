@@ -79,6 +79,7 @@ try:
         is_large_single_glyph_sfx_like as _is_large_single_glyph_sfx_like,
         is_short_non_japanese_noise_text as _is_short_non_japanese_noise_text,
         is_symbol_only_text as _is_symbol_only_text,
+        is_textless_detector_group as _is_textless_detector_group,
         text_stats as _text_stats,
     )
 except ImportError:
@@ -89,6 +90,7 @@ except ImportError:
         is_large_single_glyph_sfx_like as _is_large_single_glyph_sfx_like,
         is_short_non_japanese_noise_text as _is_short_non_japanese_noise_text,
         is_symbol_only_text as _is_symbol_only_text,
+        is_textless_detector_group as _is_textless_detector_group,
         text_stats as _text_stats,
     )
 
@@ -832,6 +834,10 @@ def _fill_mask_holes(mask: np.ndarray) -> np.ndarray:
 
 
 MIN_SPLIT_SUBREGION_AREA = 2000  # 분할 후 유효한 sub-region으로 인정할 최소 픽셀 수
+# 글자 묶음이 1개인 말풍선을 "CV가 놓친 글자가 있을 것"이라 보고 빈 조각과 함께 나누는 규칙.
+# 2026-11-30 기존 프로젝트 4,081장에서 빈 조각 289개를 만들었고 OCR 결과가 남은 33개 모두 글자가 없었다.
+# 복잡한 외곽선 말풍선을 과분리해 원문 잔존을 일으키므로 끈다. 필요한 분할은 편집기 수동 분할로 한다.
+ENABLE_SINGLE_TG_ORPHAN_SPLIT = False
 
 
 def _auto_split_flood_mask(
@@ -1002,6 +1008,8 @@ def _split_single_tg_bubble(
         [{"anchor_ids": [aid], ...}, {"anchor_ids": [], ...}]  — TG 있는 쪽 + orphan
         조건 불충족 시 None
     """
+    if not ENABLE_SINGLE_TG_ORPHAN_SPLIT:
+        return None
     # shape gate
     shape_score = None
     prefix = "shape="
@@ -1453,7 +1461,11 @@ def visualize_anchor_floodfill(
         center = _bbox_center(rect)
         x, y, w, h = _unpack_rect(rect)
 
-        is_symbol_only = _is_symbol_only_text(_cluster_text(cluster))
+        is_symbol_only = (
+            False
+            if _is_textless_detector_group(cluster) and not _cluster_text(cluster).strip()
+            else _is_symbol_only_text(_cluster_text(cluster))
+        )
 
         # 이미지 좌/우 끝 narrow 메타데이터 (면책 문구 등): 시각화에서도 스킵
         _vis_narrow_meta = _is_edge_narrow_metadata_rect(rect, img_w)
@@ -2139,11 +2151,12 @@ def _prefilter_text_group(
     noise_like_anchors: List[Dict[str, Any]],
 ) -> Optional[Tuple[bool, bool]]:
     """Probe 전 필터: 각주·메타데이터·가로 어두운 배경·SFX·기호 TG를 skipped에 기록하고 None, 통과하면 (is_dark_bg, is_horizontal_tg)."""
-    is_symbol_only = _is_symbol_only_text(_cluster_text(cluster))
-    is_short_non_jp_noise = _is_short_non_japanese_noise_text(_cluster_text(cluster))
-    is_english_only = _is_english_only_text(_cluster_text(cluster))
-    is_large_single_glyph_sfx = _is_large_single_glyph_sfx_like(cluster, rect)
-    is_large_short_kana_sfx = _is_large_short_kana_sfx_like(cluster, rect)
+    textless = _is_textless_detector_group(cluster) and not _cluster_text(cluster).strip()
+    is_symbol_only = False if textless else _is_symbol_only_text(_cluster_text(cluster))
+    is_short_non_jp_noise = False if textless else _is_short_non_japanese_noise_text(_cluster_text(cluster))
+    is_english_only = False if textless else _is_english_only_text(_cluster_text(cluster))
+    is_large_single_glyph_sfx = False if textless else _is_large_single_glyph_sfx_like(cluster, rect)
+    is_large_short_kana_sfx = False if textless else _is_large_short_kana_sfx_like(cluster, rect)
 
     is_dark_bg = _is_dark_bg_text(gray, rect, dark_bg_mean_threshold)
     is_horizontal_tg = _is_horizontal_text_group(cluster, rect)

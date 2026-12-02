@@ -2219,6 +2219,7 @@ button.wide {
 }
 .region-type-badge.boundary_based { color: #0f766e; background: #f0fdfa; }
 .region-type-badge.text_based { color: #92400e; background: #fffbeb; }
+.region-type-badge.preserve_original { color: #6d28d9; background: #f5f3ff; }
 .region-type-badge.unknown { color: var(--muted); background: var(--panel-2); }
 
 .export-workspace {
@@ -3976,3 +3977,38 @@ button:disabled .paid-tag { opacity: .55; }
 .app.workspace-mode.overlay-mode .overlay-style-head { margin-top: 4px; margin-bottom: 0; }
 .app.workspace-mode.overlay-mode .overlay-style-fields { margin-top: 6px; max-height: 190px; overflow: auto; }
 .overlay-etc-inline-row { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 6px; margin-top: 6px; }
+
+/* 비교 미리보기 탭 안의 [지금 | 후보] 전환 줄. 마스크 탭은 AI 지움 후보, 최종 출력 탭은 생성 후보를 같은 자리에서 바꿔 본다. */
+.compare-variant-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--line); background: #fbfbfc; font-size: 11px; color: var(--muted); }
+.compare-variant-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.compare-variant-toggle button { border: 0; border-radius: 0; min-height: 26px; padding: 2px 10px; font-size: 11px; font-weight: 700; background: transparent; color: var(--muted); }
+.compare-variant-toggle button.active { background: #2563eb; color: #fff; }
+.compare-variant-toggle button.candidate.active { background: #ea580c; }
+.compare-variant-toggle button:disabled { opacity: .45; }
+.compare-variant-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.compare-variant-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.compare-variant-actions button { min-height: 26px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
+.compare-variant-actions small { color: #b45309; font-weight: 700; }
+.ai-translated-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.compare-variant-check { white-space: nowrap; flex: 0 0 auto; }
+.compare-variant-check input { width: auto; min-height: 0; margin: 0; }
+
+/* 비파괴 마스킹 레이어 투명도 비교 오버레이 */
+.preview-layer-opacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted, #666);
+}
+.preview-layer-opacity input[type="range"] {
+  width: 84px;
+  cursor: pointer;
+}
+.preview-cleaning-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}

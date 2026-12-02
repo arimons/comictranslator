@@ -23,6 +23,7 @@ PREFIX_DIRS = (
     "work/vis",
     "work/sheets",
     "work/masks",
+    "work/ctd_mask",
     "work/merge",
     "work/cover_title",
     "output/final",

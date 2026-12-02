@@ -15,7 +15,12 @@ export function regionProcessingBasis(region) {
   return typeof basis === "string" && Object.hasOwn(REGION_BASIS_LABELS, basis) ? basis : null;
 }
 
+export function isPreserveOriginal(region, cluster = null) {
+  return Boolean(region?.preserve_original === true || cluster?.preserve_original === true);
+}
+
 export function regionTypeLabel(region) {
+  if (isPreserveOriginal(region)) return "원본 유지";
   return REGION_BASIS_LABELS[regionProcessingBasis(region)] || "미분류";
 }
 
@@ -26,8 +31,9 @@ export function usesEdgeBarrier(region) {
   return regionProcessingBasis(region) !== TEXT_BASED && (methods.includes("edge_barrier") || methods.includes("manual_edge"));
 }
 
-// 처리 기준은 두 가지, 화면의 세 색은 Edge 검출 방법까지 함께 구분한다.
+// 처리 기준은 두 가지, 화면의 색은 Edge 검출 방법과 원본 유지(preserve_original)까지 함께 구분한다.
 export function regionDetectionLabel(region) {
+  if (isPreserveOriginal(region)) return "원본 유지 · 번역 제외";
   if (regionProcessingBasis(region) === TEXT_BASED) return "텍스트 기반 · Unboxed";
   if (usesEdgeBarrier(region)) return "경계 기반 · Edge";
   if (regionProcessingBasis(region) === BOUNDARY_BASED) return "경계 기반 · Bubble";

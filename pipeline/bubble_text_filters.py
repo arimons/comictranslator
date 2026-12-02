@@ -40,6 +40,14 @@ def text_stats(text: str) -> dict[str, int]:
     return {"jp_chars": jp, "alnum_chars": alnum, "symbol_chars": symbols}
 
 
+def is_textless_detector_group(group: dict[str, Any] | None) -> bool:
+    """문자열 없이 위치(bbox)만 제공하는 로컬 검출기(CTD 등) TG인지 판별한다."""
+    if not isinstance(group, dict):
+        return False
+    detector = str(group.get("detector") or "").strip().lower()
+    return detector.startswith("ctd")
+
+
 def cluster_text(cluster: dict[str, Any]) -> str:
     if cluster.get("text"):
         return str(cluster.get("text", ""))
@@ -58,6 +66,66 @@ def is_symbol_only_text(text: str) -> bool:
         return True
     _, stats = strip_and_stats(text)
     return stats["jp_chars"] == 0 and stats["alnum_chars"] == 0
+
+
+def is_ellipsis_dots_only_bubble(gray, mask) -> bool:
+    """CV가 글자를 못 잡은 말풍선에서 내부 잉크가 말줄임표 점(……/…………) 일렬 패턴만인지 보수적으로 판별한다.
+
+    글자가 한 글자라도 섞여 있으면(예: ……う) 최대 성분 크기·면적 비율·충실도 조건에서 즉시 탈락한다.
+    """
+    import cv2
+    import numpy as np
+
+    if gray is None or mask is None or mask.size == 0 or gray.shape[:2] != mask.shape[:2]:
+        return False
+    ys, xs = np.nonzero(mask > 0)
+    if len(xs) == 0:
+        return False
+    bw = int(xs.max() - xs.min() + 1)
+    bh = int(ys.max() - ys.min() + 1)
+    erode_r = max(5, min(11, int(round(min(bw, bh) * 0.08))))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_r * 2 + 1, erode_r * 2 + 1))
+    eroded = cv2.erode((mask > 0).astype(np.uint8) * 255, kernel)
+    if not np.any(eroded):
+        return False
+
+    ink = ((gray < 160) & (eroded > 0)).astype(np.uint8)
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    comps = []
+    for i in range(1, count):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < 4:
+            continue
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        cx, cy = float(centroids[i][0]), float(centroids[i][1])
+        comps.append((area, w, h, cx, cy))
+
+    if len(comps) < 3:
+        return False
+    img_short = min(gray.shape[:2])
+    max_dot_dim = max(12, int(round(img_short * 0.008)))
+    areas = [c[0] for c in comps]
+    dims = [max(c[1], c[2]) for c in comps]
+    med_area = float(np.median(areas))
+    med_dim = float(np.median(dims))
+    if max(dims) > max_dot_dim:
+        return False
+    if max(areas) / max(1.0, med_area) > 2.4:
+        return False
+    for area, w, h, _, _ in comps:
+        aspect = max(w, h) / max(1, min(w, h))
+        fill = area / max(1, w * h)
+        if aspect > 1.65 or fill < 0.50:
+            return False
+
+    xs_c = [c[3] for c in comps]
+    ys_c = [c[4] for c in comps]
+    x_spread = max(xs_c) - min(xs_c)
+    y_spread = max(ys_c) - min(ys_c)
+    tol = max(12.0, med_dim * 2.0)
+    span = max(15.0, med_dim * 2.5)
+    return (x_spread <= tol and y_spread >= span) or (y_spread <= tol and x_spread >= span)
 
 
 def is_short_non_japanese_noise_text(text: str) -> bool:

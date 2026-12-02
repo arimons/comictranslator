@@ -47,6 +47,22 @@ class TextGroupBuilderRepairTest(unittest.TestCase):
 
         self.assertEqual([line["text"] for line in filtered], ["現れるなんてな"])
 
+    def test_distant_wide_sfx_does_not_mark_dialogue_as_furigana(self) -> None:
+        # 모브사제 14화-2 00002: 멀리 왼쪽의 넓은 효과음과 폭을 비교해 대사 두 열이 지워지던 사례
+        lines = [
+            {"text": "わる", "bbox": [962, 215, 9, 25], "orientation": "vertical"},
+            {"text": "……おれが悪かった", "bbox": [934, 84, 26, 235], "orientation": "vertical"},
+            {"text": "みんなで食べよう", "bbox": [892, 82, 26, 213], "orientation": "vertical"},
+            {"text": "カァァ", "bbox": [670, 284, 160, 100], "orientation": "horizontal"},
+        ]
+
+        filtered = filter_furigana_lines(lines, avg_width=29.0, image_height=1600.0)
+
+        self.assertEqual(
+            [line["text"] for line in filtered],
+            ["……おれが悪かった", "みんなで食べよう", "カァァ"],
+        )
+
     def test_narrow_fragment_with_large_y_gap_is_not_repaired_into_previous_line(self) -> None:
         lines = [
             {

@@ -697,8 +697,9 @@ def test_import_hydrates_previous_version_analysis_cache_before_guidance(tmp_pat
     (cache_dir / "indexed_sheet.jpg").write_bytes(b"sheet")
     (cache_dir / "masked.jpg").write_bytes(b"masked")
     (cache_dir / "bubble_vis.jpg").write_bytes(b"vis")
+    # 2026-11-30 버전 갱신으로 예전 호환 버전이 없어졌다. 호환 집합 안의 버전이면 가이드보다 먼저 되살아나야 한다.
     (cache_dir / "meta.json").write_text(
-        '{"analysis_cache_version": "2026-05-29-seed-bright-component-v1"}',
+        json.dumps({"analysis_cache_version": sorted(app.ANALYSIS_CACHE_COMPATIBLE_VERSIONS)[0]}),
         encoding="utf-8",
     )
     app.guidance_cache_path(image_hash).write_text('{"disabled_tg_ids": [1]}', encoding="utf-8")

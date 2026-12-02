@@ -18,7 +18,9 @@ from PIL import Image, ImageDraw, ImageFont
 logger = logging.getLogger(__name__)
 
 try:
+    from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
     from pipeline.background_restore import apply_restore_patches
+    from pipeline.bubble_text_filters import is_symbol_only_text
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -30,7 +32,9 @@ try:
         tg_digest,
     )
 except ImportError:
+    from ai_erase_region import collect_ai_erase_allowed_rects
     from background_restore import apply_restore_patches
+    from bubble_text_filters import is_symbol_only_text
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -3152,7 +3156,8 @@ def draw_text_block_pil(
             cx = float(bbox[0]) + float(bbox[2]) / 2.0
             cy = float(bbox[1]) + float(bbox[3]) / 2.0
             rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
-            pil = Image.alpha_composite(base_rgba, rotated).convert("RGB")
+            composed = Image.alpha_composite(base_rgba, rotated)
+            pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
         return pil, layout
 
     offsets = (
@@ -3229,7 +3234,8 @@ def draw_text_block_pil(
         cx = float(bbox[0]) + float(bbox[2]) / 2.0
         cy = float(bbox[1]) + float(bbox[3]) / 2.0
         rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
-        pil = Image.alpha_composite(base_rgba, rotated).convert("RGB")
+        composed = Image.alpha_composite(base_rgba, rotated)
+        pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
 
     return pil, layout
 
@@ -4891,6 +4897,15 @@ def _should_preserve_failed_dark_bubble_cluster(cluster: dict) -> bool:
     )
 
 
+def _should_preserve_original_symbol_only_cluster(cluster: dict) -> bool:
+    """말줄임표(…………) 등 순수 기호만 있는 영역은 번역 렌더 대신 원본을 보존한다."""
+    source_text = str(cluster.get("text") or "").strip()
+    translated_text = str(cluster.get("text_translated") or "").strip()
+    if not source_text and not translated_text:
+        return False
+    return (not source_text or is_symbol_only_text(source_text)) and (not translated_text or is_symbol_only_text(translated_text))
+
+
 def _should_preserve_original_cluster(cluster: dict) -> bool:
     """번역 렌더를 건너뛰고 원본 픽셀을 복원할 클러스터인지 판단한다."""
     if cluster.get("preserve_original") is True:
@@ -4898,6 +4913,7 @@ def _should_preserve_original_cluster(cluster: dict) -> bool:
     return (
         _should_preserve_original_unboxed_cluster(cluster)
         or _should_preserve_original_symbol_english_cluster(cluster)
+        or _should_preserve_original_symbol_only_cluster(cluster)
         or _should_preserve_failed_dark_bubble_cluster(cluster)
     )
 
@@ -4932,6 +4948,22 @@ def _manual_guidance_path_for(regions_json: Path | None, explicit: Path | None) 
         return explicit
     if regions_json is not None and regions_json.name.endswith("_regions.json"):
         return regions_json.with_name(regions_json.name[: -len("_regions.json")] + "_manual_guidance.json")
+    return None
+
+
+def _load_json_optional(path: Path | None) -> object:
+    if path is None or not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _ai_draw_path_for(regions_json: Path | None) -> Path | None:
+    """`<이름>_regions.json` 옆의 `<이름>_ai_draw.json` (한국어 제목 직접 그리기 메타)."""
+    if regions_json is not None and regions_json.name.endswith("_regions.json"):
+        return regions_json.with_name(regions_json.name[: -len("_regions.json")] + "_ai_draw.json")
     return None
 
 
@@ -5011,6 +5043,17 @@ def apply_text_overlay(
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)
     region_info_by_id = build_region_info_by_id_from_regions_json(regions_json)
 
+    # 배경 복원·AI 글자 지우기 확정 패치(PNG)를 마스크 내부에만 합성한다. masked.jpg를 다시 저장하지 않는다.
+    # 영역 기반 AI 지우기 패치는 현재 살아 있는 영역(+수동 가이드·AI 직접 그리기) 안쪽에만 합성해
+    # 삭제한 영역이 원본 이미지로 돌아오게 한다. 미번역 원본 복원은 패치 합성 뒤에 실행해 빈칸을 막는다.
+    allowed_ai_rects: list[list[int]] | None = None
+    if regions_json is not None and regions_json.exists():
+        allowed_ai_rects = collect_ai_erase_allowed_rects(
+            _load_json_optional(regions_json),
+            manual_guidance=manual_guidance,
+            ai_draw_payload=_load_json_optional(_ai_draw_path_for(regions_json)),
+        )
+    apply_restore_patches(image, restore_state_path, allowed_rects=allowed_ai_rects)
     restored_untranslated = restore_untranslated_regions(
         image,
         original_image,
@@ -5021,8 +5064,6 @@ def apply_text_overlay(
         manual_guidance=manual_guidance,
         manual_text_keys=overlay_manual_text_keys(overlay_guidance),
     )
-    # 배경 복원 탭에서 확정한 패치(PNG)를 마스크 내부에만 합성한다. masked.jpg를 다시 저장하지 않는다.
-    apply_restore_patches(image, restore_state_path)
     applied_eraser_count = apply_overlay_eraser_rects(image, overlay_eraser_rects(overlay_guidance))
 
     prepared = prepare_page_layouts(

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import EditorCanvas from "./EditorCanvas.jsx";
 import OverlayCanvas from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
-import { TEXT_BASED, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
+import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
 import SourceLinks from "./SourceLinks.jsx";
 import PageJump from "./PageJump.jsx";
@@ -108,6 +108,8 @@ const TOOL_HINTS = {
 };
 // 지우기 보정 붓 굵기(원본 px) 단계. [ ]로 한 단계씩 바꾼다.
 // 주변 채우기 도구에서는 글자·TG·R 표시를 모두 끄고 지워진 마스크 화면만 보여 준다.
+// 비교 미리보기 탭 tooltip용 숫자키. keymap.js의 guidance.compare 항목에서 읽어 한곳에서만 정의한다.
+const GUIDANCE_COMPARE_KEYS = Object.fromEntries(KEYMAP.filter((entry) => entry.action === "guidance.compare").map((entry) => [entry.arg, entry.keys[0][0]]));
 const DOTS_VIEW_LAYERS = { tg: false, regions: false, guidance: false };
 const MASK_BRUSH_STEPS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
@@ -275,6 +277,12 @@ export default function App() {
   const [generationStatus, setGenerationStatus] = useState(null);
   const [guidanceCompareMode, setGuidanceCompareMode] = useState("auto");
   const [aiEraseCandidateUrl, setAiEraseCandidateUrl] = useState(null);
+  // AI 지움 후보가 바꾼 곳({ rect, maskUrl, regionId }). 마스크 비교 화면의 후보 표시에 쓴다.
+  const [aiEraseCandidateMark, setAiEraseCandidateMark] = useState(null);
+  // 마스크·최종 출력 탭 안의 [지금 | 후보] 선택. null이면 상황에 맞는 기본값을 쓴다.
+  const [compareVariant, setCompareVariant] = useState({ masked: null, final: null });
+  const [showAiEraseMarks, setShowAiEraseMarks] = useState(true);
+  const [generationActionBusy, setGenerationActionBusy] = useState(false);
   const [aiEraseConfirmOpen, setAiEraseConfirmOpen] = useState(false);
   // 확인 창이 지우는 대상: 선택한 영역만(region) 또는 쪽 전체(page). 연 곳에 따라 정해진다.
   const [aiEraseTarget, setAiEraseTarget] = useState("region");
@@ -374,28 +382,35 @@ export default function App() {
   } = useExportSettings({ ocrProvider, effectiveOcrModel, imageModels });
   const guidanceEditorUrl = selected?.input_url || null;
   const generatedCandidates = generationStatus?.session_id === sessionId && generationStatus?.image_id === selected?.id ? generationStatus.results || [] : [];
-  const latestGeneratedCandidate = generatedCandidates.at(-1);
+  // 버리거나 이미 적용한 후보는 비교 대상에서 뺀다(버린 후보는 서버 목록에서도 빠진다).
+  const reviewGeneratedCandidates = generatedCandidates.filter((item) => (item.status || "preview") === "preview");
+  const latestGeneratedCandidate = reviewGeneratedCandidates.at(-1);
   const generationRecommended = selected?.analysis_route !== "standard" && (selected?.image_generation_recommendation?.priority === "recommended" || selected?.analysis_skip_reason === "cover_image_gen_redraw");
   // 처리 제외 페이지는 원본 그대로 출력하므로, 마스크·OCR 시트·최종 출력 모두 지우기 전 깨끗한 원본으로 보여 준다(분석 파일은 남겨 둔다).
   const pageExcluded = Boolean(selected?.processing_excluded);
   const pageAiTranslated = !pageExcluded && isImageGenerationFallback(selected) && Boolean(selected?.final_url);
+  // 확정한 배경 복원 패치(AI 지움 포함)가 있으면 그것까지 얹은 현재 지우기 결과를 보여 준다.
+  const maskedCurrentUrl = pageExcluded ? selected?.input_url : selected?.restore_preview_url || selected?.masked_url;
+  const finalCurrentUrl = pageExcluded ? selected?.input_url : selected?.final_url;
+  // 후보는 별도 탭 대신 같은 성격의 탭 안에서 [지금 | 후보]로 바꿔 본다: AI 지움 후보는 마스크, 생성 결과는 최종 출력.
+  const aiCandidateUrl = pageExcluded ? null : aiEraseCandidateUrl;
+  const generatedCandidateUrl = pageExcluded ? null : latestGeneratedCandidate?.preview_url || null;
+  const maskedShowsCandidate = Boolean(aiCandidateUrl) && (compareVariant.masked !== "current" || !maskedCurrentUrl);
+  const finalShowsCandidate = Boolean(generatedCandidateUrl) && (compareVariant.final === "candidate" || !finalCurrentUrl || (compareVariant.final == null && generationRecommended && !pageAiTranslated));
   const guidanceCompareTabs = [
-    ["ai_erase", "AI 지움 후보", pageExcluded ? null : aiEraseCandidateUrl],
-    ["generated", "생성 결과", pageExcluded ? null : latestGeneratedCandidate?.preview_url],
-    // 확정한 배경 복원 패치(AI 지움 포함)가 있으면 그것까지 얹은 현재 지우기 결과를 보여 준다.
-    ["masked", "마스크", pageExcluded ? selected?.input_url : selected?.restore_preview_url || selected?.masked_url],
+    ["masked", "마스크", maskedShowsCandidate ? aiCandidateUrl : maskedCurrentUrl || aiCandidateUrl],
     ["source", "원본", selected?.input_url],
-    ["final", "최종 출력", pageExcluded ? selected?.input_url : selected?.final_url],
+    ["final", "최종 출력", finalShowsCandidate ? generatedCandidateUrl : finalCurrentUrl || generatedCandidateUrl],
     ["sheet", "OCR 시트", pageExcluded ? selected?.input_url : selected?.indexed_sheet_url],
   ];
   // AI 통번역으로 생성한 페이지는 다른 장을 다녀와도 기본 비교 미리보기에서 '최종 출력'을 우선 보여 준다.
   const preferredCompareMode = guidanceCompareMode === "auto"
-    ? (aiEraseCandidateUrl ? "ai_erase" : pageAiTranslated ? "final" : latestGeneratedCandidate && generationRecommended ? "generated" : "masked")
+    ? (aiCandidateUrl ? "masked" : pageAiTranslated ? "final" : latestGeneratedCandidate && generationRecommended ? "final" : "masked")
     : guidanceCompareMode;
   const guidanceCompareTab = guidanceCompareTabs.find(([id, _label, url]) => id === preferredCompareMode && url) || guidanceCompareTabs.find(([_id, _label, url]) => url) || guidanceCompareTabs[0];
   const effectiveGuidanceCompareMode = guidanceCompareTab?.[0] || guidanceCompareMode;
   const guidanceCompareUrl = guidanceCompareTab?.[2] || (pageExcluded ? null : selected?.masked_url) || selected?.input_url || null;
-  useEffect(() => { setGuidanceCompareMode("auto"); setClearOutputsConfirm(false); }, [selectedKey]);
+  useEffect(() => { setGuidanceCompareMode("auto"); setCompareVariant({ masked: null, final: null }); setClearOutputsConfirm(false); }, [selectedKey]);
   const selectedToolLabel = TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool;
   const overlayRegions = overlayControlItems(selected, overlayGuidance);
   // 수동값 키는 영역 참조라 화면에는 현재 R 번호 라벨로 바꿔 보여 준다.
@@ -433,6 +448,16 @@ export default function App() {
   // 이 영역에 적용된 AI 지움 패치(영역 모드). 있으면 지우기 줄의 "AI"가 선택된 상태다.
   const [aiPatches, setAiPatches] = useState([]);
   const regionAiPatch = selectedIsTextBased ? aiPatches.find((patch) => patchTargetsRegion(patch, selectedGuidanceRegion)) || null : null;
+  // 마스크 비교 화면 위 AI 지움 표시. 후보를 보는 중이면 후보가 바꿀 곳(주황), 아니면 적용된 AI 지움(파랑).
+  const aiEraseMarks = useMemo(() => {
+    if (!showAiEraseMarks || pageExcluded || effectiveGuidanceCompareMode !== "masked") return null;
+    if (maskedShowsCandidate) {
+      return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, maskUrl: aiEraseCandidateMark.maskUrl, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
+    }
+    return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
+      id: patch.id, rect: patch.rect, maskUrl: patch.mask_url, kind: "applied", label: patch.region_id != null ? `R${patch.region_id} AI` : "AI",
+    }));
+  }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, maskedShowsCandidate, aiEraseCandidateMark, aiPatches]);
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
   const autoEngine = selectedIsTextBased && ENGINE_NAMES[selectedGuidanceRegion.inpaint_engine_used] ? selectedGuidanceRegion.inpaint_engine_used : DEFAULT_ERASE_ENGINE;
   const effectiveEngine = enginePending || autoEngine;
@@ -859,22 +884,24 @@ export default function App() {
     return overlayRegions.map((region) => {
       const rid = overlayItemKey(region);
       const override = overlayRegionValue(overlayGuidance, rid);
+      const cluster = regionCluster(selected, region);
+      const preserved = isPreserveOriginal(region, cluster) && !String(override.text_override || "").trim();
       const translation = String(override.text_override ?? baseRegionText(selected, region) ?? "").trim();
-      const original = String(regionCluster(selected, region)?.text || "").trim();
+      const original = String(cluster?.text || "").trim();
       const saved = dialogueReview[`${selected.id}|${rid}`];
       const manualSize = Number(override.font_size);
       const fontSizeManual = Number.isFinite(manualSize) && manualSize > 0;
       const fontSize = fontSizeManual ? Math.round(manualSize) : overlayItemFontSize(region);
       const warnings = [];
-      if (!translation) warnings.push("빈 번역");
+      if (!translation && !preserved) warnings.push("빈 번역");
       return {
         rid,
-        region,
+        region: preserved ? { ...region, preserve_original: true } : region,
         label: overlayItemLabel(region),
         fontSize,
         fontSizeManual,
         original,
-        translation,
+        translation: translation || (preserved ? "(원본 유지)" : ""),
         warnings,
         status: saved && saved.text === translation ? saved.status : "none",
       };
@@ -1096,9 +1123,62 @@ export default function App() {
   }
 
   // AI 지움 후보가 생기면 비교 미리보기를 그 탭으로 돌리고, 사라지면 자동 선택으로 되돌린다.
-  function handleAiEraseCandidate(url) {
+  function handleAiEraseCandidate(url, mark = null) {
     setAiEraseCandidateUrl(url || null);
-    setGuidanceCompareMode(url ? "ai_erase" : "auto");
+    setAiEraseCandidateMark(url ? mark : null);
+    setCompareVariant((current) => ({ ...current, masked: null }));
+    setGuidanceCompareMode(url ? "masked" : "auto");
+  }
+
+  // 등록된 생성 후보를 최종 출력으로 적용한다(AI 통번역 적용과 같은 표시가 남는다). 바뀌기 전 최종 출력은 서버가 보존한다.
+  async function applyGeneratedCandidate(candidate) {
+    if (!candidate || !selected) return;
+    if (!await askConfirm({ title: "생성 후보 적용", message: `${selected.name}의 최종 출력을 이 생성 후보로 바꿉니다. 지금 최종 출력은 생성 결과 폴더에 보관되고, 'AI 통번역 결과 적용됨' 띠의 되돌리기로 글자 입히기 결과로 돌아갈 수 있습니다.${candidate.stale ? " 이 후보는 입력·번역·작품 메모가 바뀐 뒤라 재검토가 필요합니다." : ""}`, confirmLabel: "이걸로 적용" })) return;
+    setGenerationActionBusy(true);
+    try {
+      const result = await api("/api/image-generation/apply", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id, result_id: candidate.result_id }) });
+      if (result.image) applyImageRecord(result.image);
+      if (result.generation) setGenerationStatus(result.generation);
+      setCompareVariant((current) => ({ ...current, final: "current" }));
+      setGuidanceCompareMode("final");
+      setStatus("생성 후보를 최종 출력으로 적용했습니다.");
+    } catch (err) {
+      setStatus(`생성 후보 적용 실패: ${err.message}`);
+    } finally {
+      setGenerationActionBusy(false);
+    }
+  }
+
+  // 생성 후보를 버린다. 파일은 지우지 않고 버림 표시만 남겨 목록에서 뺀다.
+  async function discardGeneratedCandidate(candidate) {
+    if (!candidate || !selected) return;
+    setGenerationActionBusy(true);
+    try {
+      const result = await api("/api/image-generation/discard", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id, result_id: candidate.result_id }) });
+      setGenerationStatus(result);
+      setCompareVariant((current) => ({ ...current, final: null }));
+      setStatus("생성 후보를 버렸습니다(파일은 보관됩니다).");
+    } catch (err) {
+      setStatus(`생성 후보 버리기 실패: ${err.message}`);
+    } finally {
+      setGenerationActionBusy(false);
+    }
+  }
+
+  // AI 통번역으로 바뀐 최종 출력을 글자 입히기 결과로 되돌린다. AI 결과는 서버가 보존한다.
+  async function revertAiTranslatedFinal() {
+    if (!selected) return;
+    if (!await askConfirm({ title: "AI 통번역 되돌리기", message: `${selected.name}의 최종 출력을 글자 입히기 결과로 되돌립니다. 지금 AI 결과는 생성 결과 폴더에 보관됩니다. 번역이 없는 페이지는 최종 출력이 비워집니다.`, confirmLabel: "되돌리기" })) return;
+    setGenerationActionBusy(true);
+    try {
+      const result = await api("/api/export-recovery/revert", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id, font_path: fontPath || null }) });
+      if (result.image) applyImageRecord(result.image);
+      setStatus(result.rendered ? "글자 입히기 결과로 되돌렸습니다." : "번역 결과가 없어 최종 출력을 비웠습니다. AI 결과는 보관돼 있습니다.");
+    } catch (err) {
+      setStatus(`되돌리기 실패: ${err.message}`);
+    } finally {
+      setGenerationActionBusy(false);
+    }
   }
 
   // 선택 페이지 상세를 다시 받아 반영한다(복원 패치 적용·해제 뒤 미리보기 갱신).
@@ -1395,6 +1475,17 @@ export default function App() {
       const next = MASK_BRUSH_STEPS[Math.max(0, Math.min(MASK_BRUSH_STEPS.length - 1, current + step))];
       setMaskBrushWidth(next);
       setStatus(`지우기 보정 붓 ${next}px`);
+      return true;
+    },
+    // 비교 미리보기 숫자키(1-4). 그 페이지에 해당 이미지가 없으면 바꾸지 않고 상태줄로 알린다.
+    "guidance.compare": (_event, mode) => {
+      const tab = guidanceCompareTabs.find(([id]) => id === mode);
+      if (!tab) return false;
+      if (!tab[2]) {
+        setStatus(`${tab[1]} 이미지가 아직 없습니다`);
+        return true;
+      }
+      setGuidanceCompareMode(mode);
       return true;
     },
     "guidance.speaker": (event, slot) => {
@@ -1829,6 +1920,21 @@ export default function App() {
     finally { setRouteBusy(false); }
   }
 
+  async function switchToCoverRoute() {
+    if (!selected || anyBusy || selected.processing_excluded || !pageDetailReady()) return;
+    const sid = sessionId, id = selected.id;
+    setRouteBusy(true);
+    autoAnalysisRequestedRef.current.add(`${id}:${selected.image_sha256 || ""}`);
+    try {
+      // 표지는 OCR 없이 이미지 생성 대상으로 넘긴다. 되돌릴 때는 '기존 방식으로 처리'를 쓴다.
+      const result = await api("/api/page-analysis-route", {method:"POST", body:JSON.stringify({session_id:sid, image_id:id, route:"cover"})});
+      if (sessionIdRef.current !== sid) return;
+      applyImageRecord(result.image);
+      await analyze(id, {force:false});
+    } catch (err) { setStatus(`표지 지정 실패: ${err.message}`); }
+    finally { setRouteBusy(false); }
+  }
+
   async function togglePageProcessing() {
     if (!selected || anyBusy) return;
     const sid = sessionId, id = selected.id;
@@ -2235,6 +2341,18 @@ export default function App() {
     if (!sessionId) return;
     window.location.href = `/api/session/${encodeURIComponent(sessionId)}/export`;
     setStatus("작업 결과 zip 다운로드를 시작했습니다.");
+  }
+
+  function exportSessionPsd() {
+    if (!sessionId) return;
+    window.location.href = `/api/session/${encodeURIComponent(sessionId)}/export-psd`;
+    setStatus("레이어 분리 PSD + 포토샵 스크립트(.jsx) zip 다운로드를 시작했습니다.");
+  }
+
+  function exportFocusedPagePsd() {
+    if (!sessionId || !exportFocusedImage?.id) return;
+    window.location.href = `/api/session/${encodeURIComponent(sessionId)}/page/${encodeURIComponent(exportFocusedImage.id)}/psd`;
+    setStatus(`${exportFocusedImage.name} PSD 파일 다운로드를 시작했습니다.`);
   }
 
   async function renumberSessionFiles() {
@@ -3006,7 +3124,7 @@ export default function App() {
                 <span>비교 미리보기</span>
                 <div className="preview-tabs">
                   {guidanceCompareTabs.map(([id, label, url]) => (
-                    <button key={id} className={effectiveGuidanceCompareMode === id ? "active" : ""} onClick={() => setGuidanceCompareMode(id)} disabled={!url}>
+                    <button key={id} className={effectiveGuidanceCompareMode === id ? "active" : ""} onClick={() => setGuidanceCompareMode(id)} disabled={!url} title={GUIDANCE_COMPARE_KEYS[id] ? `단축키 ${GUIDANCE_COMPARE_KEYS[id]} (선택한 영역·TG가 없을 때)` : undefined}>
                       {label}
                     </button>
                   ))}
@@ -3014,7 +3132,29 @@ export default function App() {
               </div>
               {pageAiTranslated ? <div className="ai-translated-strip" role="status">
                 <span><strong>AI 통번역 결과 적용됨</strong> · 최종 출력으로 저장되어 있습니다{selected?.export_recovery?.model ? ` (${selected.export_recovery.model})` : ""}.</span>
-                {effectiveGuidanceCompareMode !== "final" ? <button type="button" onClick={() => setGuidanceCompareMode("final")}>최종 출력 보기</button> : null}
+                <span className="ai-translated-actions">
+                  {effectiveGuidanceCompareMode !== "final" ? <button type="button" onClick={() => setGuidanceCompareMode("final")}>최종 출력 보기</button> : null}
+                  <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
+                </span>
+              </div> : null}
+              {effectiveGuidanceCompareMode === "masked" && (aiCandidateUrl || aiPatches.length) ? <div className="compare-variant-strip">
+                {aiCandidateUrl ? <div className="compare-variant-toggle" role="group" aria-label="마스크 비교 대상">
+                  <button type="button" className={!maskedShowsCandidate ? "active" : ""} onClick={() => setCompareVariant((current) => ({ ...current, masked: "current" }))} disabled={!maskedCurrentUrl}>지금 마스크</button>
+                  <button type="button" className={maskedShowsCandidate ? "active candidate" : "candidate"} onClick={() => setCompareVariant((current) => ({ ...current, masked: "candidate" }))}>AI 지움 후보</button>
+                </div> : <span>AI 지움 {aiPatches.length}건 적용됨</span>}
+                <label className="compare-variant-check"><input type="checkbox" checked={showAiEraseMarks} onChange={(event) => setShowAiEraseMarks(event.target.checked)} />AI로 지운 곳 표시</label>
+                {aiCandidateUrl ? <small>적용·버리기는 오른쪽 AI 글자 지우기 카드에서 합니다.</small> : null}
+              </div> : null}
+              {effectiveGuidanceCompareMode === "final" && generatedCandidateUrl ? <div className="compare-variant-strip">
+                <div className="compare-variant-toggle" role="group" aria-label="최종 출력 비교 대상">
+                  <button type="button" className={!finalShowsCandidate ? "active" : ""} onClick={() => setCompareVariant((current) => ({ ...current, final: "current" }))} disabled={!finalCurrentUrl}>지금 최종</button>
+                  <button type="button" className={finalShowsCandidate ? "active candidate" : "candidate"} onClick={() => setCompareVariant((current) => ({ ...current, final: "candidate" }))}>생성 후보{reviewGeneratedCandidates.length > 1 ? ` (${reviewGeneratedCandidates.length}개 중 최근)` : ""}</button>
+                </div>
+                {finalShowsCandidate ? <span className="compare-variant-actions">
+                  {latestGeneratedCandidate?.stale ? <small title="입력·번역·작품 메모가 바뀐 뒤 만든 후보입니다.">재검토 필요</small> : null}
+                  <button type="button" className="primary" onClick={() => applyGeneratedCandidate(latestGeneratedCandidate)} disabled={anyBusy || generationActionBusy}>이걸로 적용</button>
+                  <button type="button" onClick={() => discardGeneratedCandidate(latestGeneratedCandidate)} disabled={anyBusy || generationActionBusy} title="후보를 목록에서 뺍니다. 파일은 지우지 않고 보관합니다.">버리기</button>
+                </span> : <small>후보는 아직 최종 출력에 반영되지 않았습니다.</small>}
               </div> : null}
               {!selected?.processing_excluded && selected?.ocr_stale ? <div className="generation-preview-notice" role="status">
                 <span>번역한 뒤 영역이 바뀌어 기존 번역이 지금 영역과 맞지 않을 수 있습니다.</span>
@@ -3022,7 +3162,7 @@ export default function App() {
                 <button type="button" onClick={keepStaleTranslation} disabled={anyBusy}>기존 번역 유지</button>
               </div> : null}
               {!selected?.processing_excluded && latestGeneratedCandidate ? <div className="generation-result-strip">
-                <span title={latestGeneratedCandidate.stale ? "입력·번역·작품 메모 변경으로 재검토가 필요합니다. 등록 결과는 보존됩니다." : "등록된 생성 결과입니다."}><strong>생성 결과 {generatedCandidates.length}개</strong> · 출력 미반영{latestGeneratedCandidate.stale ? " · 재검토 필요" : ""}</span>
+                <span title={latestGeneratedCandidate.stale ? "입력·번역·작품 메모 변경으로 재검토가 필요합니다. 등록 결과는 보존됩니다." : "등록된 생성 결과입니다."}><strong>생성 결과 {reviewGeneratedCandidates.length}개</strong> · 출력 미반영{latestGeneratedCandidate.stale ? " · 재검토 필요" : ""}</span>
                 {generationRecommended ? <details><summary>기존 방식으로 전환</summary><div>
                   <p>기존 CV는 재사용하며, 없으면 유료 CV 호출이 발생할 수 있습니다. 생성 결과와 원본은 보존합니다. 번역·이미지 생성은 실행하지 않습니다.</p>
                   <button type="button" onClick={switchToStandardAnalysis} onKeyDown={preventPlainAnalysisEnter} disabled={anyBusy || !selected?.detail_loaded}>기존 방식으로 처리 · CV/자동 분석</button>
@@ -3033,7 +3173,12 @@ export default function App() {
                 <p>등록된 생성 결과가 없습니다. 원본을 표시합니다.</p>
                 {generationRecommended ? <><button type="button" className="primary" onClick={switchToStandardAnalysis} onKeyDown={preventPlainAnalysisEnter} disabled={anyBusy || !selected?.detail_loaded}>기존 방식으로 처리 · CV/자동 분석</button><small>기존 CV 결과가 있으면 재사용합니다. 없으면 유료 CV 호출이 발생할 수 있습니다. 번역·이미지 생성은 실행하지 않습니다.</small></> : null}
               </div> : null}
-              <ImagePreview src={guidanceCompareUrl} />
+              <ImagePreview
+                src={guidanceCompareUrl}
+                marks={aiEraseMarks}
+                layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
+                layerOverlaySrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.cleaning_layer_url : null}
+              />
             </section>
 
             <section className="viewer-card guidance-editor-card">
@@ -3067,6 +3212,12 @@ export default function App() {
                     onClick={togglePageProcessing}
                     title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 처리에서 제외하고 원본 그대로 출력합니다."}
                   >{selected?.processing_excluded ? "제외됨" : "제외"}</button>
+                  {selected?.analysis_route !== "cover" && selected?.analysis_skip_reason !== "cover_image_gen_redraw" ? <button
+                    type="button"
+                    disabled={!selected || anyBusy || selected?.processing_excluded || !selected?.detail_loaded}
+                    onClick={switchToCoverRoute}
+                    title="이 페이지를 표지로 지정합니다. OCR·번역 없이 이미지 생성 대상으로 넘깁니다. 되돌리려면 '기존 방식으로 처리'를 누릅니다."
+                  >표지</button> : null}
                   <div className="topbar-popover-wrap">
                     <button
                       type="button"
@@ -3404,6 +3555,22 @@ export default function App() {
                       title="이 페이지를 이미지 생성 모델로 다시 만듭니다. 이미지 생성 비용이 발생합니다."
                     >
                       AI로 다시 생성{TOKEN_TAG}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportFocusedPagePsd}
+                      disabled={anyBusy || !sessionId || !exportFocusedImage}
+                      title="현재 선택된 페이지를 Original·Cleaning·AI Retouch·Text 레이어가 분리된 PSD로 내려받습니다."
+                    >
+                      이 쪽 PSD
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportSessionPsd}
+                      disabled={anyBusy || !sessionId || !images.length}
+                      title="전체 페이지를 레이어 분리 PSD와 Photoshop 텍스트 생성 스크립트(.jsx) ZIP으로 내려받습니다."
+                    >
+                      PSD 레이어 ZIP
                     </button>
                     <button className="primary" onClick={exportSession} disabled={anyBusy || !sessionId || !images.length}>
                       ZIP으로 내보내기

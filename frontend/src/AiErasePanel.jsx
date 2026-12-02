@@ -11,6 +11,11 @@ function providerOf(imageModel) {
   return String(imageModel || "").startsWith("gemini") ? "Google Gemini" : "OpenAI";
 }
 
+// 적용된 AI 지움 패치만 고르고 어느 쪽 것인지 표시해 둔다(쪽을 옮길 때 이전 쪽 목록을 바로 버리는 데 쓴다).
+function tagPatches(patches, pageKey) {
+  return (patches || []).filter((p) => p.engine === AI_ERASE_ENGINE).map((p) => ({ ...p, _pageKey: pageKey }));
+}
+
 function patchLabel(patch) {
   if (patch.region_id != null) return `영역 R${patch.region_id}`;
   if (patch.scope === "regions") return patch.sfx_count > 0 ? `쪽 전체 · 대화 영역 + 효과음 ${patch.sfx_count}개` : "쪽 전체 · 대화 영역만";
@@ -56,13 +61,15 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
     setJob(null);
     setError("");
     onCandidate?.(null);
+    // 다른 쪽의 적용 목록이 새 쪽 화면에 잠깐 표시되지 않도록 먼저 비운다.
+    if (applied.some((p) => p._pageKey !== pageKey)) setApplied([]);
     if (!sessionId || !page?.id || !page.restore_patch_count) {
       setApplied([]);
       return undefined;
     }
     let cancelled = false;
     api(`/api/restore/info?session_id=${encodeURIComponent(sessionId)}&image_id=${encodeURIComponent(page.id)}`)
-      .then((info) => { if (!cancelled) setApplied((info.patches || []).filter((p) => p.engine === AI_ERASE_ENGINE)); })
+      .then((info) => { if (!cancelled) setApplied(tagPatches(info.patches, pageKey)); })
       .catch(() => { if (!cancelled) setApplied([]); });
     return () => { cancelled = true; };
   }, [pageKey, page?.restore_patch_count]);
@@ -76,7 +83,8 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
         const next = await api(`/api/restore/job/${job.job_id}`);
         setJob(next);
         if (next.status === "done") {
-          onCandidate?.(next.result?.crop_after_url || null);
+          // 후보 미리보기 주소와 함께 바뀐 곳(context_rect + 그 크기 마스크)을 넘겨 마스크 화면에서 표시하게 한다.
+          onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, maskUrl: next.result?.crop_mask_url || null, regionId: next.meta?.region_id ?? null } : null);
           const sfxNote = next.meta?.sfx_error ? ` 효과음 찾기는 실패했습니다(${next.meta.sfx_error}).` : next.meta?.sfx_count ? ` 효과음 ${next.meta.sfx_count}개를 찾아 함께 지웠습니다.` : "";
           setStatus?.(`AI 글자 지우기 후보가 준비됐습니다 (${fmtUsage(next.meta)}).${sfxNote} 미리보기에서 확인 후 적용하세요.`);
         } else if (next.status === "error") {
@@ -114,7 +122,7 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
           info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: old.id }) });
         }
       }
-      setApplied((info.patches || []).filter((p) => p.engine === AI_ERASE_ENGINE));
+      setApplied(tagPatches(info.patches, pageKey));
       setJob(null);
       onCandidate?.(null);
       setStatus?.(job.meta?.region_id != null ? `R${job.meta.region_id} 영역의 AI 지움을 적용했습니다. 글자 입히기 렌더에 반영됩니다.` : "AI로 지운 배경을 적용했습니다. 글자 입히기 렌더에 반영됩니다.");
@@ -138,7 +146,7 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
     setBusy(true);
     try {
       const info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: patchId }) });
-      setApplied((info.patches || []).filter((p) => p.engine === AI_ERASE_ENGINE));
+      setApplied(tagPatches(info.patches, pageKey));
       setStatus?.("AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
       onApplied?.();
     } catch (exc) {
@@ -186,7 +194,7 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
           ))}
           {done ? (
             <>
-              <p className="hint">후보: {fmtUsage(job.meta)} · 미리보기의 "AI 지움 후보" 탭에서 확인하세요.</p>
+              <p className="hint">후보: {fmtUsage(job.meta)} · 비교 미리보기 "마스크"의 AI 후보 화면에서 주황색으로 표시한 곳을 확인하세요.</p>
               <div className="side-action-grid">
                 <button className="primary" onClick={apply} disabled={busy}>적용</button>
                 <button onClick={discard} disabled={busy}>버리기</button>

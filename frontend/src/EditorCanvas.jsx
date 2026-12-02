@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 import { rectOf, tgId, imageGroups, defaultGuidance, regionId, imageRegions, regionDisplayRect, overlayRegionColor } from "./lib.js";
 import { createViewport } from "./viewportControls.js";
 import { placeCanvasLabels, promotedTgIds } from "./canvasLabels.js";
-import { instanceRefIsWeak, pruneDeletedManualGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
-import { TEXT_BASED, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
+import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
+import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
 
 const SELECTED_REGION_COLOR = "#e11d48";
 // Edge는 검출 결과(초록)와 같은 계열로 벽선도 초록으로 그린다. 선택 강조색(빨강)과 겹치지 않게 한다.
@@ -133,14 +133,23 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   useEffect(() => {
     if (!image || image.processing_excluded || !guidance) return;
     const edge = pruneDeletedEdgeBoxes(guidance);
-    const manual = pruneDeletedManualGuides(edge ? edge.next : guidance);
-    const resized = pruneSupersededResizeGuides(manual ? manual.next : edge ? edge.next : guidance);
-    if (!edge && !manual && !resized) return;
-    const next = resized ? resized.next : manual ? manual.next : edge.next;
+    const afterEdge = edge ? edge.next : guidance;
+    const manual = pruneDeletedManualGuides(afterEdge);
+    const afterManual = manual ? manual.next : afterEdge;
+    const resized = pruneSupersededResizeGuides(afterManual);
+    const afterResized = resized ? resized.next : afterManual;
+    const seedSplit = pruneDeletedSeedAndSplitGuides(afterResized, imageRegions(image));
+    if (!edge && !manual && !resized && !seedSplit) return;
+    const next = seedSplit ? seedSplit.next : afterResized;
     guidanceRef.current = next;
     setGuidance(next);
-    const parts = [edge ? `Edge의 남은 벽 ${edge.count}개` : "", manual ? `지운 R의 남은 가이드 ${manual.count}개` : "",
-      resized ? `크기 조절로 겹쳐 쌓인 옛 가이드 ${resized.count}개` : ""].filter(Boolean);
+    const parts = [
+      edge ? `Edge의 남은 벽 ${edge.count}개` : "",
+      manual ? `지운 R의 남은 가이드 ${manual.count}개` : "",
+      resized ? `크기 조절로 겹쳐 쌓인 옛 가이드 ${resized.count}개` : "",
+      seedSplit?.seedCount ? `남은 seed ${seedSplit.seedCount}개` : "",
+      seedSplit?.splitCount ? `남은 분리선 ${seedSplit.splitCount}개` : "",
+    ].filter(Boolean);
     setStatus(`삭제한 ${parts.join(", ")} 정리 · 변경사항 적용 시 반영`);
   }, [image?.id, guidance]);
 
@@ -409,8 +418,14 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     };
     // 크기를 바꿔 둔 뒤 적용 전에 자동 R을 지우면, 그 크기 조절 가이드도 함께 지운다(남으면 가이드 박스가 흔적으로 보인다).
     const manual_regions = (latest.manual_regions || []).filter((item) => !(targetKey && item.resize_source_key === targetKey));
-    const next = { ...latest, manual_regions, suppressed_regions: [...(latest.suppressed_regions || []), nextItem] };
-    setGuidanceWithRightClickUndo(next, `R${regionId(region)} 처리 영역 제외`);
+    const candidate = { ...latest, manual_regions, suppressed_regions: [...(latest.suppressed_regions || []), nextItem] };
+    // 수동 seed로 만든 영역(분할 자식 포함)이 모두 삭제되면 연결된 seed·분리선·제외 기록까지 한 번에 정리한다.
+    const pruned = pruneDeletedSeedAndSplitGuides(candidate, imageRegions(imageRef.current));
+    const next = pruned ? pruned.next : candidate;
+    const suffix = pruned
+      ? ` · 연결된 ${[pruned.seedCount ? "seed" : "", pruned.splitCount ? "분리선" : ""].filter(Boolean).join("·")} 함께 정리`
+      : "";
+    setGuidanceWithRightClickUndo(next, `R${regionId(region)} 처리 영역 제외${suffix}`);
     chooseRegion(null);
     return true;
   }
@@ -875,14 +890,21 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     }
 
     if (currentLayers.regions) {
+      const preservedRefs = new Set(
+        (currentImage?.integrated?.clusters || [])
+          .filter((cluster) => cluster?.preserve_original === true)
+          .map((cluster) => cluster.resolved_region_ref || cluster.source_region_ref)
+          .filter(Boolean)
+      );
       visibleRegions.forEach((region) => {
         const rect = region.bubble_rect || region.unboxed_rect || region.erase_rect;
         if (!rect) return;
         const r = toStageRect(rect);
         const isTextBased = regionProcessingBasis(region) === TEXT_BASED;
+        const isPreserved = isPreserveOriginal(region) || Boolean(region.region_ref && preservedRefs.has(region.region_ref));
         const regionSelected = selectedRegionRef.current != null && regionId(region) === Number(selectedRegionRef.current);
         // 선택한 R은 종류 색 대신 어느 종류에도 쓰지 않는 강조색으로 그려 같은 종류 옆에서도 바로 보이게 한다
-        const color = regionSelected ? SELECTED_REGION_COLOR : overlayRegionColor(region);
+        const color = regionSelected ? SELECTED_REGION_COLOR : overlayRegionColor(isPreserved ? { ...region, preserve_original: true } : region);
         const hasContour = Array.isArray(region.contour) && region.contour.length > 1;
         const tint = `${color}${regionSelected ? "2b" : "17"}`;
         overlay.add(new Konva.Rect({
@@ -892,18 +914,20 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
           strokeWidth: hasContour ? 1 : regionSelected ? 3 : 1.8,
           opacity: (hasContour ? (regionSelected ? .6 : .22) : regionSelected ? 1 : .9) * (staleRef.current ? .6 : 1),
           fill: hasContour ? "transparent" : tint,
-          dash: isTextBased || staleRef.current ? [6, 4] : undefined,
+          dash: isTextBased || isPreserved || staleRef.current ? [6, 4] : undefined,
         }));
         const anchors = (region.anchor_ids || []).map(id => `TG${id}`);
         const id = `R${regionId(region)}`;
         const text = id;
-        const gutterText = anchors.length ? `${text} · ${anchors.slice(0,3).join(",")}${anchors.length > 3 ? "…" : ""}` : text;
-        // 번호 글자는 그림 위에서 잘 보이게 종류별 진한 색(파랑/초록/주황)으로 따로 칠한다
-        const labelColor = regionSelected ? color : usesEdgeBarrier(region) ? "#15803d" : isTextBased ? "#c2410c" : "#1d4ed8";
+        const anchorSummary = anchors.length ? `${anchors.slice(0,3).join(",")}${anchors.length > 3 ? "…" : ""}` : "";
+        const gutterParts = [text, ...(isPreserved ? ["원본 유지"] : []), ...(anchorSummary ? [anchorSummary] : [])];
+        const gutterText = gutterParts.join(" · ");
+        // 번호 글자는 그림 위에서 잘 보이게 종류별 진한 색(파랑/초록/주황/보라)으로 따로 칠한다
+        const labelColor = regionSelected ? color : isPreserved ? "#6d28d9" : usesEdgeBarrier(region) ? "#15803d" : isTextBased ? "#c2410c" : "#1d4ed8";
         labels.push({id, text, gutterText, selected:regionSelected,
-          kind:"region", rect:r, color:labelColor, inlineWidth:labelWidth(text, true), width:Math.min(170, labelWidth(gutterText, true)), height:18});
+          kind:"region", rect:r, color:labelColor, inlineWidth:labelWidth(text, true), width:Math.min(180, labelWidth(gutterText, true)), height:18});
         obstacles.push(r);
-        if (region.safe_text_rect) {
+        if (region.safe_text_rect && !isPreserved) {
           overlay.add(new Konva.Rect({ ...toStageRect(region.safe_text_rect), stroke: "#111827", strokeWidth: 1, opacity:.3, dash: [4, 3] }));
         }
         if (hasContour) {
@@ -911,7 +935,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
           // 분할 결과가 바로 보이도록 굵게 긋고, 어두운 그림 위에서도 보이게 흰 테두리를 깐다
           const width = regionSelected ? 3.5 : 2.5;
           overlay.add(new Konva.Line({ points, closed: true, stroke: "#ffffff", strokeWidth: width + 2.5, opacity: .7, lineJoin: "round", listening: false }));
-          overlay.add(new Konva.Line({ points, closed: true, stroke: color, strokeWidth: width, fill: tint, opacity: (regionSelected ? 1 : .9) * (staleRef.current ? .6 : 1), dash: staleRef.current ? [6, 4] : undefined, lineJoin: "round" }));
+          overlay.add(new Konva.Line({ points, closed: true, stroke: color, strokeWidth: width, fill: tint, opacity: (regionSelected ? 1 : .9) * (staleRef.current ? .6 : 1), dash: isPreserved || staleRef.current ? [6, 4] : undefined, lineJoin: "round" }));
         }
       });
     }

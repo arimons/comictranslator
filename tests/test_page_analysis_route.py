@@ -39,7 +39,7 @@ def test_cover_standard_override_reaches_normal_detection(tmp_path,monkeypatch):
  original=tmp_path/'00001.png';Image.new('RGB',(100,140),'white').save(original)
  groups=tmp_path/'groups.json';groups.write_text('[]')
  args=dict(image_path=str(original),clusters_json=str(groups),output_masked_path=str(tmp_path/'masked.jpg'),output_json_path=str(tmp_path/'regions.json'),indexed_output_sheet_path=str(tmp_path/'sheet.jpg'))
- assert extract.build_dialogue_sheet(**args)['skip_reason']=='cover_image_gen_redraw'
+ assert extract.build_dialogue_sheet(**args,force_cover=True)['skip_reason']=='cover_image_gen_redraw'
  class DetectionReached(Exception):pass
  def reached(*a,**k):raise DetectionReached()
  monkeypatch.setattr(extract,'build_ocr_region_sheet',reached)
@@ -63,3 +63,33 @@ def test_standard_route_reuses_cv_and_regenerates_cover_skip(tmp_path,monkeypatc
  ok,log=runner.run_single_image(source,work,tmp_path/'final.jpg',stop_after='pre_ocr')
  assert ok,log
  assert len(calls)==1 and not paths['integrated_json'].exists()
+
+
+def test_first_page_filename_is_not_auto_cover(tmp_path,monkeypatch):
+ # 수집본은 회차마다 첫 장이 00001이다. 파일명만으로 표지로 보면 첫 장 대사가 빠진다.
+ assert not extract._is_cover_image_path(str(tmp_path/'00001.png'))
+ assert extract._is_cover_image_path(str(tmp_path/'cover.jpg'))
+
+
+def test_cover_route_regenerates_existing_analysis(tmp_path,monkeypatch):
+ work=tmp_path/'work';source=tmp_path/'00003.png';Image.new('RGB',(100,140),'white').save(source)
+ paths=runner._pipeline_paths(work,'00003')
+ for k,v in paths.items():v.parent.mkdir(parents=True,exist_ok=True)
+ paths['cv_json'].write_text('{}');paths['clusters_json'].write_text('[]')
+ paths['regions_json'].write_text('{"regions":[]}');paths['masked_jpg'].write_bytes(b'old')
+ policy=work/'page_policy/00003.json';policy.parent.mkdir();policy.write_text('{"analysis_route":"cover"}')
+ calls=[]
+ def step(cmd,*a,**k):
+  calls.append(cmd);assert '--force-cover' in cmd
+  paths['regions_json'].write_text(json.dumps({'skip_reason':'cover_image_gen_redraw','regions':[]}))
+ monkeypatch.setattr(runner,'_run_step',step)
+ ok,log=runner.run_single_image(source,work,tmp_path/'final.jpg',stop_after='pre_ocr')
+ assert ok,log and len(calls)==1
+ calls.clear();ok,log=runner.run_single_image(source,work,tmp_path/'final.jpg',stop_after='pre_ocr')
+ assert ok and calls==[]
+
+
+def test_cover_route_skips_shared_analysis_cache():
+ record={'analysis_route':'cover'}
+ assert not app.hydrate_analysis_cache(record,'hash',False,print)
+ assert not app.store_analysis_cache(record,'hash')

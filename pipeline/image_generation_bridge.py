@@ -96,8 +96,13 @@ class ImageGenerationStore(ReviewStore):
         recommendation = self._stored(directory, "recommendation.json")
         results = []
         # 없는 프로젝트를 읽어서 생성하지 않는다. 목록 조회는 원본 해시를 반복 계산하지 않는다.
+        discarded_count = 0
         for path in sorted(directory.glob("result-*.json")):
             item = self._stored(directory, path.name)
+            # 버린 후보는 파일을 지우지 않고 목록에서만 뺀다(원본·후보 보존).
+            if item.get("status") == "discarded":
+                discarded_count += 1
+                continue
             results.append(item)
         if recommendation or results:
             try:
@@ -113,7 +118,52 @@ class ImageGenerationStore(ReviewStore):
                 for item in results:
                     item["stale"] = True
         return {"session_id": session_id, "image_id": image_id, "recommendation": recommendation,
-                "results": results, "automatic_generation": False, "final_output_modified": False}
+                "results": results, "discarded_count": discarded_count,
+                "automatic_generation": False, "final_output_modified": False}
+
+    def result(self, session_id, image_id, result_id):
+        """등록된 생성 후보 메타데이터 하나를 읽는다. 버린 후보도 돌려주며 판단은 호출한 쪽이 한다."""
+        if not re.fullmatch(r"[0-9a-f]{32}", str(result_id or "")):
+            raise ValueError("잘못된 생성 결과 ID입니다")
+        directory = self._directory(session_id, image_id)
+        item = self._stored(directory, f"result-{result_id}.json")
+        if item is None or item.get("session_id") != session_id or item.get("image_id") != image_id:
+            raise ValueError("해당 페이지의 생성 결과가 없습니다")
+        return item
+
+    def _set_result_status(self, session_id, image_id, result_id, status, stamp_key):
+        directory = self._directory(session_id, image_id)
+        with self._locked(directory):
+            item = self.result(session_id, image_id, result_id)
+            item["status"] = status
+            item[stamp_key] = datetime.now(timezone.utc).isoformat()
+            if status == "applied":
+                item["final_output_modified"] = True
+            self._write(directory / f"result-{result_id}.json", item)
+            return item
+
+    def discard(self, session_id, image_id, result_id):
+        """후보를 버림 표시만 한다. 반환 원본·표시용 PNG·메타데이터 파일은 그대로 남는다."""
+        self._set_result_status(session_id, image_id, result_id, "discarded", "discarded_at")
+        return self.status(session_id, image_id)
+
+    def mark_applied(self, session_id, image_id, result_id):
+        """최종 출력으로 적용한 후보에 적용 시각을 남긴다. 실제 최종 파일 쓰기는 호출한 쪽이 한다."""
+        return self._set_result_status(session_id, image_id, result_id, "applied", "applied_at")
+
+    def preserve_final(self, session_id, image_id, final_path, label):
+        """덮어쓰거나 지우기 전의 최종 출력을 생성 후보 폴더에 복사해 둔다. 최종 파일이 없으면 None."""
+        source = Path(final_path)
+        if not source.is_file():
+            return None
+        if label not in {"replaced", "reverted"}:
+            raise ValueError("보존 라벨이 올바르지 않습니다")
+        directory = self._directory(session_id, image_id)
+        with self._locked(directory):
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            target = directory / f"{label}-final-{stamp}{source.suffix.lower() or '.jpg'}"
+            self._write(target, source.read_bytes())
+            return target
 
     def recommend(self, session_id, image_id, base_revision, reason, priority="recommended"):
         if priority not in {"recommended", "optional", "normal"} or not 1 <= len(reason.strip()) <= 2000:
