@@ -44,14 +44,25 @@ export default function ImagePreview({ src, marks = null, layerBaseSrc = null, l
   }, []);
   const fit = Math.min((size.width - 20) / Math.max(image.width, 1), (size.height - 20) / Math.max(image.height, 1));
   const scale = Math.max(.02, mode === "fit" ? fit : mode === "width" ? (size.width - 20) / Math.max(image.width, 1) : manualScale);
-  const zoom = (factor) => { setManualScale(Math.max(.02, Math.min(20, scale * factor))); setMode("manual"); };
+  // 기본은 전체 맞춤. 비율은 좌측 하단 슬라이더로 조절하고, 맞춤에서 벗어나면 "맞춤" 버튼으로 되돌린다.
+  const percent = Math.round(scale * 100);
+  const sliderMin = Math.max(2, Math.min(10, Math.floor(fit * 100)));
+  const statusText = !effectiveSrc ? "이미지 없음" : image.error ? "불러오기 실패" : image.width ? `${percent}%` : "불러오는 중";
   return <div className="scalable-preview">
     <div className="image-view-controls" aria-label="비교 이미지 확대">
-      <button className={mode === "fit" ? "active" : ""} onClick={() => setMode("fit")}>전체 맞춤</button>
-      <button className={mode === "width" ? "active" : ""} onClick={() => setMode("width")}>너비 맞춤</button>
-      <button onClick={() => zoom(1 / 1.25)} disabled={!image.width} aria-label="비교 이미지 축소">−</button>
-      <span>{!effectiveSrc ? "이미지 없음" : image.error ? "불러오기 실패" : image.width ? `${Math.round(scale * 100)}%` : "불러오는 중"}</span>
-      <button onClick={() => zoom(1.25)} disabled={!image.width} aria-label="비교 이미지 확대">+</button>
+      <input
+        type="range"
+        min={sliderMin}
+        max="400"
+        step="1"
+        value={Math.min(400, Math.max(sliderMin, percent))}
+        disabled={!image.width}
+        aria-label="비교 이미지 배율"
+        title="비교 이미지 배율"
+        onChange={(event) => { setManualScale(Number(event.target.value) / 100); setMode("manual"); }}
+      />
+      <span className="zoom-value">{statusText}</span>
+      {mode !== "fit" && image.width ? <button type="button" onClick={() => setMode("fit")} title="패널에 전체가 보이게 맞춥니다">맞춤</button> : null}
       {hasLayerBlend ? (
         <label className="preview-layer-opacity" title="마스킹 레이어 투명도를 조절해 원본 선화 침범 여부를 확인합니다">
           <span>마스크 {layerOpacity}%</span>
@@ -84,7 +95,17 @@ export default function ImagePreview({ src, marks = null, layerBaseSrc = null, l
         {image.width && !stale && !image.error ? (marks || []).filter((mark) => Array.isArray(mark?.rect) && mark.rect.length === 4).map((mark) => {
           const [x, y, w, h] = mark.rect.map(Number);
           const maskStyle = mark.maskUrl ? { WebkitMaskImage: `url("${mark.maskUrl}")`, maskImage: `url("${mark.maskUrl}")` } : null;
-          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}`} style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }}>
+          const box = (rect) => ({ left: rect[0] * scale, top: rect[1] * scale, width: rect[2] * scale, height: rect[3] * scale });
+          if (Array.isArray(mark.frameRect) && mark.frameRect.length === 4) {
+            // 칠하기는 마스크 범위(rect)에, 점선 테두리·이름표는 실제 영역(frameRect)에 따로 그린다.
+            return <div key={mark.id}>
+              {maskStyle ? <div className={`preview-mark preview-mark-area ${mark.kind || ""}`} style={box([x, y, w, h])}><div className="preview-mark-fill" style={maskStyle} /></div> : null}
+              <div className={`preview-mark ${mark.kind || ""}`} style={box(mark.frameRect.map(Number))}>
+                {mark.label ? <span className="preview-mark-tag">{mark.label}</span> : null}
+              </div>
+            </div>;
+          }
+          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}`} style={box([x, y, w, h])}>
             {maskStyle ? <div className="preview-mark-fill" style={maskStyle} /> : null}
             {mark.label ? <span className="preview-mark-tag">{mark.label}</span> : null}
           </div>;

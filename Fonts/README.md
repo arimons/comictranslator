@@ -10,8 +10,9 @@
 - Light: `Freesentation-3Light.ttf`
 - Bold: `Freesentation-7Bold.ttf`
 - Impact: `Pretendard-Black.otf`
-- Serif (`memory_serif`): `SourceHanSerifK-Medium.otf`, 없을 때 RIDIBatang
-- Serif Bold: `SourceHanSerifK-Bold.otf`, 없을 때 SemiBold → RIDIBatang
+- Serif (`memory_serif`): `NanumSquareRoundR.ttf`, 없을 때 본명조 Medium → RIDIBatang
+- Serif Bold: `NanumSquareRoundB.ttf`, 없을 때 본명조 Bold → RIDIBatang
+- 2026-12-04 변경: 일본 만화의 명조 서술체를 한글 명조(본명조)로 옮기면 획 대비가 강해 그림체와 어긋났습니다. 사용자 확인을 거쳐 Serif 계열 기본을 나눔스퀘어라운드로 바꿨습니다. Bold는 네이버 공식 웹폰트 배포처(아래 CSS가 가리키는 `NanumSquareRoundB.ttf`, 기존 R과 같은 출처)에서 받았습니다.
 - Handwritten: `NanumGiBbeumBarkEum.ttf`
 - EFX (`serif_emphasis`, 호환 `sfx`/`efx`): `a트랙터.ttf`, 없을 때 Pretendard Black
 - Etc: 수동 지정 경로. UI의 최초 후보는 `NanumBarunpenB`.
@@ -49,12 +50,13 @@
 | Pretendard (Thin〜Black) | 9 | SIL OFL 1.1 | `licenses/Pretendard-OFL.txt` |
 | SUIT-Variable | 1 | SIL OFL 1.1 | `licenses/SUIT-OFL.txt` |
 | SourceHanSerifK Medium, Bold | 2 | SIL OFL 1.1 | `licenses/SourceHanSerif-OFL.txt` |
+| NanumSquareRound R, B | 2 | 네이버 나눔글꼴 라이선스 | `licenses/NAVER-NanumFonts-License.txt` |
 | NanumGiBbeumBarkEum (클로바 나눔손글씨) | 1 | 네이버 나눔글꼴 라이선스로 판단 | `licenses/NAVER-NanumFonts-License.txt` |
 
 - Freesentation, Pretendard, SUIT의 라이선스 파일은 각 폰트 파일에 내장된 저작권 문구와 OFL 1.1 표준 전문으로 만들었다. 공식 배포처는 각 파일 첫 줄에 적었다.
 - 클로바 나눔손글씨는 공식 배포 페이지가 유상 제공·판매만 금지하고, 나눔글꼴과 같은 라이선스라는 안내는 2차 출처에서만 확인했다. 무료 공개 저장소에 두는 것은 이 조건 안이라고 판단해 포함했다. 네이버가 다른 조건을 밝히면 추적에서 뺀다.
 - 추적하지 않는 폰트와 이유: KoPub Dotum Pro, Griun_PolSensibility, a트랙터는 재배포 허용 문구가 없거나 상용이다. RIDIBatang, Nanum-Rose는 공식 문구를 확인하지 못했다. NanumBarunpen, KCC-Ahnjunggeun, 본명조의 나머지 굵기는 재배포는 가능하지만 테스트에 필요하지 않아 올리지 않았다.
-- 추적하지 않는 폰트가 없으면 해당 스타일은 대체 폰트로 그려진다(EFX는 Pretendard Black, Serif는 본명조).
+- 추적하지 않는 폰트가 없으면 해당 스타일은 대체 폰트로 그려진다(EFX는 Pretendard Black, Serif는 나눔스퀘어라운드가 없으면 본명조).
 
 ## Git / Syncthing 주의
 

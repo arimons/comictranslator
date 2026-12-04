@@ -34,3 +34,9 @@ export function askConfirm(options) {
 export function askText(options) {
   return open({ kind: "text", ...options });
 }
+
+// 알림만 띄우는 창(확인 버튼 하나). 확인·Esc·바깥 클릭 모두 닫기다.
+// options: { title, message, confirmLabel }
+export function showNotice(options) {
+  return open({ kind: "notice", ...options });
+}

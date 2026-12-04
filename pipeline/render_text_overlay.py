@@ -21,6 +21,7 @@ try:
     from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
     from pipeline.background_restore import apply_restore_patches
     from pipeline.bubble_text_filters import is_symbol_only_text
+    from pipeline.source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -35,6 +36,7 @@ except ImportError:
     from ai_erase_region import collect_ai_erase_allowed_rects
     from background_restore import apply_restore_patches
     from bubble_text_filters import is_symbol_only_text
+    from source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -69,8 +71,10 @@ _FONT_SEMIBOLD         = Path("Fonts/Freesentation-6SemiBold.ttf")
 _FONT_BOLD             = Path("Fonts/Freesentation-7Bold.ttf")
 _FONT_IMPACT           = Path("Fonts/Pretendard-Black.otf")
 _FONT_SERIF_EMPHASIS   = _first_existing_font("Fonts/a트랙터.ttf", "Fonts/a트랙터.ttf")
-_FONT_MEMORY_SERIF     = _first_existing_font("Fonts/SourceHanSerifK-Medium.otf", "Fonts/RIDIBatang.otf")
-_FONT_MEMORY_SERIF_BOLD = _first_existing_font("Fonts/SourceHanSerifK-Bold.otf", "Fonts/SourceHanSerifK-SemiBold.otf", "Fonts/RIDIBatang.otf")
+# Serif(회상·서술) 계열: 일본 만화의 명조 서술체를 한글 명조로 옮기면 그림체와 어긋나 2026-12-04부터 나눔스퀘어라운드로 맞춘다.
+# 예전 명조 파일은 없을 때의 대체 후보로만 남긴다.
+_FONT_MEMORY_SERIF     = _first_existing_font("Fonts/NanumSquareRoundR.ttf", "Fonts/SourceHanSerifK-Medium.otf", "Fonts/RIDIBatang.otf")
+_FONT_MEMORY_SERIF_BOLD = _first_existing_font("Fonts/NanumSquareRoundB.ttf", "Fonts/SourceHanSerifK-Bold.otf", "Fonts/RIDIBatang.otf")
 _FONT_HANDWRITTEN      = Path("Fonts/NanumGiBbeumBarkEum.ttf")
 
 MIN_FIT_FONT_SIZE = 16
@@ -86,6 +90,8 @@ _FONT_TRACKING: dict[str, int] = {
     "Pretendard-Black":        0,
     "RIDIBatang":              0,
     "SourceHanSerifK-Medium":  0,
+    "NanumSquareRoundR":       0,
+    "NanumSquareRoundB":       0,
 }
 
 _GLOBAL_TRACKING_OFFSET: int = 0
@@ -4508,6 +4514,30 @@ def prepare_page_layouts(
                 )
                 if softened is not None:
                     raw = softened
+        # 원본 글자 크기 상한: 말풍선을 꽉 채우지 않고 원본 글자 크기의 배수까지만 쓴다. 정한 크기로 줄을 다시
+        # 나누고(한 줄 글자 수를 역산), 그래도 넘치면 choose_layout이 더 줄인다. 직접 고친 크기는 건드리지 않는다.
+        if not has_manual_font_size_override and raw is not None:
+            caps = [
+                int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
+                for aid in cluster.get("matched_cluster", [])
+            ]
+            caps = [cap for cap in caps if cap > 0]
+            source_cap = max(caps) if caps else None
+            if source_cap is not None and raw.font_size > source_cap:
+                capped = choose_layout(
+                    draw, text, bbox, (img_w, img_h), cluster_font_path,
+                    max_font_size=source_cap,
+                    is_unboxed=is_unboxed, src_line_count=src_lc, is_split_rect=is_split_rect,
+                    split_order=split_order, mask_centroid=mask_centroid, round_score=round_score,
+                    force_vertical_short_interjection=fvs,
+                    force_vertical_title_layout=fvt,
+                    force_vertical_layout=force_vertical,
+                    force_horizontal_layout=force_horizontal,
+                    preserve_explicit_lines=has_text_override,
+                    strict_max_font_size=True,
+                )
+                if capped is not None:
+                    raw = capped
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size
         else:
@@ -4991,7 +5021,9 @@ def apply_text_overlay(
     debug_merge_output: Path | None = None,
     restore_state_path: Path | None = None,
     manual_guidance_path: Path | None = None,
+    source_font_scale: float | None = SOURCE_FONT_SCALE,
 ) -> int:
+    """source_font_scale: 원본 글자 크기에 곱할 상한 배수. None이면 상한 없이 말풍선을 채운다."""
     global _GLOBAL_TRACKING_OFFSET
     _GLOBAL_TRACKING_OFFSET = tracking_offset if tracking_offset is not None else 0
 
@@ -5038,6 +5070,11 @@ def apply_text_overlay(
                     flood_info[anchor_id]["mask_centroid"] = info["mask_centroid"]
             else:
                 flood_info[anchor_id] = info
+    # 원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 자동 배치가 이 크기의 배수를 넘지 않게 한다.
+    for anchor_id, glyph_px in (source_glyph_px_by_anchor(regions_json) if source_font_scale else {}).items():
+        if anchor_id in flood_info:
+            flood_info[anchor_id]["source_glyph_px"] = glyph_px
+            flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale)
     # shared_groups가 없으면 regions.json의 anchor_ids로 동일 버블 그룹핑 보완
     if not shared_groups and regions_json:
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)
@@ -5223,6 +5260,8 @@ def main() -> None:
     parser.add_argument("--overlay-guidance", default=None, help="수동 overlay guidance JSON 경로")
     parser.add_argument("--overlay-layout-output", default=None, help="실제 렌더 layout JSON 출력 경로")
     parser.add_argument("--restore-state", default=None, help="배경 복원 패치 state.json 경로 (선택)")
+    parser.add_argument("--source-font-scale", type=float, default=SOURCE_FONT_SCALE,
+                        help="원본 글자 크기에 곱할 상한 배수. 0이면 상한 없이 말풍선을 채운다")
     args = parser.parse_args()
 
     flood_vis = Path(args.flood_vis_json) if args.flood_vis_json else None
@@ -5242,6 +5281,7 @@ def main() -> None:
         overlay_guidance_path=Path(args.overlay_guidance) if args.overlay_guidance else None,
         overlay_layout_output=Path(args.overlay_layout_output) if args.overlay_layout_output else None,
         restore_state_path=Path(args.restore_state) if args.restore_state else None,
+        source_font_scale=args.source_font_scale or None,
     )
     print(f"렌더링 완료: {count}개")
 

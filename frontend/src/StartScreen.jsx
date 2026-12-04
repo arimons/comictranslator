@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ServerStatus from "./ServerStatus.jsx";
 import ServerFolderPicker from "./ServerFolderPicker.jsx";
+import { FONT_SCALE_PRESETS } from "./lib.js";
 
 function FolderIcon() {
   return <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z" /><path d="M3 10h18" /></svg>;
@@ -31,6 +32,7 @@ export default function StartScreen({
   renameRecentSession, deleteRecentSession, status, setStatus, homeNotice = "", onDismissHomeNotice, ocrModelLabel,
   earlyProgress = null, prefetchEnabled = true,
   ocrModels = [], ocrModel = "", ocrDefaultModel = "", ocrKeyReady = {}, onOcrModelChange,
+  fontScalePreset = "commercial", onFontScalePresetChange, fontScaleBusy = false,
 }) {
   const recentEndRef = useRef(null);
   useEffect(() => {
@@ -193,6 +195,15 @@ export default function StartScreen({
                   <p className="home-hint">프로젝트에 저장되며 편집기에서도 바꿀 수 있습니다. 새 프로젝트는 마지막으로 고른 경로로 시작합니다.{provider === "vertex" && " 글자 지우기·통번역 이미지 작업은 Vertex를 쓰지 않고 OpenAI 이미지 모델을 씁니다."}</p>
                 </fieldset>;
               })()}
+              <fieldset className="analysis-policy font-scale-policy" disabled={busy || fontScaleBusy}>
+                <legend>글자 크기 <span className="home-optional">글자 입히기</span></legend>
+                {FONT_SCALE_PRESETS.map((item) =>
+                  <label key={item.id} className={`policy-option${fontScalePreset === item.id ? " selected" : ""}`}>
+                    <input type="radio" name="font-scale" value={item.id} checked={fontScalePreset === item.id} onChange={() => onFontScalePresetChange?.(item.id)} />
+                    <span><strong>{item.label}</strong><small>{item.note}</small></span>
+                  </label>)}
+                <p className="home-hint">프로젝트에 저장되며 글자 입히기 탭에서도 바꿀 수 있습니다. 바꾸면 이미 그린 페이지를 모두 다시 그립니다(유료 호출 없음).</p>
+              </fieldset>
               <fieldset className="analysis-policy" disabled={busy}>
                 <legend>분석 방법</legend>
                 <label className={`policy-option${analysisPolicy === "reuse" ? " selected" : ""}`}>

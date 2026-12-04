@@ -618,3 +618,26 @@ def test_apply_text_overlay_clips_deleted_regions_in_ai_erase_patch(tmp_path):
     assert rendered[35:55, 150:170].mean() < 40
     # 살아남은 좌측 대사 영역 테두리(패치 180)에는 AI 패치가 적용되어 있어야 한다
     assert 150 <= rendered[136, 21].mean() <= 210
+
+
+def test_ai_erase_accept_rerenders_final_but_keeps_ai_translation(tmp_path, monkeypatch):
+    from pathlib import Path
+    # AI 지움 적용 직후 최종 출력을 다시 그린다. AI 통번역으로 바뀐 최종 출력은 지우지 않는다.
+    import json as _json
+
+    import app as app_module
+
+    record = {key: str(tmp_path / name) for key, name in {
+        "final_jpg": "final.jpg", "integrated_json": "integrated.json", "masked_jpg": "masked.jpg",
+        "export_recovery_json": "recovery.json",
+    }.items()}
+    for key in ("final_jpg", "integrated_json", "masked_jpg"):
+        Path(record[key]).write_text("x")
+    calls = []
+    monkeypatch.setattr(app_module, "render_overlay_for_record", lambda rec, font, *a, **k: calls.append(rec))
+    assert app_module.rerender_final_after_restore(record) == "rendered" and len(calls) == 1
+    Path(record["export_recovery_json"]).write_text(_json.dumps({"status": "generated"}))
+    assert app_module.rerender_final_after_restore(record) == "kept_ai_translation" and len(calls) == 1
+    Path(record["export_recovery_json"]).unlink()
+    Path(record["final_jpg"]).unlink()
+    assert app_module.rerender_final_after_restore(record) == "no_final" and len(calls) == 1

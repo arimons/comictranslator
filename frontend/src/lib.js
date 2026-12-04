@@ -1,6 +1,14 @@
 import { BOUNDARY_BASED, TEXT_BASED, isPreserveOriginal, regionProcessingBasis, usesEdgeBarrier } from "./regionTypes.js";
 export { BOUNDARY_BASED, TEXT_BASED, regionProcessingBasis, regionTypeLabel } from "./regionTypes.js";
 
+// 글자 입히기 글자 크기 프리셋(프로젝트 설정). 서버 pipeline/source_font_size.py의 FONT_SCALE_PRESETS와 같은 id를 쓴다.
+export const FONT_SCALE_PRESETS = [
+  { id: "commercial", label: "상용본 느낌", note: "원본 글자 크기의 1.1배. 여백이 원본과 비슷합니다." },
+  { id: "mobile", label: "모바일 최적화", note: "원본 글자 크기의 1.3배. 작은 화면에서 읽기 편합니다." },
+  { id: "fill", label: "말풍선 채우기", note: "예전 방식. 말풍선에 들어가는 가장 큰 크기로 그립니다." },
+];
+export const DEFAULT_FONT_SCALE_PRESET = "commercial";
+
 export const TOOL_LABELS = [
   ["select", "선택"],
   ["hand", "화면 이동"],

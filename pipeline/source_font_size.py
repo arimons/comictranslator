@@ -1,0 +1,129 @@
+"""원본 글자 크기로 번역문 글자 크기의 상한을 정한다.
+
+말풍선은 "들어가는 한 가장 크게" 고르면 원본보다 1.6배쯤 커져 꽉 찬 느낌이 난다(2026-12-04 모브사제 14화-2 실측,
+경계 기반 중앙값 1.6배·텍스트 기반 1.0배). 그래서 원본 글줄 폭(세로쓰기) 또는 높이(가로쓰기)를 글자 크기로 보고,
+그 배수(SOURCE_FONT_SCALE)를 넘지 않게 한다. 영역마다 원본 크기를 따르므로 작은 대사와 큰 대사의 차이는 남는다.
+
+글줄 상자는 Cloud Vision과 로컬 CTD 모두 text_groups.json의 lines[].bbox로 들어온다. CTD는 검출 영역을 바깥으로
+넓혀 한두 글자뿐인 짧은 줄을 크게 잡으므로, 줄이 하나뿐인 영역은 페이지 대사 크기의 중앙값 쪽으로 당긴다.
+페이지 대사보다 훨씬 큰 글자(효과음 등)는 이 규칙에서 뺀다.
+"""
+from __future__ import annotations
+
+import json
+import statistics
+from pathlib import Path
+from typing import Any
+
+# 원본 글자 크기에 곱하는 기본 배수. 1.1은 상용 번역본에 가까운 여백이다.
+SOURCE_FONT_SCALE = 1.1
+# 프로젝트 설정(project.json의 overlay_font_scale_preset)에서 고르는 배수. None은 상한 없이 말풍선을 채우는 예전 방식이다.
+FONT_SCALE_PRESETS: dict[str, dict[str, Any]] = {
+    "commercial": {"label": "상용본 느낌", "scale": 1.1, "note": "원본 글자 크기의 1.1배. 여백이 원본과 비슷합니다."},
+    "mobile": {"label": "모바일 최적화", "scale": 1.3, "note": "원본 글자 크기의 1.3배. 작은 화면에서 읽기 편합니다."},
+    "fill": {"label": "말풍선 채우기", "scale": None, "note": "예전 방식. 말풍선에 들어가는 가장 큰 크기로 그립니다."},
+}
+DEFAULT_FONT_SCALE_PRESET = "commercial"
+
+
+def font_scale_for_preset(preset: str | None) -> float | None:
+    """프리셋 id의 배수. 모르는 값이면 기본 프리셋을 쓴다. 'fill'이면 None(상한 없음)."""
+    entry = FONT_SCALE_PRESETS.get(preset or "") or FONT_SCALE_PRESETS[DEFAULT_FONT_SCALE_PRESET]
+    return entry["scale"]
+# 같은 글묶음 안에서 가장 넓은 줄의 이 비율보다 좁은 줄은 후리가나·문장부호 줄로 보고 뺀다.
+_NARROW_LINE_RATIO = 0.6
+# 줄이 하나뿐인 영역의 추정값을 페이지 중앙값의 이 범위 안으로 당긴다.
+_SINGLE_LINE_CLAMP = (0.75, 1.35)
+# 페이지 대사 중앙값의 이 배수를 넘으면 효과음·제목 같은 큰 글자로 보고 상한을 걸지 않는다.
+_LARGE_TEXT_RATIO = 2.0
+
+
+def _line_glyph_px(bbox: list[Any], orientation: str | None) -> float:
+    x, y, w, h = (float(v) for v in bbox[:4])
+    if w <= 0 or h <= 0:
+        return 0.0
+    vertical = orientation == "vertical" if orientation else h >= w
+    return w if vertical else h
+
+
+def text_group_glyph_px(group: dict[str, Any]) -> tuple[float, int]:
+    """글묶음 하나의 원본 글자 크기(px)와 쓴 줄 수. 줄이 없으면 (0, 0)."""
+    orientation = group.get("orientation")
+    sizes = [
+        _line_glyph_px(line["bbox"], orientation)
+        for line in group.get("lines", [])
+        if isinstance(line.get("bbox"), list) and len(line["bbox"]) >= 4
+    ]
+    sizes = [s for s in sizes if s > 0]
+    if not sizes:
+        return 0.0, 0
+    widest = max(sizes)
+    body = [s for s in sizes if s >= widest * _NARROW_LINE_RATIO]
+    return float(statistics.median(body)), len(body)
+
+
+def _resolve_groups_path(regions_json_path: Path, stored: str | None) -> Path | None:
+    if not stored:
+        return None
+    candidate = Path(stored)
+    if candidate.is_absolute():
+        return candidate if candidate.exists() else None
+    # 프로젝트 JSON은 프로젝트 폴더 기준 상대 경로를 저장한다. regions.json의 위쪽 폴더에서 차례로 찾는다.
+    for base in [regions_json_path.parent, *regions_json_path.parents]:
+        resolved = base / candidate
+        if resolved.exists():
+            return resolved
+    return None
+
+
+def source_glyph_px_by_anchor(regions_json_path: Path | None) -> dict[int, float]:
+    """영역 anchor(TG id)별 원본 글자 크기(px). 큰 글자·추정 불가 영역은 넣지 않는다."""
+    if regions_json_path is None or not Path(regions_json_path).exists():
+        return {}
+    regions_json_path = Path(regions_json_path)
+    try:
+        data = json.loads(regions_json_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    groups_path = _resolve_groups_path(regions_json_path, data.get("clusters"))
+    if groups_path is None:
+        return {}
+    try:
+        groups = json.loads(groups_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    by_tg = {}
+    for index, group in enumerate(groups if isinstance(groups, list) else [], start=1):
+        tg_id = int(group.get("text_group_id", index))
+        by_tg[tg_id] = text_group_glyph_px(group)
+
+    region_sizes: list[tuple[list[int], float, int]] = []
+    for region in data.get("regions", []):
+        anchors = [int(a) for a in region.get("anchor_ids") or [] if int(a) in by_tg]
+        measured = [by_tg[a] for a in anchors if by_tg[a][0] > 0]
+        if not measured:
+            continue
+        size = float(statistics.median(px for px, _ in measured))
+        lines = sum(n for _, n in measured)
+        region_sizes.append((anchors, size, lines))
+    if not region_sizes:
+        return {}
+
+    page_median = float(statistics.median(size for _, size, _ in region_sizes))
+    result: dict[int, float] = {}
+    for anchors, size, lines in region_sizes:
+        if size > page_median * _LARGE_TEXT_RATIO:
+            continue
+        if lines <= 1:
+            low, high = _SINGLE_LINE_CLAMP
+            size = min(max(size, page_median * low), page_median * high)
+        for anchor in anchors:
+            result[anchor] = size
+    return result
+
+
+def source_font_cap(glyph_px: float | None, scale: float = SOURCE_FONT_SCALE, minimum: int = 16) -> int | None:
+    """원본 글자 크기에서 번역문 글자 크기 상한을 구한다. 추정값이 없으면 None(상한 없음)."""
+    if not glyph_px or glyph_px <= 0:
+        return None
+    return max(minimum, int(round(glyph_px * scale)))

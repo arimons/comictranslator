@@ -52,10 +52,10 @@ class FontStyleAnalyzerTest(unittest.TestCase):
         self.assertEqual(_normalized_render_hint("efx"), "serif_emphasis")
         self.assertEqual(_final_render_hint("efx", {}), "serif_emphasis")
 
-    def test_memory_serif_maps_to_source_han_serif_medium_font(self) -> None:
+    def test_memory_serif_maps_to_nanum_square_round_regular_font(self) -> None:
         font_path = font_path_for_cluster({"render_hint_final": "memory_serif"}, Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path, Path("Fonts/SourceHanSerifK-Medium.otf"))
+        self.assertEqual(font_path, Path("Fonts/NanumSquareRoundR.ttf"))
 
     def test_legacy_efx_cluster_maps_to_serif_emphasis_font(self) -> None:
         default_font = Path("Fonts/Freesentation-5Medium.ttf")
@@ -64,10 +64,10 @@ class FontStyleAnalyzerTest(unittest.TestCase):
 
         self.assertEqual(font_path, emphasis_path)
 
-    def test_overlay_manual_serif_maps_to_source_han_serif_medium_font(self) -> None:
+    def test_overlay_manual_serif_maps_to_nanum_square_round_regular_font(self) -> None:
         font_path = font_path_for_style("memory_serif", Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path, Path("Fonts/SourceHanSerifK-Medium.otf"))
+        self.assertEqual(font_path, Path("Fonts/NanumSquareRoundR.ttf"))
 
     def test_overlay_manual_efx_and_serif_emphasis_map_to_atractor_font(self) -> None:
         # a트랙터는 재배포할 수 없어 git으로 추적하지 않는다(Fonts/README.md). 없는 환경에서는 건너뛴다.
@@ -105,3 +105,22 @@ class FontStyleAnalyzerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeightRuleTest(unittest.TestCase):
+    """2026-12-04: 자동 semibold 제거, bold는 페이지 대사 대비 상대 기준."""
+
+    def _features(self, ratio):
+        return {"line_style_features": {"weight_ratio": ratio, "font_size_estimate": 26.0, "char_count": 15, "line_count": 3,
+                                        "line_stroke_width_px": ratio * 26.0, "line_ink_density": 0.3}}
+
+    def test_borderline_weight_is_normal(self) -> None:
+        # 예전에는 0.105 이상이면 semibold였다(측정 잡음 범위).
+        self.assertEqual(_final_render_hint("normal", self._features(0.117), page_weight_ratio=0.092), "normal")
+
+    def test_clearly_heavier_than_page_is_bold(self) -> None:
+        self.assertEqual(_final_render_hint("normal", self._features(0.14), page_weight_ratio=0.092), "bold")
+
+    def test_without_page_baseline_only_model_bold_counts(self) -> None:
+        self.assertEqual(_final_render_hint("normal", self._features(0.14)), "normal")
+        self.assertEqual(_final_render_hint("bold", self._features(0.13)), "bold")

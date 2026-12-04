@@ -13,18 +13,20 @@
 @keyframes server-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .server-status span { animation: none; } }
 .home-page-preparation { margin-top: 14px; }
-.scalable-preview { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.image-view-controls { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.image-view-controls button { min-height: 28px; padding: 3px 7px; font-size: 11px; }
-.image-view-controls button.active { background: #eaf1ff; color: #0b57d0; border-color: #aac3f0; }
-.image-view-controls span { font-size: 11px; color: var(--muted); min-width: 35px; text-align: center; }
-.scalable-preview-scroll { min-width: 0; min-height: 0; overflow: auto; background: #f4f5f7; padding: 10px; }
+/* 확대 조절은 별도 줄 대신 좌측 하단에 떠 있는 작은 바로 둔다(패널 높이를 아끼려고) */
+.scalable-preview { position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.image-view-controls { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); flex-wrap: wrap; max-width: calc(100% - 16px); }
+.image-view-controls > input[type="range"] { width: 96px; margin: 0; }
+.image-view-controls button { min-height: 22px; padding: 1px 7px; font-size: 11px; }
+.image-view-controls span { font-size: 11px; color: var(--muted); min-width: 35px; text-align: center; font-variant-numeric: tabular-nums; }
+.scalable-preview-scroll { min-width: 0; min-height: 0; overflow: auto; background: #f4f5f7; padding: 10px 10px 40px; }
 .scalable-preview-scroll img { display: block; max-width: none; max-height: none; margin: 0 auto; background: white; }
 /* 비교 이미지 위 영역 표시(AI로 지운 곳 등). 이미지와 같은 크기의 겹 위에 원본 픽셀 좌표를 배율만큼 옮겨 그린다. */
 .preview-mark-stack { position: relative; margin: 0 auto; }
 .preview-mark { position: absolute; pointer-events: none; box-sizing: border-box; border: 1.5px dashed #2563eb; border-radius: 2px; }
 .preview-mark-fill { position: absolute; inset: 0; background: #2563eb59; mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-mode: luminance; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
 .preview-mark.candidate { border-color: #ea580c; }
+.preview-mark.preview-mark-area { border: none; }
 .preview-mark.candidate .preview-mark-fill { background: #f9731666; }
 .preview-mark-tag { position: absolute; left: -1px; top: -1px; padding: 0 4px; font-size: 10px; line-height: 15px; font-weight: 700; color: #fff; background: #2563eb; border-radius: 2px 0 2px 0; white-space: nowrap; }
 .preview-mark.candidate .preview-mark-tag { background: #ea580c; }

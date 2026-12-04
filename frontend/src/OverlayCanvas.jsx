@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import LiveNumberInput from "./LiveNumberInput.jsx";
 import Konva from "konva";
 import {
   OVERLAY_HANDLE_NAMES,
@@ -152,6 +153,7 @@ function measureEditorText(font, letterSpacingPx, lines) {
 
 // 제자리 편집에서 글자 입력을 가이던스(=미리보기 렌더 요청·실행 취소 기록)에 모아 반영하는 지연
 const EDITOR_COMMIT_DELAY_MS = 120;
+
 // 편집 중에도 캔버스를 다시 그릴 필요가 없는 영역 값(글·글자 스타일). 이것만 바뀌면 Konva 재구성을 건너뛴다.
 const EDITOR_TEXT_STYLE_KEYS = new Set([
   "text_override", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
@@ -1730,19 +1732,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
                 <span className="inplace-group inplace-size" title="글자 크기">
                   <button type="button" onClick={() => patch({ font_size: Math.max(8, fontImg - 1) }, `size:${floatingEditor.rid}`)}>−</button>
-                  <input
-                    type="number"
-                    min="8"
-                    max="160"
-                    key={fontImg}
-                    defaultValue={fontImg}
-                    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); event.stopPropagation(); }}
-                    onBlur={(event) => {
-                      const value = Math.round(Number(event.target.value));
-                      if (Number.isFinite(value) && value >= 8 && value <= 160 && value !== fontImg) patch({ font_size: value }, `size:${floatingEditor.rid}`);
-                      else event.target.value = fontImg;
-                    }}
-                  />
+                  <LiveNumberInput min={8} max={160} value={fontImg} onCommit={(value) => patch({ font_size: value }, `size:${floatingEditor.rid}`)} />
                   <button type="button" onClick={() => patch({ font_size: Math.min(160, fontImg + 1) }, `size:${floatingEditor.rid}`)}>+</button>
                   {onMatchAllFontSize ? (
                     <button
@@ -1792,19 +1782,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 <span className="inplace-group inplace-size" title="외곽선 두께">
                   <span className="inplace-mini-label">외곽선</span>
                   <button type="button" onClick={() => patch({ stroke_width: Math.max(0, strokeNow - 1) }, `stroke:${floatingEditor.rid}`)}>−</button>
-                  <input
-                    type="number"
-                    min="0"
-                    max="12"
-                    key={`stroke-${strokeNow}`}
-                    defaultValue={strokeNow}
-                    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); event.stopPropagation(); }}
-                    onBlur={(event) => {
-                      const value = Math.round(Number(event.target.value));
-                      if (Number.isFinite(value) && value >= 0 && value <= 12 && value !== strokeNow) patch({ stroke_width: value }, `stroke:${floatingEditor.rid}`);
-                      else event.target.value = strokeNow;
-                    }}
-                  />
+                  <LiveNumberInput min={0} max={12} value={strokeNow} onCommit={(value) => patch({ stroke_width: value }, `stroke:${floatingEditor.rid}`)} />
                   <button type="button" onClick={() => patch({ stroke_width: Math.min(12, strokeNow + 1) }, `stroke:${floatingEditor.rid}`)}>+</button>
                 </span>
                 <button type="button" className="icon-button inplace-close" onClick={() => closeFloatingEditor({ fit: true })} title="닫고 원래 배율로 (Esc)">×</button>

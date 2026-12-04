@@ -1,3 +1,4 @@
+import { showNotice } from "./dialogs.js";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
 
@@ -125,8 +126,17 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
       setApplied(tagPatches(info.patches, pageKey));
       setJob(null);
       onCandidate?.(null);
-      setStatus?.(job.meta?.region_id != null ? `R${job.meta.region_id} 영역의 AI 지움을 적용했습니다. 글자 입히기 렌더에 반영됩니다.` : "AI로 지운 배경을 적용했습니다. 글자 입히기 렌더에 반영됩니다.");
+      // 서버가 적용 직후 최종 출력(글자 입히기)까지 다시 그린다. 결과를 화면 가운데 알림으로 보여 준다.
+      const target = job.meta?.region_id != null ? `R${job.meta.region_id} 영역의 AI 지움을` : "AI로 지운 배경을";
+      const rerenderNote = {
+        rendered: "마스크와 최종 출력에 바로 반영했습니다.",
+        kept_ai_translation: "마스크에 반영했습니다. 최종 출력은 AI 통번역 결과라 그대로 두었습니다.",
+        no_final: "마스크에 반영했습니다. 아직 번역 전이라 최종 출력은 번역할 때 함께 만들어집니다.",
+        failed: "마스크에는 반영했지만 최종 출력을 다시 그리지 못했습니다. 글자 입히기에서 다시 렌더하세요.",
+      }[info.final_rerender] || "마스크에 반영했습니다.";
+      setStatus?.(`${target} 적용했습니다. ${rerenderNote}`);
       onApplied?.();
+      showNotice({ title: "AI 지움 적용", message: `${target} 적용했습니다. ${rerenderNote}`, confirmLabel: "확인" });
       // 함께 찾은 효과음은 텍스트 기반 영역 후보로 가이드에 추가한다(변경사항 적용을 눌러야 영역이 만들어진다).
       if (job.meta?.sfx_items?.length) onSfxFound?.(job.meta.sfx_items);
     } catch (exc) {

@@ -464,6 +464,12 @@ class SessionMetaRequest(BaseModel):
     project_name: str = ""
 
 
+class SessionFontScaleRequest(BaseModel):
+    session_id: str
+    preset: str
+    font_path: str | None = None
+
+
 class SessionOcrModelRequest(BaseModel):
     session_id: str
     ocr_model: str = ""  # 빈 값이면 서버 기본 모델
@@ -2519,10 +2525,62 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
         overlay_guidance_path=Path(record["overlay_guidance_json"]) if Path(record["overlay_guidance_json"]).exists() else None,
         overlay_layout_output=Path(record["overlay_layout_json"]),
         restore_state_path=Path(record["restore_state_json"]) if Path(record["restore_state_json"]).exists() else None,
+        source_font_scale=project_font_scale_for_record(record),
     )
     if log_callback is not None:
         log_callback(f"  ✅ overlay 렌더 완료: {count}개")
     clear_export_recovery_metadata(record)
+
+
+def project_font_scale_for_record(record: dict[str, Any]) -> float | None:
+    """페이지가 속한 프로젝트의 글자 크기 프리셋 배수. 프로젝트를 못 찾으면 기본 프리셋."""
+    from pipeline.source_font_size import font_scale_for_preset
+
+    try:
+        # 산출물 경로는 projects/{id}/work/json/... 이다.
+        session_id = Path(record["integrated_json"]).parents[2].name
+        preset = load_session(session_id).get("overlay_font_scale_preset")
+    except (KeyError, IndexError, OSError, ValueError, HTTPException):
+        preset = None
+    return font_scale_for_preset(preset)
+
+
+def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
+    """프로젝트 글자 크기 프리셋을 저장하고, 이미 그린 페이지를 모두 새 배수로 다시 그린다(유료 호출 없음).
+
+    AI 통번역으로 바꾼 최종 출력과 처리 제외 페이지는 건드리지 않는다.
+    """
+    from pipeline.source_font_size import FONT_SCALE_PRESETS
+
+    if req.preset not in FONT_SCALE_PRESETS:
+        raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
+    data = load_session(req.session_id)
+    data["overlay_font_scale_preset"] = req.preset
+    save_session(data)
+    items = load_session(req.session_id).get("images", [])
+
+    def events():
+        targets = []
+        for item in items:
+            record = image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"))
+            recovery = load_json(record["export_recovery_json"], default={})
+            if record.get("processing_excluded") or (isinstance(recovery, dict) and recovery.get("status") == "generated"):
+                continue
+            if Path(record["final_jpg"]).exists() and Path(record["integrated_json"]).exists() and Path(record["masked_jpg"]).exists():
+                targets.append((item, record))
+        yield json.dumps({"type": "start", "preset": req.preset, "total": len(targets)}, ensure_ascii=False) + "\n"
+        failed = 0
+        for index, (item, record) in enumerate(targets, start=1):
+            try:
+                render_overlay_for_record(record, req.font_path)
+                status = "done"
+            except HTTPException as exc:
+                failed += 1
+                status = f"failed: {exc.detail}"
+            yield json.dumps({"type": "progress", "image_id": item["id"], "done": index, "total": len(targets), "status": status}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "complete", "rendered": len(targets) - failed, "failed": failed}, ensure_ascii=False) + "\n"
+
+    return events()
 
 
 def rerender_final_after_analysis(session_id: str, image_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
@@ -3588,7 +3646,29 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
         state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p)] + [patch]
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
-    return restore_info(record)
+    info = restore_info(record)
+    if patch["engine"] == AI_ERASE_ENGINE:
+        info["final_rerender"] = rerender_final_after_restore(record)
+    return info
+
+
+def rerender_final_after_restore(record: dict[str, Any]) -> str:
+    """AI 지움 패치를 적용·되돌린 직후 최종 출력(글자 입히기)을 다시 그려 바로 반영한다.
+
+    렌더가 확정 패치를 합성하므로 다시 그리기만 하면 된다. 유료 호출은 없다.
+    AI 통번역으로 바꾼 최종 출력은 렌더하면 지워지므로 건드리지 않는다.
+    """
+    recovery = load_json(record["export_recovery_json"], default={})
+    if isinstance(recovery, dict) and recovery.get("status") == "generated":
+        return "kept_ai_translation"
+    if not all(Path(record[key]).exists() for key in ("final_jpg", "integrated_json", "masked_jpg")):
+        return "no_final"
+    try:
+        render_overlay_for_record(record, None)
+    except HTTPException as exc:
+        logger.warning("AI 지움 뒤 최종 출력 재렌더 실패: %s", exc.detail)
+        return "failed"
+    return "rendered"
 
 
 def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[int]] | None = None) -> list[str]:
@@ -3693,10 +3773,14 @@ def remove_restore_patch(req: RestorePatchRemoveRequest) -> dict[str, Any]:
     record = _restore_record(req.session_id, req.image_id)
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
+        removed = [p for p in state.get("patches", []) if p.get("id") == req.patch_id]
         state["patches"] = [p for p in state.get("patches", []) if p.get("id") != req.patch_id]
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
-    return restore_info(record)
+    info = restore_info(record)
+    if any(p.get("engine") == AI_ERASE_ENGINE for p in removed):
+        info["final_rerender"] = rerender_final_after_restore(record)
+    return info
 
 
 def build_restore_auto_mask(req: RestoreAutoMaskRequest) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from fastapi.responses import StreamingResponse
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 
@@ -119,6 +120,11 @@ def build_router(app_module) -> APIRouter:
         data["project_name"] = req.project_name.strip()[:120]
         app_module.save_session(data)
         return {"session": data}
+
+    @router.post("/api/session/overlay-font-scale")
+    def update_session_font_scale(req: app_module.SessionFontScaleRequest) -> StreamingResponse:
+        # 프리셋을 먼저 저장하고(잘못된 값이면 여기서 400), 이미 그린 페이지를 다시 그리며 진행을 줄 단위로 보낸다.
+        return StreamingResponse(app_module.stream_overlay_font_scale(req), media_type="application/x-ndjson")
 
     @router.post("/api/session/ocr-model")
     def update_session_ocr_model(req: app_module.SessionOcrModelRequest) -> dict[str, Any]:

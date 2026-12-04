@@ -39,7 +39,7 @@ export default function DialogHost() {
         {dialog.message ? <p>{dialog.message}</p> : null}
         {dialog.kind === "text" ? <input ref={inputRef} value={text} onChange={(event) => setText(event.target.value)} placeholder={dialog.placeholder || ""} /> : null}
         <div className="app-dialog-actions">
-          <button ref={cancelRef} type="button" onClick={cancel}>{dialog.cancelLabel || "취소"}</button>
+          {dialog.kind === "notice" ? null : <button ref={cancelRef} type="button" onClick={cancel}>{dialog.cancelLabel || "취소"}</button>}
           <button ref={confirmRef} type="submit" className={dialog.danger ? "danger" : "primary"}>{dialog.confirmLabel || "확인"}</button>
         </div>
       </form>

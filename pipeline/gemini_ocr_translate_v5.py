@@ -29,6 +29,7 @@ try:
         _normalized_render_hint,
         _measure_region_style_features,
         _final_render_hint,
+        page_dialogue_weight_ratio,
         _should_preserve_original_by_style,
         _style_features_for_anchor_ids,
     )
@@ -40,6 +41,7 @@ except ImportError:
         _normalized_render_hint,
         _measure_region_style_features,
         _final_render_hint,
+        page_dialogue_weight_ratio,
         _should_preserve_original_by_style,
         _style_features_for_anchor_ids,
     )
@@ -615,6 +617,8 @@ def _build_integrated_from_sheet_regions(
         cv_clusters = json.load(f)
 
     cv_cluster_map = {int(c.get("cluster_id")): c for c in cv_clusters}
+    # 굵기는 같은 페이지 대사와 비교해 정한다(절대 기준은 측정 잡음에 흔들린다).
+    page_weight_ratio = page_dialogue_weight_ratio(style_features_by_region)
     gemini_by_id = {}
     for r in gemini_regions:
         try:
@@ -709,7 +713,7 @@ def _build_integrated_from_sheet_regions(
             raw_render_hint = _normalized_render_hint(segment.get("render_hint", gemini_region.get("render_hint", "normal")))
             region_style_features = (style_features_by_region or {}).get(int(region_id), {})
             style_features = _style_features_for_anchor_ids(region_style_features, anchor_ids)
-            render_hint_final = _final_render_hint(raw_render_hint, style_features)
+            render_hint_final = _final_render_hint(raw_render_hint, style_features, page_weight_ratio)
             preserve_original, preserve_reason = _should_preserve_original_by_style(
                 ocr_text,
                 style_features,

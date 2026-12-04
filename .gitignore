@@ -81,6 +81,8 @@ Fonts/*
 !Fonts/SourceHanSerifK-Medium.otf
 !Fonts/SourceHanSerifK-Bold.otf
 !Fonts/NanumGiBbeumBarkEum.ttf
+!Fonts/NanumSquareRoundR.ttf
+!Fonts/NanumSquareRoundB.ttf
 
 # Images
 test_image/

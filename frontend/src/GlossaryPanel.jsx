@@ -211,7 +211,7 @@ export default function GlossaryPanel({ sessionId, projectName, ocrBusy, analysi
   const declined = binding?.matched_by === "none";
   const chipText = data ? data.title : declined ? "작품 없음" : best ? `${best.title}?` : "작품 미연결";
   const chipTitle = data
-    ? `작품: ${data.title}${autoLinked ? " (CV 자동 연결)" : ""} · 인물 ${data.characters.length} · 용어 ${data.terms.length}`
+    ? `용어집(작품 메모): ${data.title}${autoLinked ? " (CV 자동 연결)" : ""} · 인물 ${data.characters.length} · 용어 ${data.terms.length}`
     : best && !declined ? "앞쪽 페이지 CV로 찾은 후보입니다. 눌러서 확인 후 연결하세요" : "눌러서 이 프로젝트의 작품을 연결하세요";
   const status = data
     ? (autoLinked ? `앞쪽 페이지 CV 자동 연결 · 근거 ${(binding.hits || []).slice(0, 6).join(", ")}` : "직접 연결")
@@ -224,7 +224,7 @@ export default function GlossaryPanel({ sessionId, projectName, ocrBusy, analysi
 
   return <>
     <button className={`work-chip ${data ? "linked" : best && !declined ? "suggest" : ""}`} title={chipTitle} onClick={() => setOpen(true)} disabled={!sessionId}>
-      <span>작품</span><strong>{chipText}</strong>
+      <span className="topbar-chip-label">용어집</span><strong>{chipText}</strong>
     </button>
     {open && <div className="glossary-backdrop" onClick={close}>
       <section ref={dialogRef} className="glossary-dialog memo" role="dialog" aria-modal="true" aria-label="작품 메모" onClick={(event) => event.stopPropagation()}

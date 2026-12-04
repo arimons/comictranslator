@@ -400,7 +400,28 @@ def _style_features_for_anchor_ids(
 # render_hint 최종 판정
 # ──────────────────────────────────────────────
 
-def _final_render_hint(raw_hint: Any, features: dict[str, Any] | None) -> str:
+# bold로 보려면 페이지 대사 weight_ratio 중앙값의 이 배수 이상이어야 한다.
+BOLD_RELATIVE_WEIGHT_RATIO = 1.4
+# 페이지 기준을 낼 때 대사로 보는 글자 크기 상한(px). 효과음·제목처럼 큰 글자는 기준에서 뺀다.
+_DIALOGUE_FONT_ESTIMATE_MAX = 60.0
+
+
+def page_dialogue_weight_ratio(style_features_by_region: dict[Any, dict[str, Any]] | None) -> float | None:
+    """페이지 대사 영역들의 weight_ratio 중앙값. 영역이 셋 미만이면 기준으로 쓰지 않는다(None)."""
+    ratios = []
+    for features in (style_features_by_region or {}).values():
+        anchors = (features or {}).get("anchor_style_features") or {}
+        for line_features in anchors.values():
+            ratio = float(line_features.get("weight_ratio", 0.0) or 0.0)
+            size = float(line_features.get("font_size_estimate", 0.0) or 0.0)
+            if ratio > 0 and 0 < size < _DIALOGUE_FONT_ESTIMATE_MAX:
+                ratios.append(ratio)
+    if len(ratios) < 3:
+        return None
+    return float(_median(ratios))
+
+
+def _final_render_hint(raw_hint: Any, features: dict[str, Any] | None, page_weight_ratio: float | None = None) -> str:
     raw = _normalized_render_hint(raw_hint)
     if not features:
         return raw
@@ -466,16 +487,18 @@ def _final_render_hint(raw_hint: Any, features: dict[str, Any] | None) -> str:
     if weight_ratio >= 0.18 and line_density_rel >= 1.35:
         return "impact"
 
-    if raw in {"bold", "impact"} and weight_ratio >= 0.115:
+    # 굵기(2026-12-04): 획 두께 측정값이 2.0/2.8/4.0px처럼 계단식이라 절대 기준(0.105·0.125)은 한 계단 차이로
+    # normal과 semibold가 갈렸다(모브사제 14화-2: normal 0.061-0.112, semibold 0.106-0.118로 겹침).
+    # 자동 semibold는 없애고, bold는 같은 페이지 대사 중앙값보다 확실히 굵을 때만 붙인다.
+    if page_weight_ratio and page_weight_ratio > 0:
+        # 0.1176(획 2.8px / 글자 23.8px) 한 계단 값은 굵은 대사와 보통 대사에서 똑같이 나왔다(14화-2 3p R4·5p R1).
+        # 그래서 그 계단을 넘는 0.125 이상에서만 bold로 본다. 놓친 굵은 대사는 편집기에서 직접 지정한다.
+        clearly_heavier = weight_ratio >= page_weight_ratio * BOLD_RELATIVE_WEIGHT_RATIO and weight_ratio >= 0.125
+        if clearly_heavier:
+            return "bold"
+    elif raw in {"bold", "impact"} and weight_ratio >= 0.125:
+        # 페이지 기준이 없을 때는 번역 모델도 굵다고 본 경우만 남긴다.
         return "bold"
-    if weight_ratio >= 0.125:
-        return "bold"
-
-    if raw == "semibold":
-        return "semibold"
-
-    if weight_ratio >= 0.105:
-        return "semibold"
 
     return "normal"
 
@@ -603,6 +626,7 @@ def update_integrated_render_hints(
     style_features_by_region = _measure_region_style_features(
         sheet_image_path, regions_path, cv_clusters_path
     )
+    page_weight_ratio = page_dialogue_weight_ratio(style_features_by_region)
     if not style_features_by_region:
         return 0
 
@@ -653,7 +677,7 @@ def update_integrated_render_hints(
         features = _style_features_for_anchor_ids(region_features, anchor_ids)
 
         raw_hint = cluster.get("render_hint_raw") or cluster.get("render_hint", "normal")
-        new_final = _final_render_hint(raw_hint, features)
+        new_final = _final_render_hint(raw_hint, features, page_weight_ratio)
 
         old_final = cluster.get("render_hint_final") or cluster.get("render_hint")
         if new_final != old_final:

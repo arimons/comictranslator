@@ -1066,10 +1066,10 @@ python3 run_pipeline.py \
           <tr><th>판정</th><th>주요 조건</th></tr>
           <tr><td><code>serif_emphasis</code></td><td>line_width_rel ≥ 1.65 + line_complexity_rel ≥ 1.35 + char_count ≤ 6</td></tr>
           <tr><td><code>impact</code></td><td>weight_ratio ≥ 0.18 + line_density_rel ≥ 1.35</td></tr>
-          <tr><td><code>bold</code></td><td>weight_ratio ≥ 0.125</td></tr>
-          <tr><td><code>semibold</code></td><td>weight_ratio ≥ 0.105</td></tr>
-          <tr><td><code>normal</code></td><td>그 외</td></tr>
+          <tr><td><code>bold</code></td><td>페이지 대사 weight_ratio 중앙값(<code>page_dialogue_weight_ratio</code>)의 1.4배 이상이면서 0.125 이상. 페이지 기준이 없으면 번역 모델 힌트가 bold/impact이고 0.125 이상일 때만</td></tr>
+          <tr><td><code>normal</code></td><td>그 외. 자동 semibold는 2026-12-04에 없앴습니다</td></tr>
         </table></div>
+        <p>획 두께 측정값이 2.0/2.8/4.0px처럼 계단식이라, 예전의 절대 기준(semibold 0.105, bold 0.125)은 한 계단 차이로 굵기가 갈렸습니다. 모브사제 14화-2에서 normal(0.061〜0.112)과 semibold(0.106〜0.118)의 범위가 겹쳤고, 0.1176이라는 같은 값이 굵은 대사와 보통 대사에서 함께 나왔습니다. 그래서 자동 semibold를 없애고 bold는 페이지 대비로만 붙입니다. 놓친 굵은 대사는 편집기에서 지정합니다. 이미 번역된 페이지는 <code>python -m pipeline.font_style_analyzer</code>로 다시 계산해야 반영됩니다.</p>
       </div>
     </div>
   </div>
@@ -1269,6 +1269,8 @@ python3 run_pipeline.py \
     <tr><td><code>text_align</code>, <code>rotation_deg</code>(±45), <code>force_horizontal</code>, <code>force_vertical</code></td><td>정렬, 회전, 쓰기 방향 지정.</td></tr>
     <tr><td><code>safe_text_rect</code>, <code>segment_mode</code></td><td>글자 영역 직접 지정, 세그먼트 합치기·나누기.</td></tr>
   </table></div>
+  <p><strong>원본 글자 크기 상한(2026-12-04).</strong> 자동 배치는 말풍선에 들어가는 가장 큰 크기를 고르므로 원본보다 1.6배쯤 커져 꽉 찬 느낌이 났습니다. 그래서 <code>pipeline/source_font_size.py</code>가 <code>regions.json</code>의 <code>clusters</code>가 가리키는 text_groups에서 영역별 원본 글자 크기(세로쓰기는 글줄 폭, 가로쓰기는 높이, 후리가나처럼 좁은 줄 제외)를 구하고, 렌더러는 그 <code>SOURCE_FONT_SCALE</code>(1.1)배를 넘지 않게 <code>choose_layout(max_font_size=…, strict_max_font_size=True)</code>로 줄을 다시 나눕니다. 영역마다 원본 크기를 따르므로 말풍선끼리의 크기 차이는 남습니다. Cloud Vision과 로컬 CTD 모두 같은 글줄 상자를 쓰며, CTD가 넓게 잡는 한 줄짜리 영역은 페이지 중앙값의 0.75〜1.35배로 당기고, 중앙값의 2배를 넘는 큰 글자(효과음 등)에는 상한을 걸지 않습니다. 직접 지정한 크기(<code>font_size</code>·<code>font_size_delta</code>)는 건드리지 않습니다.</p>
+  <p><strong>Serif 계열 글꼴(2026-12-04).</strong> <code>memory_serif</code>는 <code>NanumSquareRoundR.ttf</code>, <code>serif_bold</code>는 <code>NanumSquareRoundB.ttf</code>를 씁니다. 일본 만화의 명조 서술체를 한글 명조로 옮기면 획 대비가 강해 그림체와 어긋났기 때문입니다. 파일이 없으면 본명조로 내려갑니다.</p>
   <p><strong>자동 배치는 처음 한 번.</strong> <code>font_size</code>와 <code>text_override</code>가 모두 있고 줄이 둘 이상이면(한 줄이어도 세로쓰기 지정이 아니면) 줄바꿈과 크기를 다시 계산하지 않고 <code>layout_from_manual_lines_with_font_size()</code>로 그대로 씁니다. 편집기는 박스를 처음 손댈 때 현재 렌더 값을 이 두 값에 채워 고정합니다.</p>
   <p><strong>외곽선과 자간.</strong> 외곽선 기본 두께는 <code>TEXT_STROKE_WIDTH = 1</code>(밝은 배경), <code>DARK_TEXT_STROKE_WIDTH = 2</code>(어두운 배경: 검정 글자 + 흰 외곽선)입니다. 두께가 2 이상이면 이웃 글자의 외곽선이 붙어 겹쳐 보이므로, 박스별 두께가 1을 넘으면 자간을 <code>두께 − 1</code>px 넓힙니다. <code>set_stroke_tracking()</code>이 <code>tracking_for_font()</code>의 추가 값을 정하며, 박스마다 레이아웃 계산 전과 그리기 직전에 호출해서 측정과 그리기가 같은 자간을 씁니다. 두께 1이면 추가 자간이 0이라 결과가 달라지지 않습니다.</p>
   <p><strong>draw 기록.</strong> <code>draw_text_block_pil(draw_record=…)</code>가 실제로 그린 줄 위치와 <code>font_size</code>, <code>line_height</code>, <code>ascent</code>, <code>descent</code>, <code>tracking</code>, <code>stroke_width</code>, <code>text_align</code>, <code>inner_rect</code>, <code>block_y</code> 등을 채우고, 렌더가 끝난 뒤 <code>*_overlay_layout.json</code>의 영역별 <code>draw</code>로 저장합니다. 편집기의 제자리 편집이 렌더와 같은 글자 위치를 그리는 데 쓰입니다.</p>

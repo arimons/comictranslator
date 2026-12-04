@@ -136,6 +136,7 @@ NEW_COMIC_TRANSLATOR/
     ├── work_sources.py         # 공개 작품 URL의 제한 수집·본문 추출
     ├── font_style_analyzer.py  # Step 4 직후 render_hint CV 보정
     ├── render_text_overlay.py  # Step 5
+    ├── source_font_size.py  # Step 5 보조: 원본 글자 크기 → 번역문 글자 크기 상한
     ├── overlay_anchor.py       # 영역 사각형 겹침(IoU) 계산과 구형 위치 재매칭(서버는 단계 6부터 region_refs.py를 쓴다)
     ├── region_refs.py          # 영역 참조(region_ref) 해석기: 번역·수동값·화자·메모를 R 번호 대신 TG 집합으로 연결 (순수 함수)
     ├── logging_setup.py        # 진입점용 로깅 설정(서버는 수준·모듈 표시, 단계 스크립트는 메시지만)
@@ -543,6 +544,10 @@ indexed sheet crop의 획두께·ink density를 재서 OpenAI가 준 `render_hin
 ### `pipeline/openai_image_redraw.py`
 
 렌더링을 건너뛴 페이지(표지·컬러 일러스트 등)를 이미지 모델로 번역 이미지로 다시 만든다(`redraw_image_with_openai()`). `app.py`의 export 단계 "generate missing" 경로에서 쓴다. 이미지 모델이 `gemini-*`이면 `gemini_image.edit_image()`로 보내고(size 설정은 쓰지 않고 원본 크기로 맞춘다), 번역·레이아웃 가이드 모델이 `gemini-*`이면 가이드도 Gemini로 뽑는다. 가이드에 해적판 사이트 워터마크 이름이 들어가면 Gemini 이미지 생성이 안전 필터로 막혀(400, 과금 없음) 가이드 프롬프트에서 워터마크·사이트명 언급을 뺀다(2026-10-21 실측). 같은 페이지 실측: low(1K) 17〜24초·약 5.2센트, 세로쓰기가 남고 이름 표기가 가이드와 어긋남. medium(2K) 32초·약 8.5센트, 대부분 가로쓰기로 정리되어 품질이 낫다. 편집기는 OCR·번역 모델 제공자에 맞춰 두 모델 입력란을 자동으로 바꾼다.
+
+### `pipeline/source_font_size.py`
+
+원본 글자 크기(글줄 폭·높이)를 영역 anchor별로 구해 번역문 글자 크기 상한(`SOURCE_FONT_SCALE`=1.1배)을 정합니다. `render_text_overlay.py`가 flood_info에 `source_glyph_px`로 붙여 자동 배치 상한으로 씁니다. 효과음처럼 페이지 대사보다 2배 넘게 큰 글자는 제외합니다. 테스트는 `tests/test_source_font_size.py`입니다.
 
 ### `pipeline/render_text_overlay.py`
 

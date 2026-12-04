@@ -1,3 +1,4 @@
+import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import EditorCanvas from "./EditorCanvas.jsx";
 import OverlayCanvas from "./OverlayCanvas.jsx";
@@ -62,6 +63,8 @@ import {
   imageRegions,
   pinAutoLayoutOnFirstEdit,
   patchTargetsRegion,
+  FONT_SCALE_PRESETS,
+  DEFAULT_FONT_SCALE_PRESET,
 } from "./lib.js";
 import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
@@ -314,6 +317,11 @@ export default function App() {
   // 이미지 생성 모델 통번역 진행(진행 창). 생성 중에도 다른 페이지는 편집할 수 있다.
   const [imageGen, setImageGen] = useState(null);
   const [autoOverlayPreview, setAutoOverlayPreview] = useState(true);
+  // 프로젝트 글자 크기 프리셋(project.json overlay_font_scale_preset). 바꾸면 이미 그린 페이지를 모두 다시 그린다.
+  const [fontScalePreset, setFontScalePreset] = useState(DEFAULT_FONT_SCALE_PRESET);
+  const [fontScaleBusy, setFontScaleBusy] = useState(false);
+  // 프로젝트를 만들기 전(홈 화면)에 고른 프리셋. 프로젝트가 생기면 처음 읽을 때 한 번 저장한다.
+  const pendingFontScaleRef = useRef("");
   const [overlayEditVersion, setOverlayEditVersion] = useState(0);
   const [overlayApplyRequest, setOverlayApplyRequest] = useState(0);
   const [toolsOpen, setToolsOpen] = useState(true);
@@ -455,7 +463,8 @@ export default function App() {
       return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, maskUrl: aiEraseCandidateMark.maskUrl, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
     }
     return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
-      id: patch.id, rect: patch.rect, maskUrl: patch.mask_url, kind: "applied", label: patch.region_id != null ? `R${patch.region_id} AI` : "AI",
+      // 칠하기(mask)는 AI에 보낸 잘라낸 범위(rect) 기준이고, 점선 테두리는 지운 영역(region_rect)에만 그린다.
+      id: patch.id, rect: patch.rect, frameRect: Array.isArray(patch.region_rect) ? patch.region_rect : null, maskUrl: patch.mask_url, kind: "applied", label: patch.region_id != null ? `R${patch.region_id} AI` : "AI",
     }));
   }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, maskedShowsCandidate, aiEraseCandidateMark, aiPatches]);
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
@@ -584,6 +593,34 @@ export default function App() {
       if (route) writeSessionSettings(sid, { ocrModel: route });
     }
     setOcrModel(route);
+  }
+
+  // 글자 크기 프리셋을 바꾸면 서버가 저장한 뒤 이미 그린 페이지를 모두 새 배수로 다시 그린다(유료 호출 없음).
+  async function changeFontScalePreset(preset) {
+    const sid = sessionIdRef.current;
+    if (!preset || preset === fontScalePreset || fontScaleBusy) return;
+    const previous = fontScalePreset;
+    setFontScalePreset(preset);
+    if (!sid) { pendingFontScaleRef.current = preset; return; }
+    const label = FONT_SCALE_PRESETS.find((item) => item.id === preset)?.label || preset;
+    setFontScaleBusy(true);
+    try {
+      let result = null;
+      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, preset, font_path: fontPath || null }) }, (event) => {
+        if (sessionIdRef.current !== sid) return;
+        if (event.type === "start") setStatus(`글자 크기를 '${label}'로 바꾸고 ${event.total}장을 다시 그립니다.`);
+        if (event.type === "progress") setStatus(`글자 크기 '${label}' 다시 그리는 중 ${event.done}/${event.total}`);
+        if (event.type === "complete") result = event;
+      });
+      if (sessionIdRef.current !== sid) return;
+      await refresh(sid);
+      setStatus(result ? `글자 크기를 '${label}'로 바꿨습니다. ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.` : `글자 크기를 '${label}'로 바꿨습니다.`);
+    } catch (err) {
+      setFontScalePreset(previous);
+      setStatus(`글자 크기 변경 실패: ${String(err.message || err)}`);
+    } finally {
+      setFontScaleBusy(false);
+    }
   }
 
   function updateExtraPrompt(value) {
@@ -1076,6 +1113,17 @@ export default function App() {
     if (sid !== sessionIdRef.current) return;
     if (!projectNameDirtyRef.current) {
       setProjectName(data.session?.project_name || "");
+    }
+    const savedFontScale = data.session?.overlay_font_scale_preset || "";
+    const pendingFontScale = pendingFontScaleRef.current;
+    if (!savedFontScale && pendingFontScale) {
+      pendingFontScaleRef.current = "";
+      setFontScalePreset(pendingFontScale);
+      // 새 프로젝트라 다시 그릴 페이지가 없다. 저장만 하고 응답 줄은 버린다.
+      apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, preset: pendingFontScale }) }, () => {})
+        .catch((err) => setStatus(`글자 크기 저장 실패: ${String(err.message || err)}`));
+    } else {
+      setFontScalePreset(savedFontScale || DEFAULT_FONT_SCALE_PRESET);
     }
     // OCR·번역 모델(LLM 경로)은 프로젝트에 저장한다. 예전에 이 브라우저에만 저장한 값은 한 번 서버로 옮긴다.
     const serverOcrModel = data.session?.ocr_model || "";
@@ -2616,17 +2664,15 @@ export default function App() {
       <div className="font-size-control compact-font-size region-size-control" onClick={(event) => event.stopPropagation()}>
         <span className="region-size-label">글자 크기</span>
         <button type="button" onClick={() => adjustOverlayStyleFontSize(-1)} disabled={!selectedRegionRefValue()}>−</button>
-        <input
-          type="number"
+        <LiveNumberInput
           className="group-font-size-input"
-          min="8"
-          max="160"
+          min={8}
+          max={160}
           placeholder={isGroupSelection ? "혼합" : "자동"}
-          key={`${groupKeys.join(",") || selectedRegionRefValue()}:${value || 0}`}
-          defaultValue={value || ""}
-          onBlur={(e) => { if (e.target.value && Number(e.target.value) !== value) setOverlayStyleFontSize(e.target.value); }}
-          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-          title="숫자를 입력하고 Enter를 누르면 이 크기로 지정합니다(여러 박스를 골랐으면 모두 같은 크기로 통일)"
+          key={groupKeys.join(",") || selectedRegionRefValue()}
+          value={value || ""}
+          onCommit={(number) => setOverlayStyleFontSize(number)}
+          title="숫자를 바꾸면 바로 이 크기로 지정합니다(여러 박스를 골랐으면 모두 같은 크기로 통일)"
         />
         <button type="button" onClick={() => adjustOverlayStyleFontSize(1)} disabled={!selectedRegionRefValue()}>+</button>
       </div>
@@ -2947,6 +2993,7 @@ export default function App() {
       renameRecentSession={renameRecentSession} deleteRecentSession={deleteRecentSession}
       ocrModels={ocrModels} ocrModel={effectiveOcrModel} ocrDefaultModel={ocrDefaultModel} ocrKeyReady={ocrKeyReady}
       onOcrModelChange={changeOcrRoute}
+      fontScalePreset={fontScalePreset} onFontScalePresetChange={changeFontScalePreset} fontScaleBusy={fontScaleBusy}
       earlyProgress={earlyProgress} prefetchEnabled={prefetchEnabled}
       status={status} setStatus={setStatus} homeNotice={homeNotice} onDismissHomeNotice={() => setHomeNotice("")}
     /><DialogHost /></>;
@@ -3058,6 +3105,8 @@ export default function App() {
         <GlossaryPanel sessionId={sessionId} projectName={projectName} ocrBusy={ocrBusy} analysisReady={images.some((image) => image.has_analysis)} onMemoChange={setWorkMemo} />
         <label className={`llm-route-badge ${ocrProvider}`}
           title={`번역 경로(OCR·번역 모델): ${effectiveOcrModel || "기본"} · 이미지 작업(AI 글자 지우기·통번역): ${(ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai) || "-"}\n언제든 바꿀 수 있습니다. 이미 번역된 페이지는 그대로 두고, 바꾼 뒤 번역하는 페이지부터 새 경로로 갑니다. 프로젝트에 저장되어 다른 기기에서도 같습니다.`}>
+          {/* 무엇에 쓰는 모델인지 먼저 밝힌다. 이미지 모델(AI 글자 지우기·통번역)은 title에 둔다 */}
+          <em className="topbar-chip-label">OCR·번역</em>
           <span>{ROUTE_NAMES[ocrProvider] || "OpenAI"}</span>
           {(ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본").replace(/\s*\(.*\)$/, "").replace(/^GPT-/, "").replace(/^Gemini\s+/, "")}
           <i aria-hidden="true">▾</i>
@@ -3075,6 +3124,8 @@ export default function App() {
               </button>
             ))}
           </nav>
+          {/* 작업 칩 묶음. 좁은 화면에서는 탭과 떨어져 윗줄 오른쪽으로 간다 */}
+          <div className="topbar-jobs">
           <button
             type="button"
             className={`jobs-drawer-trigger ${jobsChipTone}${jobsDrawerOpen ? " active" : ""}`}
@@ -3093,6 +3144,7 @@ export default function App() {
               title="백그라운드에서 진행 중인 작업의 진행 팝업을 다시 엽니다"
             >진행 보기</button>
           ) : null}
+          </div>
         </div>
         <div className={`file-navigator top-file-nav${selected?.processing_excluded ? " has-excluded-pill" : ""}`}>
           {selected?.processing_excluded ? (
@@ -3111,7 +3163,8 @@ export default function App() {
           </select>
           <button onClick={() => selectImageByIndex(currentIndex + 1)} disabled={currentIndex < 0 || currentIndex >= images.length - 1}>›</button>
           <button className="shortcut-help-button" type="button" onClick={() => setHelpOpen((open) => !open)} title={`단축키 도움말 (${shortcutById("help.toggle")})`}>?</button>
-          {sourceLinksControl}
+          {/* 원본 연결은 원본을 못 찾을 때만 경고로 띄운다. 평소 진입점은 영역 분석 ⋯ 메뉴 */}
+          {sessionId ? <SourceLinks key={sessionId} sessionId={sessionId} disabled={anyBusy} onChanged={() => refresh(sessionId)} onlyWhenMissing /> : null}
         </div>
       </header>
 
@@ -3320,6 +3373,7 @@ export default function App() {
             ))}
           </div>
                       </details>
+                      {sessionId ? <SourceLinks key={sessionId} sessionId={sessionId} disabled={anyBusy} onChanged={() => refresh(sessionId)} inline /> : null}
                       <details className="guidance-disclosure guidance-advanced">
                         <summary>고급 편집·초기화</summary>
           <details className="guidance-json-editor"><summary>가이드 JSON 직접 편집</summary>
@@ -3599,7 +3653,7 @@ export default function App() {
         </div>
 
         {activeTab !== "guidance" ? <div className="page-processing-controls">
-          <button type="button" className={selected?.processing_excluded ? "page-excluded-control" : ""} disabled={!selected || anyBusy} onClick={togglePageProcessing} title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 처리에서 제외하고 원본 그대로 출력합니다."}>{selected?.processing_excluded ? "처리 대상으로 복원" : "페이지 처리 제외"}</button>
+          {/* 페이지 처리 제외는 영역 분석 상단 바("제외")와 파일 이동 줄의 "제외됨" 표시에서 다룬다 */}
           <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
         </div> : null}
 
@@ -3737,6 +3791,13 @@ export default function App() {
                   />
                 </div>
                 {renderColorField("외곽선색", "stroke_color", "#ffffff", "외곽선색. 기본은 흰색입니다")}
+              </div>
+              <div className="project-default-font-row">
+                <label>글자 크기 기준 <small>전체 다시 그림</small></label>
+                <select value={fontScalePreset} disabled={fontScaleBusy} onChange={(e) => changeFontScalePreset(e.target.value)}
+                  title="프로젝트 전체의 자동 글자 크기 기준입니다. 바꾸면 이미 그린 페이지를 모두 다시 그립니다(직접 지정한 크기는 그대로)">
+                  {FONT_SCALE_PRESETS.map((item) => <option key={item.id} value={item.id} title={item.note}>{item.label}</option>)}
+                </select>
               </div>
               {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) !== "etc" ? (
                 <div className="project-default-font-row">

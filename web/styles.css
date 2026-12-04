@@ -3131,6 +3131,27 @@ button.wide {
 .topbar-mode-cluster { display: flex; align-items: flex-end; gap: 8px; min-width: 0; justify-self: end; }
 .workspace-global-topbar .top-workflow-tabs { width: auto; min-width: 0; }
 .workspace-global-topbar .top-workflow-tabs button { min-width: 76px; flex: 1 0 auto; padding: 0 10px; font-size: 12px; }
+/* 상단 탭: 상자 없는 밑줄 탭. 선택 표시는 상단 바 바닥선의 파란 밑줄이라 주변 칩과 높이를 맞출 필요가 없다 */
+.topbar-mode-cluster { align-items: center; align-self: stretch; }
+.workspace-global-topbar .top-workflow-tabs { align-self: stretch; height: auto; padding: 0; gap: 4px; border: 0; background: transparent; }
+.workspace-global-topbar .top-workflow-tabs button { min-height: 0; height: 100%; min-width: 0; padding: 0 12px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: #6b7280; font-size: 13px; font-weight: 700; position: relative; }
+.workspace-global-topbar .top-workflow-tabs button:hover { background: transparent; color: #1f2937; border: 0; }
+.workspace-global-topbar .top-workflow-tabs button.active { background: transparent; color: #0b57d0; border: 0; box-shadow: none; }
+.workspace-global-topbar .top-workflow-tabs button.active::after { content: ""; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 2px 2px 0 0; }
+/* 상단 바 칩: 알약(999px) 대신 6px 사각으로 통일하고 높이를 30px로 맞춘다 */
+.workspace-global-topbar .work-chip,
+.workspace-global-topbar .llm-route-badge,
+.workspace-global-topbar .jobs-drawer-trigger,
+.workspace-global-topbar .task-reopen-pill,
+.workspace-global-topbar .page-excluded-pill { border-radius: 6px; }
+.workspace-global-topbar .work-chip,
+.workspace-global-topbar .llm-route-badge { min-height: 30px; align-self: center; box-sizing: border-box; }
+.workspace-global-topbar .llm-route-badge span { border-radius: 4px; }
+.workspace-global-topbar .page-jump input { border-radius: 6px; }
+/* 칩 앞의 용도 라벨(용어집, OCR·번역) */
+.topbar-chip-label { color: var(--muted, #6b7280); font-size: 11px; font-style: normal; font-weight: 600; }
+.topbar-jobs { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.page-processing-controls:empty { display: none; }
 .jobs-drawer-trigger { display: inline-flex; align-items: center; gap: 6px; align-self: center; min-height: 30px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
 .jobs-drawer-trigger:hover { background: #eff6ff; border-color: #93c5fd; }
 .jobs-drawer-trigger.active { background: #e0ecff; border-color: var(--blue); color: #1d4ed8; }
@@ -3141,8 +3162,9 @@ button.wide {
 .jobs-drawer-trigger.attention .jobs-dot { background: var(--red); }
 @keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
 /* 자식 6개: 쪽 이동 · ‹ · 파일 선택 · › · ? · 원본 연결  (제외 배지가 붙으면 7개) */
-.workspace-global-topbar .file-navigator.top-file-nav { grid-template-columns: minmax(78px, 92px) 26px minmax(96px, 1fr) 26px 26px minmax(54px, 74px); width: 100%; max-width: 100%; gap: 4px; }
-.workspace-global-topbar .file-navigator.top-file-nav.has-excluded-pill { grid-template-columns: auto minmax(72px, 86px) 26px minmax(80px, 1fr) 26px 26px minmax(54px, 74px); }
+/* 마지막 원본 연결 칸은 원본을 못 찾을 때만 생기므로 고정 열 대신 암시적 열(auto)로 붙인다 */
+.workspace-global-topbar .file-navigator.top-file-nav { grid-template-columns: minmax(78px, 92px) 26px minmax(96px, 1fr) 26px 26px; grid-auto-flow: column; grid-auto-columns: auto; width: 100%; max-width: 100%; gap: 4px; }
+.workspace-global-topbar .file-navigator.top-file-nav.has-excluded-pill { grid-template-columns: auto minmax(72px, 86px) 26px minmax(80px, 1fr) 26px 26px; }
 .page-excluded-pill { min-height: 26px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; background: #fff7ed; border-color: #fdba74; color: #c2410c; }
 .page-excluded-pill:hover:not(:disabled) { background: #ffedd5; border-color: #fb923c; }
 .page-jump { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted, #475569); white-space: nowrap; min-width: 0; }
@@ -3154,10 +3176,14 @@ button.wide {
 @media (max-width: 1420px) {
   .app.workspace-mode { grid-template-rows: 94px minmax(0, 1fr) 32px; }
   .workspace-global-topbar { grid-template-columns: max-content minmax(0, 1fr) minmax(300px, 420px); grid-template-rows: 46px 34px; row-gap: 6px; }
+  /* 윗줄은 프로젝트 정보(브랜드·이름·용어집·OCR·번역·작업 칩), 아랫줄은 지금 작업 단계(탭)와 쪽 이동.
+     탭이 상단 바 바닥에 붙어야 선택 밑줄이 캔버스 바로 위에 놓인다. */
   .workspace-global-topbar > .workspace-brand-group { grid-column: 1; grid-row: 1; }
-  .workspace-global-topbar > .topbar-mode-cluster { grid-column: 2 / -1; grid-row: 1; justify-self: end; }
-  .workspace-global-topbar > .project-identity { grid-column: 1 / 3; grid-row: 2; }
-  .workspace-global-topbar > .top-file-nav { grid-column: 3; grid-row: 2; justify-self: end; max-width: 420px; }
+  .workspace-global-topbar > .project-identity { grid-column: 2; grid-row: 1; }
+  .workspace-global-topbar > .topbar-mode-cluster { display: contents; }
+  .workspace-global-topbar .topbar-jobs { grid-column: 3; grid-row: 1; justify-self: end; align-self: center; }
+  .workspace-global-topbar .top-workflow-tabs { grid-column: 1 / 3; grid-row: 2; justify-self: start; align-self: stretch; margin-left: -12px; }
+  .workspace-global-topbar > .top-file-nav { grid-column: 3; grid-row: 2; justify-self: end; align-self: center; max-width: 420px; }
 }
 
 /* 사용자 요청에 따른 이미지 생성 권장/후보 비교 */
@@ -3303,6 +3329,9 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .source-link-body input { display:block; width:100%; box-sizing:border-box; margin:6px 0 10px; }
 .source-link-body small { display:block; margin-top:12px; line-height:1.5; white-space:normal; }
 .home-page-preparation .source-link-control { margin-top:8px; }
+.source-link-control.missing > summary { background:#fff7ed; border-color:#fdba74; color:#c2410c; font-weight:700; }
+.source-link-control.inline > summary { border:0; padding:6px 0; font-weight:600; }
+.source-link-control.inline .source-link-body { position:static; width:auto; max-height:none; padding:4px 0 8px; border:0; box-shadow:none; background:transparent; }
 .home-page-preparation .source-link-body { left:0; right:auto; }
 
 /* 분석 탭: AI 글자 지우기 */
