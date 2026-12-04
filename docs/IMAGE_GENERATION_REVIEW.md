@@ -172,3 +172,4 @@ UI 검증은 별도 headless Chromium에서 실행한다. `proof/src/run_headles
 - `POST /api/image-generation/apply`: 후보 PNG를 원본 크기 JPEG로 최종 출력에 씁니다. `*_export_recovery.json`에 `status: generated`, `source: image_generation_result`, `result_id`를 남겨 AI 통번역 적용 페이지와 같은 표시(‘AI 통번역 결과 적용됨’ 띠)가 됩니다. 바뀌기 전 최종 출력은 `work/image_generation/{페이지}/replaced-final-*.jpg`로 보존하고, 후보 메타데이터는 `status: applied`가 됩니다.
 - `POST /api/image-generation/discard`: 후보 메타데이터를 `status: discarded`로 바꿀 뿐 파일은 지우지 않습니다. 상태 조회(`status()`)는 버린 후보를 `results`에서 빼고 `discarded_count`로만 알립니다.
 - `POST /api/export-recovery/revert`: AI 통번역이 적용된 페이지의 최종 출력을 `reverted-final-*.jpg`로 보존한 뒤, 번역·마스크가 있으면 글자 입히기를 다시 렌더하고(렌더가 `export_recovery` 표시를 지움) 없으면 최종 출력을 비웁니다.
+<!-- 변경 검토(2026-12-04): app.py·routers 변경은 글자 크기 프리셋 저장·전체 다시 그리기와 AI 지움 즉시 반영이다. 이미지 생성 검토 흐름(권장·후보 비교·제외 페이지 거부)에는 영향 없음. -->
