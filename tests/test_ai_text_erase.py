@@ -641,3 +641,29 @@ def test_ai_erase_accept_rerenders_final_but_keeps_ai_translation(tmp_path, monk
     Path(record["export_recovery_json"]).unlink()
     Path(record["final_jpg"]).unlink()
     assert app_module.rerender_final_after_restore(record) == "no_final" and len(calls) == 1
+
+
+def test_ai_erase_is_applied_when_job_finishes_without_accept(tmp_path, monkeypatch):
+    # 2026-12-05 사망플래그 2권 00082: 적용을 누르지 않고 글자 입히기로 넘어가 비용을 낸 결과가 버려졌다.
+    _session_with_image(tmp_path, monkeypatch)
+    client = TestClient(app.create_app())
+    monkeypatch.setattr(ate, "erase_page_text", _fake_erase_factory())
+
+    def run_page_erase():
+        started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1"}).json()
+        job = _wait_job(client, started["job_id"])
+        assert job["status"] == "done", job
+        return job
+
+    first = run_page_erase()
+    assert first["applied"]["patches"][0]["id"] == first["job_id"]
+    record = app._restore_record("s1", "p1")
+    assert [p["id"] for p in app._restore_state(record)["patches"]] == [first["job_id"]]
+
+    # 예전 화면이 적용을 다시 눌러도 중복 적용하지 않는다.
+    info = client.post("/api/restore/accept", json={"session_id": "s1", "image_id": "p1", "job_id": first["job_id"]}).json()
+    assert len(info["patches"]) == 1
+
+    # 쪽 전체 AI 지움을 다시 하면 이전 쪽 전체 결과를 교체한다.
+    second = run_page_erase()
+    assert [p["id"] for p in app._restore_state(record)["patches"]] == [second["job_id"]]

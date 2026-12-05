@@ -1249,6 +1249,15 @@ export default function App() {
   }
 
   // 선택 페이지 상세를 다시 받아 반영한다(복원 패치 적용·해제 뒤 미리보기 갱신).
+  // 탭을 옮기면 선택 페이지 레코드를 다시 읽는다. 다른 탭에 있는 동안 서버가 바꾼 결과
+  // (예: AI 지움은 끝나는 즉시 서버가 적용하고 최종 출력을 다시 그린다)가 화면에 바로 보이게 한다.
+  const previousTabRef = useRef(activeTab);
+  useEffect(() => {
+    if (previousTabRef.current === activeTab) return;
+    previousTabRef.current = activeTab;
+    reloadSelectedPage();
+  }, [activeTab]);
+
   async function reloadSelectedPage() {
     const sid = sessionIdRef.current;
     const imageId = selectedIdRef.current;
@@ -3297,19 +3306,6 @@ export default function App() {
                     onClick={() => { setGuidanceMenu(null); setCropModalOpen(true); }}
                     title="현재 페이지의 좌우·상하 여백을 자르거나, 가로 펼침을 오른쪽→왼쪽 두 쪽으로 나눕니다."
                   >자르기·분할</button>
-                  <button
-                    type="button"
-                    className={selected?.processing_excluded ? "page-excluded-control" : ""}
-                    disabled={!selected || anyBusy}
-                    onClick={togglePageProcessing}
-                    title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 처리에서 제외하고 원본 그대로 출력합니다."}
-                  >{selected?.processing_excluded ? "제외됨" : "제외"}</button>
-                  {selected?.analysis_route !== "cover" && selected?.analysis_skip_reason !== "cover_image_gen_redraw" ? <button
-                    type="button"
-                    disabled={!selected || anyBusy || selected?.processing_excluded || !selected?.detail_loaded}
-                    onClick={switchToCoverRoute}
-                    title="이 페이지를 표지로 지정합니다. OCR·번역 없이 이미지 생성 대상으로 넘깁니다. 되돌리려면 '기존 방식으로 처리'를 누릅니다."
-                  >표지</button> : null}
                   <div className="topbar-popover-wrap">
                     <button
                       type="button"
@@ -3364,6 +3360,22 @@ export default function App() {
                       <div className="more-undo-row">
                         <button type="button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && !guidanceHistory.length)} title={`실행 취소 (${shortcutById("edit.undo")})`}>↶ 실행 취소</button>
                         <button type="button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} title={`다시 실행 (${shortcutById("edit.redo")})`}>↷ 다시 실행</button>
+                      </div>
+                      {/* 권당 한두 번 쓰는 페이지 지정. 상단 바 상시 버튼에서 옮겼다. 지정 상태는 쪽 이동 줄·상단 상태 문구로 보인다. */}
+                      <div className="more-page-actions">
+                        <button
+                          type="button"
+                          className={selected?.processing_excluded ? "page-excluded-control" : ""}
+                          disabled={!selected || anyBusy}
+                          onClick={() => { setGuidanceMenu(null); togglePageProcessing(); }}
+                          title={selected?.processing_excluded ? "현재 페이지는 원본 그대로 출력합니다. 클릭하면 처리 대상으로 복원합니다." : "이 페이지를 영역 분석·OCR·번역에서 빼고 원본 그대로 출력합니다(그림만 있는 쪽, 판권 쪽 등)."}
+                        >{selected?.processing_excluded ? "페이지 처리 제외 해제" : "이 페이지 처리 제외"}</button>
+                        {selected?.analysis_route !== "cover" && selected?.analysis_skip_reason !== "cover_image_gen_redraw" ? <button
+                          type="button"
+                          disabled={!selected || anyBusy || selected?.processing_excluded || !selected?.detail_loaded}
+                          onClick={() => { setGuidanceMenu(null); switchToCoverRoute(); }}
+                          title="이 페이지를 표지로 지정합니다. OCR·번역 없이 AI 통번역(이미지 생성) 대상으로 넘깁니다. 되돌리려면 '기존 방식으로 처리'를 누릅니다."
+                        >표지로 지정</button> : null}
                       </div>
                       <details className="guidance-disclosure">
                         <summary>편집 기록 {guidanceHistory.length ? <span>{guidanceHistory.length}건</span> : null}</summary>
@@ -3692,7 +3704,7 @@ export default function App() {
         </div>
 
         {activeTab !== "guidance" ? <div className="page-processing-controls">
-          {/* 페이지 처리 제외는 영역 분석 상단 바("제외")와 파일 이동 줄의 "제외됨" 표시에서 다룬다 */}
+          {/* 페이지 처리 제외는 영역 분석 ⋯ 메뉴와 파일 이동 줄의 "제외됨" 표시에서 다룬다 */}
           <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
         </div> : null}
 

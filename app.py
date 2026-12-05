@@ -3472,8 +3472,8 @@ AI_ERASE_ENGINE = "ai-erase"
 
 
 def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
-    """원본 페이지를 이미지 편집 모델로 보내 글자를 지운 배경을 만든다. 결과는 미리보기 후보이고,
-    확정(/api/restore/accept)하면 페이지 전체 배경 복원 패치로 저장되어 렌더 때 합성된다."""
+    """원본 페이지를 이미지 편집 모델로 보내 글자를 지운 배경을 만든다. 끝나면 바로 배경 복원 패치로
+    적용되어(job["applied"]) 렌더 때 합성된다. 되돌리기는 /api/restore/patch/remove."""
     import cv2
     import numpy as np
 
@@ -3601,6 +3601,9 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 # 마스크 비교 화면에서 후보가 바꾼 곳을 표시하는 데 쓴다(context_rect 크기, 흰색=지운 곳).
                 "crop_mask_url": file_url(job_dir / "crop_mask.png"),
             }
+            # 비용을 내고 받은 결과라 끝나는 즉시 적용한다. 화면이 다른 쪽·탭으로 넘어가도 결과가 버려지지 않는다.
+            # 마음에 들지 않으면 적용 목록의 '되돌리기'로 기본 지우기 결과로 돌아간다.
+            job["applied"] = _accept_finished_restore_job(job, _restore_record(req.session_id, req.image_id))
             job["status"] = "done"
         except Exception as exc:  # noqa: BLE001 - 실패는 작업 상태로 돌려주고 기존 결과는 건드리지 않는다
             job["status"] = "error"
@@ -3619,11 +3622,20 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="복원 작업을 찾을 수 없습니다")
     if job.get("status") != "done":
         raise HTTPException(status_code=400, detail="완료된 복원 결과만 확정할 수 있습니다")
-    record = _restore_record(req.session_id, req.image_id)
+    if job.get("applied"):
+        # AI 지우기는 끝날 때 서버가 이미 적용했다. 같은 결과를 다시 적용하지 않는다.
+        return restore_info(_restore_record(req.session_id, req.image_id))
+    return _accept_finished_restore_job(job, _restore_record(req.session_id, req.image_id))
+
+
+def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    """끝난 복원 작업 결과를 배경 복원 패치로 저장하고 미리보기·최종 출력을 다시 만든다.
+
+    쪽 전체 AI 지움은 하나만 두므로 이전 쪽 전체 AI 지움 패치를 교체한다. 영역 AI 지움은 같은 영역 것만 교체한다."""
     job_dir = Path(job["_job_dir"])
     patches_dir = Path(record["restore_dir"]) / "patches"
     patches_dir.mkdir(parents=True, exist_ok=True)
-    patch_id = req.job_id
+    patch_id = job["job_id"]
     shutil.copy2(job_dir / "crop_after.png", patches_dir / f"{patch_id}_patch.png")
     shutil.copy2(job_dir / "crop_mask.png", patches_dir / f"{patch_id}_mask.png")
     meta = job.get("meta", {})
@@ -3645,7 +3657,12 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
         state = _restore_state(record)
         # 같은 영역을 다시 지운 결과는 그 영역의 이전 패치만 교체한다. 다른 영역·쪽 전체 패치는 그대로 둔다.
         same_region = lambda p: bool(patch.get("region_ref")) and p.get("region_ref") == patch["region_ref"] and p.get("engine") == patch["engine"]  # noqa: E731
-        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p)] + [patch]
+        # 쪽 전체 AI 지움 결과는 이전 쪽 전체 AI 지움을 교체한다(영역 AI 지움은 남긴다).
+        same_page_wide = lambda p: (  # noqa: E731
+            patch["engine"] == AI_ERASE_ENGINE and patch.get("region_id") is None
+            and p.get("engine") == AI_ERASE_ENGINE and p.get("region_id") is None
+        )
+        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p) and not same_page_wide(p)] + [patch]
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
     info = restore_info(record)

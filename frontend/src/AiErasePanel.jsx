@@ -1,10 +1,9 @@
-import { showNotice } from "./dialogs.js";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
 // 영역(R)을 선택해 두었으면 그 영역 둘레만 보내 그 영역만 지우고(영역 모드), 아니면 페이지 전체를 보낸다.
-// 결과는 후보로 미리보기에 띄우고, 적용하면 배경 복원 패치로 저장된다(영역·OCR은 그대로).
+// 결과는 끝나는 즉시 서버가 배경 복원 패치로 적용한다(영역·OCR은 그대로). 되돌리기로 기본 지우기 결과로 돌아간다.
 const AI_ERASE_ENGINE = "ai-erase";
 
 // 이미지 모델 이름으로 어느 회사 API로 나가는지 알려 준다. 번역 경로(예: Vertex)와 달라질 수 있어 화면에 밝혀 둔다.
@@ -84,10 +83,16 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
         const next = await api(`/api/restore/job/${job.job_id}`);
         setJob(next);
         if (next.status === "done") {
-          // 후보 미리보기 주소와 함께 바뀐 곳(context_rect + 그 크기 마스크)을 넘겨 마스크 화면에서 표시하게 한다.
-          onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, maskUrl: next.result?.crop_mask_url || null, regionId: next.meta?.region_id ?? null } : null);
-          const sfxNote = next.meta?.sfx_error ? ` 효과음 찾기는 실패했습니다(${next.meta.sfx_error}).` : next.meta?.sfx_count ? ` 효과음 ${next.meta.sfx_count}개를 찾아 함께 지웠습니다.` : "";
-          setStatus?.(`AI 글자 지우기 후보가 준비됐습니다 (${fmtUsage(next.meta)}).${sfxNote} 미리보기에서 확인 후 적용하세요.`);
+          // 서버가 끝나는 즉시 적용까지 한다(쪽·탭을 옮겨도 결과가 버려지지 않게). 화면은 적용 결과만 반영한다.
+          if (next.applied) {
+            setJob(null);
+            onCandidate?.(null);
+            finishApplied(next, next.applied);
+          } else {
+            // 예전 서버(자동 적용 전)와의 호환: 후보로 띄우고 적용 버튼을 보인다.
+            onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, maskUrl: next.result?.crop_mask_url || null, regionId: next.meta?.region_id ?? null } : null);
+            setStatus?.(`AI 글자 지우기 후보가 준비됐습니다 (${fmtUsage(next.meta)}). 미리보기에서 확인 후 적용하세요.`);
+          }
         } else if (next.status === "error") {
           setError(next.error || "실패했습니다");
         }
@@ -111,6 +116,23 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
     }
   }
 
+  // 적용이 끝난 AI 지움을 화면에 반영하고 알린다. 자동 적용(작업 완료)과 예전 적용 버튼이 함께 쓴다.
+  function finishApplied(doneJob, info) {
+    setApplied(tagPatches(info.patches, pageKey));
+    const target = doneJob.meta?.region_id != null ? `R${doneJob.meta.region_id} 영역의 AI 지움을` : "AI로 지운 배경을";
+    const rerenderNote = {
+      rendered: "마스크와 최종 출력에 바로 반영했습니다.",
+      kept_ai_translation: "마스크에 반영했습니다. 최종 출력은 AI 통번역 결과라 그대로 두었습니다.",
+      no_final: "마스크에 반영했습니다. 아직 번역 전이라 최종 출력은 번역할 때 함께 만들어집니다.",
+      failed: "마스크에는 반영했지만 최종 출력을 다시 그리지 못했습니다. 글자 입히기에서 다시 렌더하세요.",
+    }[info.final_rerender] || "마스크에 반영했습니다.";
+    const sfxNote = doneJob.meta?.sfx_error ? ` 효과음 찾기는 실패했습니다(${doneJob.meta.sfx_error}).` : doneJob.meta?.sfx_count ? ` 효과음 ${doneJob.meta.sfx_count}개를 찾아 함께 지웠습니다.` : "";
+    setStatus?.(`${target} 적용했습니다 (${fmtUsage(doneJob.meta)}). ${rerenderNote}${sfxNote} 마음에 들지 않으면 'AI 글자 지우기' 카드에서 되돌리기를 누르세요.`);
+    onApplied?.();
+    // 함께 찾은 효과음은 텍스트 기반 영역 후보로 가이드에 추가한다(변경사항 적용을 눌러야 영역이 만들어진다).
+    if (doneJob.meta?.sfx_items?.length) onSfxFound?.(doneJob.meta.sfx_items);
+  }
+
   async function apply() {
     if (!job || job.status !== "done") return;
     setBusy(true);
@@ -123,22 +145,9 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
           info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: old.id }) });
         }
       }
-      setApplied(tagPatches(info.patches, pageKey));
       setJob(null);
       onCandidate?.(null);
-      // 서버가 적용 직후 최종 출력(글자 입히기)까지 다시 그린다. 결과를 화면 가운데 알림으로 보여 준다.
-      const target = job.meta?.region_id != null ? `R${job.meta.region_id} 영역의 AI 지움을` : "AI로 지운 배경을";
-      const rerenderNote = {
-        rendered: "마스크와 최종 출력에 바로 반영했습니다.",
-        kept_ai_translation: "마스크에 반영했습니다. 최종 출력은 AI 통번역 결과라 그대로 두었습니다.",
-        no_final: "마스크에 반영했습니다. 아직 번역 전이라 최종 출력은 번역할 때 함께 만들어집니다.",
-        failed: "마스크에는 반영했지만 최종 출력을 다시 그리지 못했습니다. 글자 입히기에서 다시 렌더하세요.",
-      }[info.final_rerender] || "마스크에 반영했습니다.";
-      setStatus?.(`${target} 적용했습니다. ${rerenderNote}`);
-      onApplied?.();
-      showNotice({ title: "AI 지움 적용", message: `${target} 적용했습니다. ${rerenderNote}`, confirmLabel: "확인" });
-      // 함께 찾은 효과음은 텍스트 기반 영역 후보로 가이드에 추가한다(변경사항 적용을 눌러야 영역이 만들어진다).
-      if (job.meta?.sfx_items?.length) onSfxFound?.(job.meta.sfx_items);
+      finishApplied(job, info);
     } catch (exc) {
       setError(String(exc.message || exc));
     } finally {

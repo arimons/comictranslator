@@ -3993,6 +3993,9 @@ button:disabled .paid-tag { opacity: .55; }
 .guidance-topbar .page-excluded-control { background: #fff5de; color: #805b16; border-color: #dfbb6d; font-weight: 700; }
 .more-undo-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .more-undo-row button { min-height: 30px; padding: 4px 8px; font-size: 12px; font-weight: 600; }
+.more-page-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.more-page-actions button { min-height: 30px; padding: 4px 8px; font-size: 12px; font-weight: 600; }
+.more-page-actions .page-excluded-control { background: #fff5de; color: #805b16; border-color: #dfbb6d; }
 .more-count-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); margin-left: 3px; vertical-align: middle; }
 
 .app.workspace-mode.overlay-mode .tools .compact-section { padding: 8px 12px; }
