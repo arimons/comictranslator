@@ -4045,3 +4045,90 @@ button:disabled .paid-tag { opacity: .55; }
   left: 0;
   pointer-events: none;
 }
+
+/* 캔버스 위 터치는 브라우저 확대·스크롤 대신 viewportControls의 핀치·이동으로 받는다 */
+#stageHost, #overlayStageHost { touch-action: none; }
+
+/* ── 휴대폰 세로 화면(아이폰 Pro Max 440px 기준) ──
+   눈으로 훑어보는 용도다. 위에서부터 상단바(브랜드·작업 칩 / 탭 / 쪽 이동) → 캔버스 → 도구 순으로 쌓는다.
+   영역 분석의 도구 상자는 캔버스 아래 가로줄로, 글자 입히기의 오른쪽 패널은 캔버스 아래 스크롤 칸으로 옮긴다.
+   보조 창(비교 미리보기, 원본 이미지)은 띠처럼 좁아져 쓸 수 없으므로 숨긴다. */
+@media (max-width: 600px) {
+  .app.workspace-mode,
+  .app.workspace-mode.overlay-mode,
+  .app.workspace-mode.tools-collapsed,
+  .app.workspace-mode.overlay-mode.tools-collapsed,
+  .app.workspace-mode.guidance-mode.guidance-docked,
+  .app.workspace-mode.overlay-mode:not(.tools-collapsed) {
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .app.workspace-mode .status-bar { display: none; }
+
+  /* 상단바 */
+  .app.workspace-mode .workspace-global-topbar {
+    grid-column: 1; grid-row: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 40px 36px auto;
+    grid-template-areas: "brand jobs" "tabs tabs" "nav nav";
+    row-gap: 0; column-gap: 8px; padding: 0 10px 6px; min-height: 0;
+  }
+  .workspace-global-topbar .workspace-brand-group { grid-area: brand; min-width: 0; align-self: center; }
+  .workspace-global-topbar .workspace-brand { font-size: 16px; }
+  .workspace-global-topbar .project-identity { display: none; }
+  .workspace-global-topbar .topbar-mode-cluster { display: contents; }
+  .workspace-global-topbar .topbar-jobs { grid-area: jobs; justify-self: end; }
+  .workspace-global-topbar .top-workflow-tabs { grid-area: tabs; justify-self: stretch; width: 100%; display: flex; }
+  .workspace-global-topbar .top-workflow-tabs button { flex: 1 1 0; font-size: 14px; }
+  .workspace-global-topbar .file-navigator.top-file-nav {
+    grid-area: nav; margin-top: 6px;
+    grid-template-columns: auto 40px minmax(0, 1fr) 40px;
+  }
+  .workspace-global-topbar .file-navigator.top-file-nav.has-excluded-pill { grid-template-columns: auto auto 40px minmax(0, 1fr) 40px; }
+  .workspace-global-topbar .top-file-nav > button,
+  .workspace-global-topbar .top-file-nav > select,
+  .workspace-global-topbar .page-jump input { height: 36px; min-height: 36px; }
+  .workspace-global-topbar .top-file-nav .shortcut-help-button { display: none; }
+
+  /* 작업 영역 */
+  .app.workspace-mode .workspace { grid-column: 1; grid-row: 2; padding: 6px; min-height: 0; }
+  .app.workspace-mode .tools { grid-column: 1; grid-row: 3; }
+
+  /* 영역 분석: 비교 미리보기를 숨기고, 도구 상자를 캔버스 아래 가로줄로 */
+  .guidance-grid,
+  .guidance-grid.secondary-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .guidance-grid > .guidance-preview-card,
+  .secondary-pane-toggle { display: none !important; }
+  .guidance-editor-card { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .guidance-editor-card .card-head { flex-wrap: wrap; height: auto; min-height: 40px; }
+  .guidance-editor-card .floating-toolbox {
+    position: static; grid-row: 3; width: auto;
+    display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain;
+    border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 8px;
+  }
+  .guidance-editor-card .floating-toolbox button { flex: 0 0 auto; width: 44px; min-height: 44px; }
+  .guidance-editor-card .floating-toolbox hr,
+  .guidance-editor-card .floating-toolbox .toolbox-divider { display: none; }
+  .floating-toolbox button.tool-group-start { margin-top: 0; margin-left: 8px; }
+  .floating-toolbox button.tool-group-start::before { top: 0; bottom: 0; left: -7px; right: auto; border-top: 0; border-left: 1px solid #dbe2eb; }
+  /* 영역 분석에서 붙여 둔 패널은 아래 칸으로 */
+  .app.workspace-mode.guidance-mode.guidance-docked .tools { max-height: 40dvh; }
+
+  /* 글자 입히기: 원본 이미지를 숨기고 캔버스만, 오른쪽 패널은 캔버스 아래 스크롤 칸으로 */
+  .overlay-grid,
+  .overlay-grid.secondary-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .overlay-grid > .overlay-final-card { display: none; }
+  .app.workspace-mode .tools.open { max-height: 42dvh; overflow: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .app.workspace-mode.tools-collapsed .tools { max-height: 48px; overflow: hidden; border-left: 0; border-top: 1px solid var(--line); }
+
+  /* 내보내기: 진행 현황과 미리보기를 위아래로 */
+  .export-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
+  .export-left-panel { border-right: 0; border-bottom: 1px solid var(--line); }
+  .export-preview-panel { grid-template-rows: auto minmax(70dvh, auto); }
+
+  .app.workspace-mode.export-mode .tools.open { max-height: 25dvh; }
+
+  /* 떠 있는 영역 패널은 화면 아래에 붙인다 */
+  .floating-panel { left: 8px !important; right: 8px !important; top: auto !important; bottom: 8px !important; width: auto !important; max-height: 45dvh; }
+}

@@ -3,6 +3,7 @@
 // - 휠·두 손가락 스크롤 = 이동, Shift+휠 = 가로 이동
 // - 핀치(ctrlKey 휠)·Cmd/Ctrl+휠 = 포인터 기준 연속 확대 exp(-deltaY*k)
 // - Space 누른 채 드래그, 휠 버튼 드래그, Hand 도구 = 이동
+// - 터치: 두 손가락 = 핀치 확대 + 이동, Hand 도구에서 한 손가락 = 이동 (휴대폰 보기용)
 
 const ZOOM_WHEEL_K = 0.01;
 const ZOOM_WHEEL_DELTA_LIMIT = 25;
@@ -264,10 +265,82 @@ export function createViewport(options) {
       if (event.button === 1) event.preventDefault();
     };
 
+    // 터치 제스처. 시작은 host capture에서, 진행·끝은 window capture에서 받아 Konva(stage와 드래그용 window 리스너)에 가지 않게 한다.
+    // 두 손가락이 한 번 닿으면 손가락이 모두 떨어질 때까지 남은 한 손가락의 움직임도 삼킨다(영역이 끌려가는 일 방지).
+    let touch = null;
+    const touchCenter = (touches) => {
+      const [a, b] = [touches[0], touches[1]];
+      const bounds = host.getBoundingClientRect();
+      return {
+        x: (a.clientX + b.clientX) / 2 - bounds.left,
+        y: (a.clientY + b.clientY) / 2 - bounds.top,
+        dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      };
+    };
+    const swallow = (event) => {
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+    };
+    const onTouchMove = (event) => {
+      if (!touch) return;
+      swallow(event);
+      if (event.touches.length >= 2) {
+        const next = touchCenter(event.touches);
+        if (touch.mode !== "pinch") {
+          touch = { mode: "pinch", ...next };
+          return;
+        }
+        if (touch.dist > 0 && next.dist > 0) zoomAt({ x: next.x, y: next.y }, next.dist / touch.dist);
+        panBy(next.x - touch.x, next.y - touch.y);
+        touch = { mode: "pinch", ...next };
+      } else if (touch.mode === "pan" && event.touches.length === 1) {
+        const t = event.touches[0];
+        panBy(t.clientX - touch.x, t.clientY - touch.y);
+        touch = { mode: "pan", x: t.clientX, y: t.clientY };
+      }
+    };
+    const onTouchEnd = (event) => {
+      if (!touch) return;
+      swallow(event);
+      if (event.touches.length === 0) {
+        touch = null;
+        window.removeEventListener("touchmove", onTouchMove, true);
+        window.removeEventListener("touchend", onTouchEnd, true);
+        window.removeEventListener("touchcancel", onTouchEnd, true);
+        window.removeEventListener("pointermove", swallowTouchPointer, true);
+      } else if (touch.mode === "pinch") {
+        touch = { mode: "hold" };
+      }
+    };
+    const swallowTouchPointer = (event) => {
+      if (touch && event.pointerType === "touch") event.stopPropagation();
+    };
+    const onTouchStart = (event) => {
+      const pinch = event.touches.length >= 2;
+      const handPan = event.touches.length === 1 && options.isPanTool?.();
+      if (!pinch && !handPan) return;
+      swallow(event);
+      if (!touch) {
+        window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+        window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+        window.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: false });
+        window.addEventListener("pointermove", swallowTouchPointer, true);
+      }
+      touch = pinch
+        ? { mode: "pinch", ...touchCenter(event.touches) }
+        : { mode: "pan", x: event.touches[0].clientX, y: event.touches[0].clientY };
+    };
+    const onTouchPointerDown = (event) => {
+      // 두 번째 손가락의 pointerdown이 Konva에 새 누름으로 가지 않게 한다
+      if (event.pointerType === "touch" && (touch || options.isPanTool?.())) event.stopPropagation();
+    };
+
     host.addEventListener("wheel", onWheel, { passive: false });
     host.addEventListener("pointerdown", onDown, true);
     host.addEventListener("mousedown", onDown, true);
     host.addEventListener("auxclick", blockAux, true);
+    host.addEventListener("touchstart", onTouchStart, { capture: true, passive: false });
+    host.addEventListener("pointerdown", onTouchPointerDown, true);
     refreshCursor();
     detach = () => {
       endPan();
@@ -275,6 +348,9 @@ export function createViewport(options) {
       host.removeEventListener("pointerdown", onDown, true);
       host.removeEventListener("mousedown", onDown, true);
       host.removeEventListener("auxclick", blockAux, true);
+      host.removeEventListener("touchstart", onTouchStart, true);
+      host.removeEventListener("pointerdown", onTouchPointerDown, true);
+      if (touch) onTouchEnd({ touches: [], cancelable: false, stopPropagation() {} });
       host.classList.remove("vp-grab", "vp-grabbing");
       spaceState.viewports.delete(api);
     };
