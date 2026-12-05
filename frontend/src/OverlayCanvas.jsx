@@ -197,6 +197,8 @@ const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 const TOOLBAR_GAP = 8;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
 const TOOLBAR_HEIGHT_GUESS = 300;
+// 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
+const TEXT_INK_DIFF = 40;
 
 const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool }, ref) {
   const hostRef = useRef(null);
@@ -628,6 +630,62 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     selectEraserIndex(null);
     setStatus(`지우개 영역 ${index + 1} 삭제`);
     return true;
+  }
+
+  // 박스 라벨 자리: 기본은 박스 위. 이미 놓인 라벨이나 다른 박스와 겹치면 박스 아래로 내리고,
+  // 둘 다 겹치면 덜 겹치는 쪽에 둔다. 고른 박스의 라벨이 먼저 자리를 잡는다.
+  function placeBoxLabels(labels) {
+    const placed = [];
+    const boxes = labels.map((item) => ({ x: item.box.x, y: item.box.y, w: item.box.width, h: item.box.height, owner: item }));
+    const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
+      * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const cost = (spot, item) => [...placed, ...boxes.filter((box) => box.owner !== item)]
+      .reduce((sum, other) => sum + overlapArea(spot, other), 0);
+    [...labels]
+      .sort((a, b) => b.rank - a.rank)
+      .forEach((item) => {
+        const w = item.label.width();
+        const h = item.label.height();
+        const above = { x: item.box.x, y: Math.max(0, item.box.y - h - 1), w, h };
+        const below = { x: item.box.x, y: item.box.y + item.box.height + 1, w, h };
+        const aboveCost = cost(above, item);
+        const spot = aboveCost === 0 || aboveCost <= cost(below, item) ? above : below;
+        item.label.position({ x: spot.x, y: spot.y });
+        placed.push(spot);
+      });
+  }
+
+  // 렌더 이미지에서 글자 부분만 남긴 투명 캔버스: 글자를 지운 배경(마스크)과 다른 픽셀만 남긴다. 페이지 이미지가 바뀔 때만 다시 만든다.
+  const textInkRef = useRef({ img: null, mask: null, canvas: null });
+  function textInkCanvas(img) {
+    const mask = maskImgRef.current;
+    if (!img || !mask) return null;
+    const cache = textInkRef.current;
+    if (cache.img === img && cache.mask === mask) return cache.canvas;
+    let canvas = null;
+    try {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(mask, 0, 0, w, h);
+      const base = ctx.getImageData(0, 0, w, h).data;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const page = ctx.getImageData(0, 0, w, h);
+      const px = page.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const diff = Math.max(Math.abs(px[i] - base[i]), Math.abs(px[i + 1] - base[i + 1]), Math.abs(px[i + 2] - base[i + 2]));
+        if (diff < TEXT_INK_DIFF) px[i + 3] = 0;
+      }
+      ctx.putImageData(page, 0, 0);
+    } catch {
+      canvas = null;
+    }
+    textInkRef.current = { img, mask, canvas };
+    return canvas;
   }
 
   // 선택 시 빨간 박스로 그리는 rect(draw()의 editableSafeRect와 같은 규칙). 편집 박스도 이 rect를 쓴다.
@@ -1158,10 +1216,16 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       .map((region, index) => ({ region, index, rank: drawRank(region) }))
       .sort((a, b) => a.rank - b.rank || a.index - b.index)
       .map(({ region }) => region);
+    const labels = [];
+    const selectedNodes = [];
     drawItems.forEach((region) => {
       const rid = overlayItemKey(region);
       const labelText = overlayItemLabel(region);
       const selected = rid === String(selectedRegionRef.current);
+      const put = (node) => {
+        layer.add(node);
+        if (selected) selectedNodes.push(node);
+      };
       const grouped = !selected && extraSelectedRef.current.includes(rid);
       const processingBasis = regionProcessingBasis(region);
       const regionColor = overlayRegionColor(region);
@@ -1178,7 +1242,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         : safeRect;
       if (editableSafeRect) {
         if (grouped) {
-          layer.add(new Konva.Rect({
+          put(new Konva.Rect({
             ...toStageRotatedRect(editableSafeRect, rotationDeg),
             fill: "#2563eb",
             opacity: 0.14,
@@ -1200,14 +1264,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           });
           moveRect.on("mouseenter", () => setStageCursor("move"));
           moveRect.on("mouseleave", () => setStageCursor("crosshair"));
-          layer.add(moveRect);
+          put(moveRect);
         }
         if (
           processingBasis !== TEXT_BASED
           && regionRect
           && !rectsApproximatelyEqual(regionRect, editableSafeRect)
         ) {
-          layer.add(new Konva.Rect({
+          put(new Konva.Rect({
             ...toStageRotatedRect(regionRect, 0),
             stroke: regionColor,
             strokeWidth: selected ? 1.1 : 0.8,
@@ -1233,7 +1297,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           safeBorder.on("mouseenter", () => setStageCursor("grab"));
           safeBorder.on("mouseleave", () => setStageCursor("crosshair"));
         }
-        layer.add(safeBorder);
+        put(safeBorder);
         if (selected) {
           Object.entries(handlePoints(editableSafeRect)).forEach(([name, point]) => {
             const [hx, hy] = rotatedPoint(point, editableSafeRect, rotationDeg);
@@ -1252,13 +1316,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             });
             handleNode.on("mouseenter", () => setStageCursor(resizeCursorForHandle(name)));
             handleNode.on("mouseleave", () => setStageCursor("crosshair"));
-            layer.add(handleNode);
+            put(handleNode);
           });
           const [topX, topY] = rotatedPoint([editableSafeRect[0] + editableSafeRect[2] / 2, editableSafeRect[1]], editableSafeRect, rotationDeg);
           const [rhx, rhy] = rotationHandlePoint(editableSafeRect, rotationDeg);
           const topStage = toStageRect([topX, topY, 0, 0]);
           const rotateStage = toStageRect([rhx, rhy, 0, 0]);
-          layer.add(new Konva.Line({
+          put(new Konva.Line({
             points: [topStage.x, topStage.y, rotateStage.x, rotateStage.y],
             stroke: "#ef4444",
             strokeWidth: 1.2,
@@ -1277,7 +1341,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           });
           rotateNode.on("mouseenter", () => setStageCursor("grab"));
           rotateNode.on("mouseleave", () => setStageCursor("crosshair"));
-          layer.add(rotateNode);
+          put(rotateNode);
         }
       }
       const labelRect = editableSafeRect || regionRect;
@@ -1294,9 +1358,18 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         label.opacity(selected ? 0.96 : 0.78);
         label.add(new Konva.Tag({ fill: selected ? "#ef4444" : hidden ? HIDDEN_BOX_COLOR : regionColor, cornerRadius: 3 }));
         label.add(new Konva.Text({ text: tagText, fill: "white", padding: 3, fontSize: 11, fontStyle: "bold" }));
-        layer.add(label);
+        labels.push({ label, box: labelStageRect, rank: drawRank(region), selected });
       }
     });
+
+    placeBoxLabels(labels);
+    labels.filter((item) => !item.selected).forEach((item) => layer.add(item.label));
+    // 고른 박스는 다른 박스의 라벨보다도 위에 둔다.
+    selectedNodes.forEach((node) => node.moveToTop());
+    labels.filter((item) => item.selected).forEach((item) => layer.add(item.label));
+    // 렌더된 글자는 상자·라벨보다 위에 보이게 한 겹 더 올린다. 제자리 편집 중에는 덮개가 글자를 가려야 하므로 올리지 않는다.
+    const ink = editing?.editing ? null : textInkCanvas(img);
+    if (ink) layer.add(new Konva.Image({ image: ink, ...toStageRect([0, 0, img.width, img.height]), listening: false }));
 
     layer.draw();
   }
@@ -1607,7 +1680,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     img.onload = () => {
       if (cancelled) return;
       maskImgRef.current = img;
-      if (floatingEditorStateRef.current?.editing) draw();
+      // 글자 층(textInkCanvas)과 편집 덮개가 마스크를 쓰므로 다시 그린다.
+      draw();
     };
     img.src = maskUrl;
     return () => {
