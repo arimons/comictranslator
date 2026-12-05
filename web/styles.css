@@ -3704,8 +3704,8 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .style-sample > small { font-size: 9px; font-weight: 700; color: var(--muted); }
 .style-sample.active > small { color: white; }
 
-/* 툴바는 캔버스 위쪽에 고정(독)한다: 박스가 화면을 채워도 가려지지 않는다 */
-.inplace-toolbar-dock { position: absolute; top: 8px; left: 56px; right: 8px; z-index: 25; display: flex; justify-content: center; pointer-events: none; }
+/* 툴바는 편집 중인 박스 바로 위에 띄운다(document.body에 붙여 화면 좌표로 놓음). 캔버스 위 타이틀 영역까지 올라가도 되고, 박스는 가리지 않는다 */
+.inplace-toolbar-dock { position: fixed; z-index: 1000; display: flex; justify-content: center; pointer-events: none; }
 .inplace-toolbar-dock .inplace-toolbar { position: static; width: auto; max-width: 100%; pointer-events: auto; }
 .inplace-toolbar button { white-space: nowrap; }
 .inplace-toolbar-dock .inplace-row { flex-wrap: wrap; row-gap: 4px; }

@@ -1,4 +1,5 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import LiveNumberInput from "./LiveNumberInput.jsx";
 import Konva from "konva";
 import {
@@ -192,6 +193,10 @@ const DRAG_COMMIT_THRESHOLD_PX = 3;
 const ROTATION_SNAP_DEG = 15;
 
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
+// 편집 툴바 배치: 박스와의 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
+const TOOLBAR_GAP = 8;
+const TOOLBAR_VIEWPORT_MARGIN = 4;
+const TOOLBAR_HEIGHT_GUESS = 300;
 
 const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool }, ref) {
   const hostRef = useRef(null);
@@ -206,6 +211,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const [colorPopover, setColorPopover] = useState(null);
   const [lastStyle, setLastStyle] = useState(readLastStyle);
   const floatingEditorRef = useRef(null);
+  // 편집 툴바는 박스 바로 위에 띄운다. 높이는 화면 폭에 따라 줄바꿈으로 달라지므로 그릴 때마다 잰다.
+  const toolbarRef = useRef(null);
+  const [toolbarHeight, setToolbarHeight] = useState(TOOLBAR_HEIGHT_GUESS);
   const floatingEditorStateRef = useRef(null);
   const onFocusRectRef = useRef(null);
   onFocusRectRef.current = onFocusRect;
@@ -839,6 +847,28 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     };
   }
 
+  function toolbarInsetTop() {
+    const hostTop = hostRef.current?.getBoundingClientRect().top ?? 0;
+    return Math.max(0, toolbarHeight + TOOLBAR_GAP + TOOLBAR_VIEWPORT_MARGIN - hostTop);
+  }
+
+  // 툴바 자리(화면 좌표): 박스 바로 위. 위쪽 화면이 모자라면 박스 아래, 둘 다 안 되면 화면 맨 위.
+  function toolbarPlacement(box) {
+    const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
+    if (!wrapBounds) return null;
+    const boxTop = wrapBounds.top + box.top;
+    const boxBottom = boxTop + box.height;
+    let top = boxTop - TOOLBAR_GAP - toolbarHeight;
+    if (top < TOOLBAR_VIEWPORT_MARGIN) {
+      if (boxBottom + TOOLBAR_GAP + toolbarHeight <= window.innerHeight - TOOLBAR_VIEWPORT_MARGIN) {
+        top = boxBottom + TOOLBAR_GAP;
+      } else {
+        top = TOOLBAR_VIEWPORT_MARGIN;
+      }
+    }
+    return { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64), top: Math.round(top) };
+  }
+
   // 박스를 눌렀을 때: 그 박스로 확대하고, 같은 자리·같은 글자 크기의 편집 박스를 겹쳐 띄운다.
   // edit가 false면 확대와 툴바만 띄우고 글 편집(입력창)은 켜지 않는다. 더블클릭·Enter가 edit를 켠다.
   function openFloatingEditor(rid, edit = false) {
@@ -858,8 +888,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     clearPreviewRect();
     selectRegionId(key);
     selectedRegionRef.current = key;
-    // 한쪽 축이 거의 찰 만큼 확대한다. 위쪽 툴바 자리로 약간 남긴다.
-    vpRef.current.zoomToRect(rect, 0.72);
+    // 한쪽 축이 거의 찰 만큼 확대한다. 캔버스 위쪽 화면(타이틀 영역)으로 모자라는 툴바 자리만큼은 캔버스 안에 비워 둔다.
+    vpRef.current.zoomToRect(rect, 0.72, toolbarInsetTop());
     focusOpenedAtRef.current = Date.now();
     const text = override.text_override ?? baseRegionText(imageRef.current, region);
     const fontImg = Number(override.font_size) || overlayItemFontSize(region) || 24;
@@ -954,6 +984,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const region = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === String(key));
     return region ? regionDisplayRect(region) : null;
   }
+
+  useLayoutEffect(() => {
+    const height = toolbarRef.current?.offsetHeight;
+    if (height && Math.abs(height - toolbarHeight) > 1) setToolbarHeight(height);
+  });
 
   useImperativeHandle(ref, () => ({
     fit: () => vpRef.current.fit(),
@@ -1696,10 +1731,15 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           onClick: stop,
           onDoubleClick: stop,
         };
+        const placement = toolbarPlacement(box);
         return (
           <>
-          <div className="inplace-toolbar-dock" {...guard}>
-            <div className="inplace-toolbar">
+          {createPortal(<div
+            className="inplace-toolbar-dock"
+            style={placement ? { left: placement.left, width: placement.width, top: placement.top } : undefined}
+            {...guard}
+          >
+            <div ref={toolbarRef} className="inplace-toolbar">
               <div className="inplace-row">
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
                 <span className="inplace-group inplace-size" title="글자 크기">
@@ -1781,7 +1821,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 })}
               </div>
             </div>
-          </div>
+          </div>, document.body)}
           {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} {...guard}>
             {/* 입력하는 대로 바로 반영된다. Esc는 닫기, Cmd/Ctrl+Enter는 렌더 후 다음 대사로(App의 전역 디스패처). */}
             <textarea
