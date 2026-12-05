@@ -3400,7 +3400,8 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .guidance-topbar .image-generation-control { margin-right: auto; }
 .topbar-popover-wrap { position: relative; }
 .topbar-popover-wrap > button.active { border-color: var(--blue); color: var(--blue); }
-.topbar-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 320px; max-height: min(70vh, 560px); overflow: auto; display: grid; gap: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+/* 상단 메뉴(AI 도구·⋯)는 직접 눌러 연 것이라 떠 있는 영역 패널(.floating-panel, 60)보다 위에 둔다. */
+.topbar-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 70; width: 320px; max-height: min(70vh, 560px); overflow: auto; display: grid; gap: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 .topbar-popover .hint { margin: 0; font-size: 11px; color: var(--muted); }
 .topbar-popover .guidance-disclosure { border-top: 1px solid var(--line); padding-top: 8px; }
 .more-popover > button { justify-self: start; }
