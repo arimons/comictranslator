@@ -205,6 +205,10 @@ def build_ref_context(
     digest = tg_digest(text_groups) if isinstance(text_groups, list) and text_groups else None
     refs = resolve_cluster_refs(integrated, regions, digest)
     region_by_ref = {r["region_ref"]: r for r in regions}
+    ref_counts: dict[str, int] = {}
+    for info in refs:
+        if info["ref"]:
+            ref_counts[info["ref"]] = ref_counts.get(info["ref"], 0) + 1
     annotated: list[dict] = []
     for cluster, info in zip(clusters, refs):
         item = dict(cluster)
@@ -215,6 +219,8 @@ def build_ref_context(
         item["current_region_id"] = region.get("region_id") if region else None
         if not RENDER_VANISHED_GROUP_CLUSTERS and info["vanished"]:
             continue
+        if region is not None and cluster_region_is_stale(item, region):
+            item = rebase_cluster_on_region(item, region, ref_counts.get(info["ref"], 0) > 1)
         annotated.append(item)
     v1, _report = normalize_overlay_guidance(
         overlay_guidance if isinstance(overlay_guidance, dict) else {},
@@ -230,6 +236,64 @@ def build_ref_context(
         "region_info_by_ref": region_by_ref,
         "suppressed_refs": overlay_suppressed_refs(v1),
     }
+
+
+# 번역 시점 영역 넓이 중 현재 영역 안에 든 비율이 이 값보다 작으면, 영역을 다시 분석한 뒤 번역이 따라오지 못한 것으로 본다.
+# 현재 영역이 옛 영역을 감싸며 넓어진 경우(Edge 박스로 키움 등)는 옛 위치가 원문 자리라 그대로 쓴다.
+STALE_REGION_CONTAINMENT = 0.5
+# 같은 영역을 여러 조각이 나눠 쓰는 텍스트 기반 영역에서 조각 박스로 쓸 원문 글자 bbox 여백(px)
+REBASED_SEGMENT_PAD = 8
+
+
+def _rect_contained_ratio(inner: list[int], outer: list[int]) -> float:
+    """inner 넓이 중 outer 안에 든 비율."""
+    x1, y1 = max(inner[0], outer[0]), max(inner[1], outer[1])
+    x2, y2 = min(inner[0] + inner[2], outer[0] + outer[2]), min(inner[1] + inner[3], outer[1] + outer[3])
+    area = inner[2] * inner[3]
+    return max(0, x2 - x1) * max(0, y2 - y1) / area if area > 0 else 0.0
+
+
+def _current_region_rect(region: dict) -> list[int] | None:
+    rect = region.get("bubble_rect") or region.get("unboxed_rect") or region.get("erase_rect")
+    return [int(v) for v in rect[:4]] if isinstance(rect, (list, tuple)) and len(rect) >= 4 else None
+
+
+def cluster_region_is_stale(cluster: dict, region: dict) -> bool:
+    """번역(integrated)에 적힌 영역이 현재 영역 밖으로 크게 벗어났는지(예: 옛 영역이 패널 전체였는데 지금은 글자 하나)."""
+    current = _current_region_rect(region)
+    source = cluster.get("source_region_rect")
+    if current is None or not isinstance(source, (list, tuple)) or len(source) < 4:
+        return False
+    return _rect_contained_ratio([int(v) for v in source[:4]], current) < STALE_REGION_CONTAINMENT
+
+
+def rebase_cluster_on_region(cluster: dict, region: dict, shares_region: bool) -> dict:
+    """낡은 번역 조각의 위치 정보를 현재 영역으로 바꾼다. 번역문·스타일 정보는 그대로 둔다.
+
+    영역을 다시 분석했는데 OCR·번역을 다시 돌리지 않으면 integrated에는 옛 영역 사각형이 남는다.
+    그대로 쓰면 박스가 옛 영역 크기로 잡혀(예: 패널 전체) 겹친다.
+    """
+    current = _current_region_rect(region)
+    item = dict(cluster)
+    text_based = region_processing_basis(region) == TEXT_BASED
+    item["location"] = "unboxed" if text_based else "bubble"
+    box = current
+    if text_based and shares_region:
+        text_rect = _union_rect([
+            detail.get("bounding_rect")
+            for detail in cluster.get("matched_cluster_details") or []
+            if isinstance(detail, dict)
+        ])
+        if text_rect is not None:
+            pad = REBASED_SEGMENT_PAD
+            box = [text_rect[0] - pad, text_rect[1] - pad, text_rect[2] + pad * 2, text_rect[3] + pad * 2]
+    item["unboxed_rect"] = box if text_based else None
+    item["erase_rect"] = region.get("erase_rect") if text_based else None
+    for key in ("union_bbox", "bounding_rect", "source_region_rect"):
+        item[key] = box
+    item.pop("overlay_rect", None)
+    item["region_rebased"] = True
+    return item
 
 
 def overlay_ref_key_for_cluster(cluster: dict) -> str | None:
