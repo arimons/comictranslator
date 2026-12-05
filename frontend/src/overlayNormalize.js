@@ -99,3 +99,44 @@ export function normalizeOverlayGuidance(value) {
     ),
   };
 }
+
+// 글자 입히기 박스 사각형(이미지 좌표)을 이미지 안으로 자른다.
+export function clampRect(rect, img) {
+  const x1 = Math.max(0, Math.min(img.width, rect[0]));
+  const y1 = Math.max(0, Math.min(img.height, rect[1]));
+  const x2 = Math.max(0, Math.min(img.width, rect[0] + rect[2]));
+  const y2 = Math.max(0, Math.min(img.height, rect[1] + rect[3]));
+  const left = Math.round(Math.min(x1, x2));
+  const top = Math.round(Math.min(y1, y2));
+  return [
+    left,
+    top,
+    Math.round(Math.abs(x2 - x1)),
+    Math.round(Math.abs(y2 - y1)),
+  ];
+}
+
+export function clampMovedRect(rect, img) {
+  const w = Math.min(Math.max(0, rect[2]), img.width);
+  const h = Math.min(Math.max(0, rect[3]), img.height);
+  const x = Math.min(Math.max(0, rect[0]), Math.max(0, img.width - w));
+  const y = Math.min(Math.max(0, rect[1]), Math.max(0, img.height - h));
+  return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
+}
+
+// 너무 작게 줄이면 원래 크기로 되돌리지 않고 최소 크기에서 멈춘다. 끌지 않은 쪽 변은 제자리에 둔다.
+export function clampEditableRect(rect, img, startRect = null, handle = null) {
+  if (!rect || !img) return null;
+  const normalized = clampRect(rect, img);
+  if (normalized[2] >= OVERLAY_MIN_RECT_SIZE && normalized[3] >= OVERLAY_MIN_RECT_SIZE) return normalized;
+  const w = Math.min(Math.max(OVERLAY_MIN_RECT_SIZE, normalized[2]), img.width);
+  const h = Math.min(Math.max(OVERLAY_MIN_RECT_SIZE, normalized[3]), img.height);
+  let [x, y] = normalized;
+  if (startRect && handle) {
+    if (handle.includes("w")) x = startRect[0] + startRect[2] - w;
+    else if (handle.includes("e")) x = startRect[0];
+    if (handle.includes("n")) y = startRect[1] + startRect[3] - h;
+    else if (handle.includes("s")) y = startRect[1];
+  }
+  return clampMovedRect([x, y, w, h], img);
+}

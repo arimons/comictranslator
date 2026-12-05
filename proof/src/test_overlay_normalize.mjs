@@ -35,3 +35,30 @@ assert.deepEqual(
 );
 
 console.log("글자 입히기 수동값 정리: 범위 자르기·잘못된 값 제거·etc 굵기·지우개 사각형 통과");
+
+// 박스 크기 조절: 0에 가깝게 줄여도 처음 크기로 튀어 돌아가지 않고 최소 크기(12px)에서 멈춘다.
+{
+  const { clampEditableRect } = await loadFrontendModule("frontend/src/overlayNormalize.js");
+  const img = { width: 1000, height: 1000 };
+  const start = [100, 100, 200, 150];
+  // 오른쪽 아래 핸들을 왼쪽 위 모서리 근처까지 끌면 왼쪽 위 모서리는 그대로, 크기만 최소
+  assert.deepEqual(clampEditableRect([100, 100, 3, 2], img, start, "se"), [100, 100, 12, 12]);
+  // 왼쪽 위 핸들을 줄이면 오른쪽 아래 모서리를 고정한다
+  assert.deepEqual(clampEditableRect([297, 248, 3, 2], img, start, "nw"), [288, 238, 12, 12]);
+  // 오른쪽 변만 끌어 폭만 줄이면 높이는 유지
+  assert.deepEqual(clampEditableRect([100, 100, 5, 150], img, start, "e"), [100, 100, 12, 150]);
+  // 최소 이상이면 끈 그대로
+  assert.deepEqual(clampEditableRect([100, 100, 40, 30], img, start, "se"), [100, 100, 40, 30]);
+}
+
+// 박스 삭제 상태: 빈 text_override만 삭제로 본다
+{
+  const { isOverlayItemHidden } = await loadFrontendModule("frontend/src/lib.js");
+  assert.equal(isOverlayItemHidden({ text_override: "" }), true);
+  assert.equal(isOverlayItemHidden({ text_override: "  " }), true);
+  assert.equal(isOverlayItemHidden({ text_override: "칫" }), false);
+  assert.equal(isOverlayItemHidden({}), false);
+  assert.equal(isOverlayItemHidden(null), false);
+  // 정규화가 빈 글을 지우지 않아야 삭제 상태가 저장된다
+  assert.equal(normalizeOverlayRegionOverride({ text_override: "" }).text_override, "");
+}

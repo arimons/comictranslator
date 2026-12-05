@@ -38,6 +38,12 @@ export const TOOL_ICONS = {
 
 export const OVERLAY_HANDLE_NAMES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 export const OVERLAY_MIN_RECT_SIZE = 12;
+export const HIDDEN_BOX_COLOR = "#9ca3af";
+
+// 글자 입히기에서 삭제한 박스: 빈 text_override는 렌더가 그 조각을 그리지 않는 신호다(render_text_overlay.py).
+export function isOverlayItemHidden(override) {
+  return typeof override?.text_override === "string" && !override.text_override.trim();
+}
 export const OVERLAY_REGION_COLORS = {
   [BOUNDARY_BASED]: "#1d4ed8",
   edge_barrier: "#22c55e",
@@ -216,7 +222,9 @@ export function overlayItemKey(item) {
 
 export function overlayItemLabel(item) {
   const rid = Number(item?.region_id ?? -1);
-  const segment = item?.source_segment_index;
+  // display_segment는 지금 영역 안에서의 조각 순번이다(조각이 하나뿐이면 null).
+  // 번역 당시 조각 번호(source_segment_index)는 영역을 나눈 뒤에는 맞지 않아 "R7-2"처럼 보였다.
+  const segment = item && "display_segment" in item ? item.display_segment : item?.source_segment_index;
   return segment ? `R${rid}-${segment}` : `R${rid}`;
 }
 
@@ -380,7 +388,12 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
   function pushItem(key, layout, cluster = null, baseRegion = null) {
     const rawKey = String(key);
     const segmentCluster = cluster || bySegmentKey.get(rawKey) || null;
-    const ref = baseRegion?.region_ref || layoutRef(rawKey, layout) || clusterRef(segmentCluster);
+    // 번역 조각은 그 조각이 실제로 붙은 현재 영역(resolved_region_ref)을 먼저 쓴다. 번역 번호로 찾는 layoutRef는
+    // 영역을 나눈 뒤 다른 영역을 가리킬 수 있다(사망플래그 2권 22p: 옛 R5의 2번 조각 「칫」이 지금 R7인데 R5에도 생김).
+    const ref = baseRegion?.region_ref
+      || (layout ? layoutRef(rawKey, layout) : null)
+      || clusterRef(segmentCluster)
+      || layoutRef(rawKey, layout);
     if (!ref) return;
     const segment = layout?.source_segment_index ?? segmentCluster?.source_segment_index ?? null;
     const overlayKey = overlayRefKey(ref, segment);
@@ -447,6 +460,16 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     if (region?.region_ref && !segmentedRefs.has(region.region_ref)) pushItem(String(regionId(region)), null, null, region);
   });
 
+  // 라벨용 조각 순번: 지금 같은 영역에 조각이 둘 이상일 때만 1, 2, …를 붙인다.
+  const itemsByRegion = new Map();
+  items.forEach((item) => {
+    const key = String(item.region_id);
+    itemsByRegion.set(key, [...(itemsByRegion.get(key) || []), item]);
+  });
+  itemsByRegion.forEach((group) => {
+    const ordered = [...group].sort((a, b) => Number(a.source_segment_index || 0) - Number(b.source_segment_index || 0));
+    ordered.forEach((item, index) => { item.display_segment = ordered.length > 1 ? index + 1 : null; });
+  });
   return items.sort((a, b) => {
     const ra = Number(a.region_id ?? 0);
     const rb = Number(b.region_id ?? 0);

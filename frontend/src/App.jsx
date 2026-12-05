@@ -30,6 +30,7 @@ import {
   imageGroups,
   tgId,
   OVERLAY_MIN_RECT_SIZE,
+  isOverlayItemHidden,
   WORKFLOW_TABS,
   FONT_STYLES,
   FONT_STYLE_IDS,
@@ -890,6 +891,16 @@ export default function App() {
     return true;
   }
 
+  // 박스 삭제: 고른 박스를 렌더에서 뺀다(빈 text_override). 고른 박스가 모두 삭제 상태면 번역문으로 되살린다.
+  function toggleOverlayItemsHidden() {
+    if (!groupKeys.length) return false;
+    const hide = !groupKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
+    updateOverlayRegions(groupKeys, { text_override: hide ? "" : undefined });
+    const label = groupKeys.length > 1 ? `${groupKeys.length}개 박스` : overlayKeyLabel(groupKeys[0]);
+    setStatus(hide ? `${label} 삭제 (다시 누르거나 Ctrl+Z로 되살리기)` : `${label} 되살림`);
+    return true;
+  }
+
   function selectGuidanceRegion(region, index, total) {
     setSelectedTg(null);
     setSelectedGuidanceRegionId(regionId(region));
@@ -1454,6 +1465,11 @@ export default function App() {
       setActiveTab(tab);
       setStatus(`Tab ${WORKFLOW_TABS.find(([id]) => id === tab)?.[1] || tab}`);
     },
+    "tab.toggle": () => {
+      const tab = activeTab === "guidance" ? "overlay" : "guidance";
+      setActiveTab(tab);
+      setStatus(`Tab ${WORKFLOW_TABS.find(([id]) => id === tab)?.[1] || tab}`);
+    },
     "drawer.jobs": () => {
       setJobsDrawerOpen((open) => !open);
     },
@@ -1508,6 +1524,7 @@ export default function App() {
       const rid = selectedRegionRefValue();
       return rid ? resetOverlayRegionLayout(rid) : false;
     },
+    "overlay.hide": () => toggleOverlayItemsHidden(),
     "overlay.nudge": (event, step) => {
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.code];
       if (!dir) return false;
@@ -2658,6 +2675,20 @@ export default function App() {
   }
 
   // 글자 크기 조절. 텍스트 편집 영역 아래에 두며, 여러 박스를 골랐으면 모두에 적용된다.
+  function renderHideButton() {
+    const allHidden = groupKeys.length > 0 && groupKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
+    return (
+      <button
+        type="button"
+        className="overlay-hide-button"
+        onClick={toggleOverlayItemsHidden}
+        title={allHidden
+          ? `삭제한 박스에 번역문을 다시 그립니다 (${shortcutById("overlay.hide")})`
+          : `중복으로 잡힌 박스처럼 필요 없는 박스를 최종 이미지에서 뺍니다. 박스는 흐린 점선으로 남아 다시 살릴 수 있습니다 (${shortcutById("overlay.hide")})`}
+      >{allHidden ? "박스 되살리기" : "박스 삭제"}</button>
+    );
+  }
+
   function renderFontSizeControl() {
     const value = isGroupSelection ? groupFontSize : selectedFontSize;
     return (
@@ -3709,6 +3740,7 @@ export default function App() {
                       >{label}</button>
                     ))}
                   </div>
+                  {renderHideButton()}
                   <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
                 </div>
               ) : selectedRegion ? (
@@ -3723,6 +3755,7 @@ export default function App() {
                       title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${selectedFontSize}px로 맞춥니다 (Ctrl+Z로 되돌리기)`}
                     >전체 맞춤</button>
                   ) : null}
+                  {renderHideButton()}
                 </div>
               ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
             </div>

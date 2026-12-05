@@ -43,6 +43,7 @@ export const KEYMAP = [
   { id: "tab.guidance", context: "global", group: "탭·페이지", label: "영역 분석 탭", kind: "key", keys: [["Alt", "1"]], match: { code: DIGIT_CODES(1), alt: true }, action: "tab", arg: "guidance" },
   { id: "tab.overlay", context: "global", group: "탭·페이지", label: "글자 입히기 탭", kind: "key", keys: [["Alt", "2"]], match: { code: DIGIT_CODES(2), alt: true }, action: "tab", arg: "overlay" },
   { id: "tab.export", context: "global", group: "탭·페이지", label: "내보내기 탭", kind: "key", keys: [["Alt", "3"]], match: { code: DIGIT_CODES(3), alt: true }, action: "tab", arg: "export" },
+  { id: "tab.toggle", context: "global", group: "탭·페이지", label: "영역 분석 ↔ 글자 입히기 오가기 (내보내기 탭에서는 영역 분석으로)", kind: "key", keys: [["`"]], match: { code: "Backquote" }, action: "tab.toggle" },
   { id: "drawer.jobs", context: "global", group: "탭·페이지", label: "번역·작업 드로어 열기/닫기", kind: "key", keys: [["Alt", "4"]], match: { code: DIGIT_CODES(4), alt: true }, action: "drawer.jobs" },
   { id: "page.prev", context: "global", group: "탭·페이지", label: "이전 페이지", kind: "key", keys: [["PgUp"], ["Alt", "←"]], match: [{ code: "PageUp" }, { code: "ArrowLeft", alt: true }], action: "page.prev" },
   { id: "page.prev.arrow", context: "global", group: "탭·페이지", label: "이전 페이지 (선택한 region·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["←"]], match: { code: "ArrowLeft" }, action: "page.prev" },
@@ -99,6 +100,7 @@ export const KEYMAP = [
   { id: "overlay.dialogue.ask", context: "overlay", group: "편집", label: "대사를 질문으로 표시 (다시 누르면 해제)", kind: "key", when: ["regionSelected"], keys: [["Q"]], match: { code: "KeyQ" }, action: "overlay.dialogue.ask" },
   { id: "overlay.openEditor", context: "overlay", group: "편집", label: "선택한 region의 글 편집 시작", kind: "key", when: ["regionSelected"], keys: [["Enter"]], match: { code: ["Enter", "NumpadEnter"] }, action: "overlay.openEditor" },
   { id: "overlay.delete", context: "overlay", group: "편집", label: "선택한 지우개 영역 삭제. 없으면 선택 region의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)", kind: "key", keys: [["Delete"], ["Backspace"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
+  { id: "overlay.hide", context: "overlay", group: "편집", label: "선택한 박스 삭제: 최종 이미지에서 뺌 (중복 박스 정리용, 다시 누르면 되살림)", kind: "key", when: ["regionSelected"], keys: [["Shift", "Delete"], ["Shift", "Backspace"]], match: { code: ["Delete", "Backspace"], shift: true }, action: "overlay.hide" },
   { id: "overlay.rotateSnap", context: "overlay", group: "편집", label: "회전 핸들 드래그 중 15° 단위로 맞춤", kind: "pointer", keys: [["Shift", "회전 드래그"]] },
   { id: "overlay.editor.dblclick", context: "overlay", group: "편집", label: "region 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)", kind: "pointer", keys: [["region 더블클릭"]] },
 

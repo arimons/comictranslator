@@ -4,6 +4,8 @@ import Konva from "konva";
 import {
   OVERLAY_HANDLE_NAMES,
   OVERLAY_MIN_RECT_SIZE,
+  HIDDEN_BOX_COLOR,
+  isOverlayItemHidden,
   overlayItemKey,
   overlayItemLabel,
   overlayControlItems,
@@ -24,6 +26,7 @@ import {
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
+import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 
 // 툴바 아이콘: 정렬 줄 모양 / 가로·세로쓰기 / 글자·외곽선 "A"
@@ -389,41 +392,6 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const x2 = Math.max(start.x, end.x);
     const y2 = Math.max(start.y, end.y);
     return [x1, y1, x2 - x1, y2 - y1];
-  }
-
-  function clampRect(rect, img) {
-    const x1 = Math.max(0, Math.min(img.width, rect[0]));
-    const y1 = Math.max(0, Math.min(img.height, rect[1]));
-    const x2 = Math.max(0, Math.min(img.width, rect[0] + rect[2]));
-    const y2 = Math.max(0, Math.min(img.height, rect[1] + rect[3]));
-    const left = Math.round(Math.min(x1, x2));
-    const top = Math.round(Math.min(y1, y2));
-    return [
-      left,
-      top,
-      Math.round(Math.abs(x2 - x1)),
-      Math.round(Math.abs(y2 - y1)),
-    ];
-  }
-
-  function clampMovedRect(rect, img) {
-    const w = Math.min(Math.max(0, rect[2]), img.width);
-    const h = Math.min(Math.max(0, rect[3]), img.height);
-    const x = Math.min(Math.max(0, rect[0]), Math.max(0, img.width - w));
-    const y = Math.min(Math.max(0, rect[1]), Math.max(0, img.height - h));
-    return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
-  }
-
-  function clampEditableRect(rect, img, fallbackRect = null) {
-    if (!rect || !img) return null;
-    const normalized = clampRect(rect, img);
-    if (normalized[2] >= OVERLAY_MIN_RECT_SIZE && normalized[3] >= OVERLAY_MIN_RECT_SIZE) return normalized;
-    if (fallbackRect && fallbackRect[2] >= OVERLAY_MIN_RECT_SIZE && fallbackRect[3] >= OVERLAY_MIN_RECT_SIZE) {
-      return clampMovedRect(fallbackRect, img);
-    }
-    const w = Math.min(Math.max(OVERLAY_MIN_RECT_SIZE, normalized[2]), img.width);
-    const h = Math.min(Math.max(OVERLAY_MIN_RECT_SIZE, normalized[3]), img.height);
-    return clampMovedRect([normalized[0], normalized[1], w, h], img);
   }
 
   function selectedSafeRect() {
@@ -1158,6 +1126,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         ? (override.safe_text_rect || region.safe_text_rect || regionRect)
         : (override.safe_text_rect || region.safe_text_rect || region.bubble_rect || region.unboxed_rect || region.source_rect);
       const rotationDeg = Number(override.rotation_deg || 0) || 0;
+      // 빈 글(text_override "")은 렌더에서 빠지는 삭제한 박스다. 다시 살릴 수 있게 흐린 점선으로 남긴다.
+      const hidden = isOverlayItemHidden(override);
       const editableSafeRect = safeRect && (safeRect[2] < OVERLAY_MIN_RECT_SIZE || safeRect[3] < OVERLAY_MIN_RECT_SIZE)
         ? (region.safe_text_rect || regionRect || safeRect)
         : safeRect;
@@ -1203,10 +1173,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         }
         const safeBorder = new Konva.Rect({
           ...toStageRotatedRect(editableSafeRect, rotationDeg),
-          stroke: selected ? "#ef4444" : regionColor,
+          stroke: selected ? "#ef4444" : hidden ? HIDDEN_BOX_COLOR : regionColor,
           strokeWidth: selected ? 2 : processingBasis === TEXT_BASED ? 1.8 : 1.1,
-          opacity: selected ? 0.95 : processingBasis === TEXT_BASED ? 0.82 : 0.50,
-          dash: processingBasis === TEXT_BASED ? [] : [5, 4],
+          opacity: selected ? 0.95 : hidden ? 0.45 : processingBasis === TEXT_BASED ? 0.82 : 0.50,
+          dash: hidden ? [2, 4] : processingBasis === TEXT_BASED ? [] : [5, 4],
           hitStrokeWidth: selected ? 18 : 14,
           draggable: false,
         });
@@ -1271,11 +1241,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const lx = labelStageRect.x;
         const ly = labelStageRect.y;
         const shownFontSize = Number(override.font_size) || overlayItemFontSize(region) || 0;
-        const tagText = shownFontSize ? `${labelText} · ${shownFontSize}px` : labelText;
+        const tagText = hidden
+          ? `${labelText} · 삭제됨`
+          : (shownFontSize ? `${labelText} · ${shownFontSize}px` : labelText);
         // 오버레이에는 R 번호와 현재 글자 크기만 간결히 둔다. 처리 기준 배지는 다른 박스 선택을 가려서 뺀다.
         const label = new Konva.Label({ x: lx, y: Math.max(0, ly - 18), listening: false });
         label.opacity(selected ? 0.96 : 0.78);
-        label.add(new Konva.Tag({ fill: selected ? "#ef4444" : regionColor, cornerRadius: 3 }));
+        label.add(new Konva.Tag({ fill: selected ? "#ef4444" : hidden ? HIDDEN_BOX_COLOR : regionColor, cornerRadius: 3 }));
         label.add(new Konva.Text({ text: tagText, fill: "white", padding: 3, fontSize: 11, fontStyle: "bold" }));
         layer.add(label);
       }
@@ -1416,7 +1388,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (rect && drag.imageSize) {
         rect = drag.mode === "move"
           ? clampMovedRect(rect, drag.imageSize)
-          : clampEditableRect(rect, drag.imageSize, drag.startRect);
+          : clampEditableRect(rect, drag.imageSize, drag.startRect, drag.mode === "resize" ? drag.handle : null);
       }
       return rect;
     };
