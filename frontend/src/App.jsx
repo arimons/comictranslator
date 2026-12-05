@@ -151,7 +151,8 @@ export default function App() {
   const [dotsDoneCount, setDotsDoneCount] = useState(0);
   const [dotsUndoneCount, setDotsUndoneCount] = useState(0);
   const [sfxApplyPrompt, setSfxApplyPrompt] = useState(null);
-  useEffect(() => { dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); setDotsUndoneCount(0); setSfxApplyPrompt(null); }, [selectedId]);
+  // 페이지를 넘기면 영역 편집 도구는 무조건 선택(V)으로 돌린다. 주변 채우기(P)·지우기 보정이 켜진 채 다음 페이지로 가지 않게 한다.
+  useEffect(() => { dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); setDotsUndoneCount(0); setSfxApplyPrompt(null); setTool("select"); }, [selectedId]);
   const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
   // 단일/선택 작업 실시간 진행 팝업(Schedule-Manager 회의록 진행 창 패턴). 닫아도 작업은 서버에서 계속된다.
   const [taskProgress, setTaskProgress] = useState(null);
