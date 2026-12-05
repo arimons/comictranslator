@@ -1990,6 +1990,45 @@ def _split_child_reading_key(sub: Dict[str, Any]) -> Tuple[float, float]:
     return (-cx, cy)
 
 
+# 글자 없는 분할 조각의 최소 두께. 내접원 지름이 같은 부모 글자 1자 크기보다 작으면
+# 글이 들어갈 수 없는 가장자리 띠로 보고 영역으로 만들지 않는다.
+# 2026-12-05 저장 프로젝트 250개 조사: 이 비율 1.0 미만은 모두 띠였고,
+# 글자 검출이 빠진 진짜 작은 말풍선(「?」「…く」「んー」)은 2.3 이상이었다.
+SPLIT_TEXTLESS_MIN_THICKNESS_CHARS = 1.0
+
+
+def _text_group_char_size(clusters_by_id: Dict[int, Dict[str, Any]], anchor_ids: List[int]) -> Optional[float]:
+    """글자 묶음 줄 bbox의 짧은 변 중앙값(세로쓰기는 글자 폭, 가로쓰기는 글자 높이)."""
+    sizes: List[int] = []
+    for aid in anchor_ids:
+        for line in (clusters_by_id.get(aid) or {}).get("lines") or []:
+            bbox = line.get("bbox") if isinstance(line, dict) else None
+            if bbox and len(bbox) >= 4 and min(bbox[2], bbox[3]) > 0:
+                sizes.append(int(min(bbox[2], bbox[3])))
+    if not sizes:
+        return None
+    return float(np.median(sizes))
+
+
+def _mask_inscribed_diameter(mask: np.ndarray) -> float:
+    """mask 안에 들어가는 가장 큰 원의 지름(px). 조각의 실제 두께로 쓴다."""
+    bbox = cv2.boundingRect((mask > 0).astype(np.uint8))
+    x, y, w, h = bbox
+    if w <= 0 or h <= 0:
+        return 0.0
+    crop = np.pad((mask[y:y + h, x:x + w] > 0).astype(np.uint8), 1)
+    return 2.0 * float(cv2.distanceTransform(crop, cv2.DIST_L2, 5).max())
+
+
+def _is_textless_split_sliver(sub: Dict[str, Any], char_size: Optional[float]) -> bool:
+    if sub.get("anchor_ids") or not char_size:
+        return False
+    sub_mask = sub.get("sub_mask")
+    if sub_mask is None:
+        return False
+    return _mask_inscribed_diameter(sub_mask) < char_size * SPLIT_TEXTLESS_MIN_THICKNESS_CHARS
+
+
 def _expanded_split_ocr_rect(
     child_rect: List[int],
     parent_rect: List[int],
@@ -3548,8 +3587,16 @@ def _split_and_crop_regions(
                 if split_result is not None:
                     parent_rect = [int(v) for v in region["bubble_rect"]]
                     appended_split_child = False
-                    for sub_index, sub in enumerate(sorted(split_result, key=_split_child_reading_key)):
+                    char_size = _text_group_char_size(clusters_by_id, anchor_ids)
+                    ordered_children = sorted(split_result, key=_split_child_reading_key)
+                    sliver_flags = [_is_textless_split_sliver(sub, char_size) for sub in ordered_children]
+                    if any(sliver_flags):
+                        region["quality_flags"].append(f"split_textless_sliver_dropped={sum(sliver_flags)}")
+                    # split_order는 띠를 뺀 뒤에도 원래 번호를 유지해 기존 /sN 참조가 밀리지 않게 한다.
+                    for sub_index, sub in enumerate(ordered_children):
                         if region.get("method") == "edge_barrier_rescue" and not sub.get("anchor_ids"):
+                            continue
+                        if sliver_flags[sub_index]:
                             continue
                         child_rect = [int(v) for v in sub.get("bubble_rect", sub.get("flood_rect"))]
                         sx, sy, sw, sh = child_rect
