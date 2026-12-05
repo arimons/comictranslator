@@ -378,6 +378,9 @@ export default function App() {
   // 페이지 전환 직후 요약만 있을 때와 상세가 도착했을 때를 구분해, 상세 도착 시 편집 상태를 다시 초기화한다.
   const guidanceDirty = Boolean(selected?.detail_loaded && !guidanceEquals(guidance, defaultGuidance(selected)));
   const selectedDetailKey = selected ? `${selectedKey}|${selected.detail_loaded ? "detail" : "summary"}` : "";
+  // 이벤트 처리기(캔버스 마우스 처리 등)는 처음 등록될 때의 렌더 값을 들고 있을 수 있다. 현재 페이지는 항상 이 ref로 읽는다.
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const effectiveOcrModel = ocrModels.some((model) => model.id === ocrModel) ? ocrModel : ocrDefaultModel;
   // 이미지 작업(글자 지우기·통번역 재생성)은 OCR·번역 모델의 제공자를 따라간다
   const ocrProvider = ocrModels.find((model) => model.id === effectiveOcrModel)?.provider || "openai";
@@ -831,7 +834,9 @@ export default function App() {
     setOverlayGuidance((current) => {
       const requested = typeof nextGuidance === "function" ? nextGuidance(current || { regions: {} }) : nextGuidance;
       // 영역을 처음 고칠 때 그때의 렌더 글자 크기·줄을 함께 고정한다(이후 자동 재배치 없음).
-      const resolved = normalizeOverlayGuidance(pinAutoLayoutOnFirstEdit(current || { regions: {} }, requested, selected));
+      // 이 함수는 오래된 렌더의 처리기에서도 불리므로 페이지를 closure의 selected가 아니라 ref에서 읽는다.
+      // closure 값을 쓰면 다른 페이지의 같은 키(tg:5 등) 글·크기가 이 페이지에 고정된다(사망플래그 2권 00062).
+      const resolved = normalizeOverlayGuidance(pinAutoLayoutOnFirstEdit(current || { regions: {} }, requested, selectedRef.current));
       if (guidanceEquals(current || {}, resolved || {})) return current;
       recordOverlayHistory(current, options?.historyKey);
       bumpOverlayEditVersion();
