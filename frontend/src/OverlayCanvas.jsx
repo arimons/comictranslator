@@ -1148,7 +1148,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       }));
     });
 
-    overlayControlItems(imageRef.current, overlayRef.current).forEach((region) => {
+    // 고른 박스(외곽선·핸들·라벨)를 맨 위에 그린다. 함께 고른 박스는 그 아래, 나머지는 맨 아래.
+    const drawRank = (region) => {
+      const key = overlayItemKey(region);
+      if (key === String(selectedRegionRef.current)) return 2;
+      return extraSelectedRef.current.includes(key) ? 1 : 0;
+    };
+    const drawItems = overlayControlItems(imageRef.current, overlayRef.current)
+      .map((region, index) => ({ region, index, rank: drawRank(region) }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .map(({ region }) => region);
+    drawItems.forEach((region) => {
       const rid = overlayItemKey(region);
       const labelText = overlayItemLabel(region);
       const selected = rid === String(selectedRegionRef.current);
