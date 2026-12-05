@@ -14,6 +14,7 @@
 - Serif Bold: `NanumSquareRoundB.ttf`, 없을 때 본명조 Bold → RIDIBatang
 - 2026-12-04 변경: 일본 만화의 명조 서술체를 한글 명조(본명조)로 옮기면 획 대비가 강해 그림체와 어긋났습니다. 사용자 확인을 거쳐 Serif 계열 기본을 나눔스퀘어라운드로 바꿨습니다. Bold는 네이버 공식 웹폰트 배포처(아래 CSS가 가리키는 `NanumSquareRoundB.ttf`, 기존 R과 같은 출처)에서 받았습니다.
 - Handwritten: `NanumGiBbeumBarkEum.ttf`
+- 대체 글꼴(2026-12-05): 고른 글꼴에 없는 글자는 `Pretendard-Medium.otf`, 그다음 `NotoEmoji.ttf`(흑백 이모지, Google Fonts 배포본, OFL)로 그립니다. LLM 번역문에 섞여 오는 ♪ ♡ 💢 같은 기호가 빈칸으로 찍히지 않게 하려는 것입니다. 순서는 `render_text_overlay.py`의 `GLYPH_FALLBACK_FONT_PATHS`가 정본입니다. `Fonts/*`는 gitignore 대상이므로 이 파일은 `git add -f`로 올려야 다른 환경에 따라갑니다.
 - EFX (`serif_emphasis`, 호환 `sfx`/`efx`): `a트랙터.ttf`, 없을 때 Pretendard Black
 - Etc: 수동 지정 경로. UI의 최초 후보는 `NanumBarunpenB`.
 - 자동 분류의 내부 SemiBold: `Freesentation-6SemiBold.ttf` (수동 스타일 버튼 목록과 구분).

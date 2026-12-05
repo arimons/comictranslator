@@ -56,6 +56,15 @@ RENDER_VANISHED_GROUP_CLUSTERS = False
 # 기본 폰트 (normal dialogue)
 FONT_PATH = Path("Fonts/Freesentation-5Medium.ttf")
 
+# 고른 글꼴에 없는 글자(♪ ♡ 💢 등)를 그릴 대체 글꼴. 앞에서부터 그 글자가 있는 글꼴을 쓴다.
+_FONTS_DIR = Path(__file__).resolve().parent.parent / "Fonts"
+GLYPH_FALLBACK_FONT_PATHS = (
+    _FONTS_DIR / "Pretendard-Medium.otf",
+    _FONTS_DIR / "NotoEmoji.ttf",
+)
+# 어느 글꼴에도 없는 코드포인트. 이 글자들과 모양이 같으면 .notdef(두부)로 본다.
+_NOTDEF_PROBES = ("\u0378", "\U000F0000", "\uFFFF")
+
 # render_hint 별 폰트 매핑
 def _first_existing_font(*paths: str) -> Path:
     for path in paths:
@@ -1185,6 +1194,70 @@ def draw_synthetic_vertical_ellipsis(
         draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=fill)
 
 
+@lru_cache(maxsize=8192)
+def font_has_glyph(font_path: str, ch: str) -> bool:
+    """글꼴이 ch를 실제 모양으로 그리는지. 잉크가 없거나 .notdef와 같으면 없는 것으로 본다."""
+    if not ch or ch.isspace():
+        return True
+    font = cached_truetype_font(font_path, 48)
+
+    def signature(text: str) -> tuple:
+        mask = font.getmask(text)
+        return mask.size, bytes(mask)
+
+    sig = signature(ch)
+    if not any(sig[1]):
+        return False
+    return all(sig != signature(probe) for probe in _NOTDEF_PROBES)
+
+
+def glyph_font(font: ImageFont.FreeTypeFont, ch: str) -> ImageFont.FreeTypeFont:
+    """ch를 그릴 글꼴. 고른 글꼴에 없으면 같은 크기의 대체 글꼴을, 어디에도 없으면 고른 글꼴을 돌려준다."""
+    path = getattr(font, "path", None)
+    if not path or font_has_glyph(str(path), ch):
+        return font
+    size = int(getattr(font, "size", MIN_FIT_FONT_SIZE))
+    for fallback in GLYPH_FALLBACK_FONT_PATHS:
+        if fallback.exists() and font_has_glyph(str(fallback), ch):
+            return cached_truetype_font(str(fallback), size)
+    return font
+
+
+def needs_glyph_fallback(font: ImageFont.FreeTypeFont, text: str) -> bool:
+    return any(glyph_font(font, ch) is not font for ch in text)
+
+
+def glyph_baseline_shift(font: ImageFont.FreeTypeFont, glyph: ImageFont.FreeTypeFont) -> float:
+    """대체 글꼴 글자를 고른 글꼴과 같은 기준선에 놓기 위한 y 보정값."""
+    if glyph is font:
+        return 0.0
+    return float(font.getmetrics()[0] - glyph.getmetrics()[0])
+
+
+def fallback_text_box(
+    draw: ImageDraw.ImageDraw,
+    font: ImageFont.FreeTypeFont,
+    text: str,
+    stroke_width: int = 0,
+) -> tuple[float, float, float, float]:
+    """글자마다 글꼴을 골라 draw_tracked_text와 같은 방식으로 이어 그렸을 때의 bbox(자간 제외)."""
+    x = 0.0
+    left = top = float("inf")
+    right = bottom = float("-inf")
+    for ch in text:
+        glyph = glyph_font(font, ch)
+        shift = glyph_baseline_shift(font, glyph)
+        box = draw.textbbox((0, 0), ch, font=glyph, stroke_width=stroke_width)
+        left = min(left, x + box[0])
+        right = max(right, x + box[2])
+        top = min(top, box[1] + shift)
+        bottom = max(bottom, box[3] + shift)
+        x += draw.textbbox((0, 0), ch, font=glyph)[2]
+    if left == float("inf"):
+        return 0.0, 0.0, 0.0, 0.0
+    return left, top, right, bottom
+
+
 def font_cache_key(font: ImageFont.FreeTypeFont) -> tuple[str, int] | None:
     # variable weight를 적용한 폰트는 (path, size) 캐시로 재면 기본 weight로 측정되므로 캐시하지 않는다.
     if getattr(font, "_overlay_variation_weight", None) is not None:
@@ -1302,7 +1375,7 @@ def text_size(
         if decorative_width is not None:
             width = decorative_width
         return max(0, int(round(width))), max(heights, default=0)
-    box = font_text_bbox(draw, font, text)
+    box = fallback_text_box(draw, font, text) if needs_glyph_fallback(font, text) else font_text_bbox(draw, font, text)
     tracking = tracking_for_font(font)
     width = box[2] - box[0] + tracking * max(0, len(text) - 1)
     if decorative_width is not None:
@@ -1369,7 +1442,10 @@ def text_visual_y_bounds(
             tops.append(top)
             bottoms.append(bottom)
         return min(tops, default=0.0), max(bottoms, default=0.0)
-    box = font_text_bbox(draw, font, text, stroke_width=stroke_width)
+    if needs_glyph_fallback(font, text):
+        box = fallback_text_box(draw, font, text, stroke_width=stroke_width)
+    else:
+        box = font_text_bbox(draw, font, text, stroke_width=stroke_width)
     return float(box[1]), float(box[3])
 
 
@@ -1717,15 +1793,16 @@ def draw_tracked_text(
             )
             x += text_size(draw, font, ch, vertical_dot_run=vertical_dot_run)[0] + tracking
             continue
+        glyph = glyph_font(font, ch)
         draw.text(
-            (x, y),
+            (x, y + glyph_baseline_shift(font, glyph)),
             ch,
-            font=font,
+            font=glyph,
             fill=fill,
             stroke_width=stroke_width,
             stroke_fill=stroke_fill if stroke_fill is not None else fill,
         )
-        x += draw.textbbox((0, 0), ch, font=font)[2] + tracking
+        x += draw.textbbox((0, 0), ch, font=glyph)[2] + tracking
 
 
 _DECORATIVE_VERTICAL_LINE_CHARS = frozenset("|｜│┃║⏐∣❘❙❚︱丨")
