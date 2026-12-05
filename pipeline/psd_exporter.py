@@ -364,14 +364,7 @@ def _render_text_layer_rgba(
         ):
             continue
         is_unboxed = cluster.get("location") == "unboxed"
-        flags_str = " ".join(str(f) for f in (cluster.get("quality_flags") or []))
-        is_dark = (
-            cluster.get("source_method") == "dark_flood"
-            or "dark_flood_success" in flags_str
-            or "dark_background" in (cluster.get("quality_flags") or [])
-        )
-        stroke_w = rto.DARK_TEXT_STROKE_WIDTH if is_dark else rto.TEXT_STROKE_WIDTH
-        stroke_w = rto.overlay_override_stroke_width(override, stroke_w)
+        stroke_w = rto.overlay_override_stroke_width(override, rto.default_stroke_width(cluster, base_cleaned_bgr))
         rto.set_stroke_tracking(stroke_w)
         text_fill = rto.overlay_override_font_color(override, (0, 0, 0))
         stroke_fill = rto.overlay_override_stroke_color(override, (255, 255, 255))

@@ -116,7 +116,9 @@ SPLIT_PARENT_FONT_CAP_RATIO = 1.20
 # 외곽선 기본 두께: 밝은 배경은 1, 어두운 배경(검정 글자 + 흰 외곽선)은 2. 어두운 배경에서는 외곽선이 얇으면 글자가 묻혀
 # 두께 2가 알맞다. 2 이상이면 이웃 글자의 외곽선이 붙으므로 자간을 (두께 - 1)px 넓혀 보정한다(박스별로 바꿀 수 있다).
 TEXT_STROKE_WIDTH = 1
-DARK_TEXT_STROKE_WIDTH = 2
+DARK_TEXT_STROKE_WIDTH = 4
+# 글자 자리의 글자를 지운 배경 밝기(0-255 중앙값)가 이 값보다 낮으면 어두운 배경으로 보고 흰 외곽선을 DARK_TEXT_STROKE_WIDTH로 둔다.
+DARK_BACKGROUND_LUMA = 100
 
 
 @dataclass
@@ -541,6 +543,47 @@ def overlay_override_font_weight(override: dict | None) -> int | None:
     if override.get("font_style") != "etc":
         return None
     return normalized_font_weight_value(override.get("font_weight"))
+
+
+def cluster_has_dark_flags(cluster: dict) -> bool:
+    flags = cluster.get("quality_flags") or []
+    return (
+        cluster.get("source_method") == "dark_flood"
+        or "dark_flood_success" in " ".join(str(flag) for flag in flags)
+        or "dark_background" in flags
+    )
+
+
+def cluster_on_dark_background(cluster: dict, background: np.ndarray | None) -> bool:
+    """글자가 놓일 자리의 배경이 어두운지. 검출 단계 표시가 없어도 글자를 지운 배경(masked)의 원문 자리 밝기로 판단한다."""
+    if cluster_has_dark_flags(cluster):
+        return True
+    if background is None:
+        return False
+    rects = [
+        detail.get("bounding_rect")
+        for detail in cluster.get("matched_cluster_details") or []
+        if isinstance(detail, dict) and isinstance(detail.get("bounding_rect"), (list, tuple)) and len(detail["bounding_rect"]) >= 4
+    ] or [cluster.get("unboxed_rect") or cluster.get("bounding_rect")]
+    img_h, img_w = background.shape[:2]
+    values: list[np.ndarray] = []
+    for rect in rects:
+        if not isinstance(rect, (list, tuple)) or len(rect) < 4:
+            continue
+        x, y, w, h = [int(v) for v in rect[:4]]
+        x1, y1, x2, y2 = max(0, x), max(0, y), min(img_w, x + w), min(img_h, y + h)
+        if x2 > x1 and y2 > y1:
+            crop = background[y1:y2, x1:x2]
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+            values.append(gray.reshape(-1))
+    if not values:
+        return False
+    return float(np.median(np.concatenate(values))) < DARK_BACKGROUND_LUMA
+
+
+def default_stroke_width(cluster: dict, background: np.ndarray | None) -> int:
+    """수동 외곽선 두께가 없을 때의 기본값: 어두운 배경이면 굵은 흰 외곽선."""
+    return DARK_TEXT_STROKE_WIDTH if cluster_on_dark_background(cluster, background) else TEXT_STROKE_WIDTH
 
 
 def overlay_override_stroke_width(override: dict | None, default_width: int) -> int:
@@ -4504,7 +4547,7 @@ def prepare_page_layouts(
 
     for cluster in clusters:
         override = overlay_override_for_cluster(cluster, flood_info_by_anchor, overlay_overrides)
-        set_stroke_tracking(overlay_override_stroke_width(override, TEXT_STROKE_WIDTH))
+        set_stroke_tracking(overlay_override_stroke_width(override, default_stroke_width(cluster, image)))
         default_text = str(cluster.get("text_translated") or "").strip()
         has_text_override = isinstance(override.get("text_override"), str)
         if has_text_override:
@@ -4736,7 +4779,8 @@ def prepare_page_layouts(
             reference = _SPLIT_CAP_LAYOUT_CACHE.get(cap_key)
             if reference is None:
                 set_stroke_tracking(overlay_override_stroke_width(
-                    overlay_override_for_cluster(prepared[idx][0], flood_info_by_anchor, overlay_overrides), TEXT_STROKE_WIDTH))
+                    overlay_override_for_cluster(prepared[idx][0], flood_info_by_anchor, overlay_overrides),
+                    default_stroke_width(prepared[idx][0], image)))
                 reference = choose_layout(
                     draw, args["cap_text"], args["auto_bbox"], (img_w, img_h), args["font_path"],
                     is_unboxed=args["is_unboxed"], src_line_count=args["src_lc"], is_split_rect=args["is_split_rect"],
@@ -4762,7 +4806,7 @@ def prepare_page_layouts(
             if layout_i.font_size <= cap_fs:
                 continue
             set_stroke_tracking(overlay_override_stroke_width(
-                overlay_override_for_cluster(c_i, flood_info_by_anchor, overlay_overrides), TEXT_STROKE_WIDTH))
+                overlay_override_for_cluster(c_i, flood_info_by_anchor, overlay_overrides), default_stroke_width(c_i, image)))
             new_layout = choose_layout(
                 draw, text_i, bbox_i, (img_w, img_h), fp_i,
                 max_font_size=cap_fs,
@@ -5339,6 +5383,8 @@ def apply_text_overlay(
         ref_context["region_info_by_ref"] if ref_context is not None else None,
     )
 
+    # 어두운 배경 판단은 글자를 그리기 전 배경(복원·지우개 반영본)으로 한다.
+    background = image.copy()
     prepared = prepare_page_layouts(
         image,
         clusters,
@@ -5373,21 +5419,9 @@ def apply_text_overlay(
                 preserved_original_count += 1
             continue
         is_unboxed = cluster.get("location") == "unboxed"
-        _flags_str = " ".join(str(f) for f in (cluster.get("quality_flags") or []))
-        is_dark_flood = (
-            cluster.get("source_method") == "dark_flood"
-            or "dark_flood_success" in _flags_str
-        )
-        has_dark_background = "dark_background" in (cluster.get("quality_flags") or [])
-        if has_dark_background or is_dark_flood:
-            text_fill = (0, 0, 0)
-            text_stroke_width = DARK_TEXT_STROKE_WIDTH
-            text_stroke_fill = (255, 255, 255)
-        else:
-            text_fill = (0, 0, 0)
-            text_stroke_width = TEXT_STROKE_WIDTH
-            text_stroke_fill = (255, 255, 255)
-        text_stroke_width = overlay_override_stroke_width(override, text_stroke_width)
+        text_fill = (0, 0, 0)
+        text_stroke_fill = (255, 255, 255)
+        text_stroke_width = overlay_override_stroke_width(override, default_stroke_width(cluster, background))
         set_stroke_tracking(text_stroke_width)
         text_fill = overlay_override_font_color(override, text_fill)
         text_stroke_fill = overlay_override_stroke_color(override, text_stroke_fill)
