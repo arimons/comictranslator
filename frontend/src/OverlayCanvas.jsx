@@ -924,6 +924,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         top = TOOLBAR_VIEWPORT_MARGIN;
       }
     }
+    // 휴대폰 폭에서는 왼쪽 도구 칸이 없으므로 화면 폭을 다 쓴다
+    if (window.innerWidth <= 600) return { left: 6, width: window.innerWidth - 12, top: Math.round(top) };
     return { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64), top: Math.round(top) };
   }
 
@@ -1407,6 +1409,19 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const onDown = (event) => {
       if (isFloatingEditorEvent(event)) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
+      // 터치: 누르는 순간 선택이 바뀌어 draw()가 레이어 캔버스를 새로 만들면, 손가락을 댄 캔버스가 DOM에서 빠져
+      // touchend가 Konva에 오지 않는다(마우스와 달리 터치 이벤트는 처음 닿은 요소로만 간다). 그 요소에서 직접 받아 onUp을 부른다.
+      const rawTouch = event?.evt;
+      if (rawTouch?.type === "touchstart" && rawTouch.target instanceof Node) {
+        const target = rawTouch.target;
+        const finish = (endEvent) => {
+          target.removeEventListener("touchend", finish);
+          target.removeEventListener("touchcancel", finish);
+          if (endEvent.type === "touchend" && !target.isConnected) onUp(endEvent);
+        };
+        target.addEventListener("touchend", finish);
+        target.addEventListener("touchcancel", finish);
+      }
       const point = pointerToImage(stage);
       const img = imageObjRef.current;
       if (eraserActiveRef.current) {

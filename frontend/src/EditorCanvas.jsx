@@ -19,6 +19,11 @@ const MASK_CLICK_PX = 3;
 
 // 예전에는 수동 Edge 영역을 삭제해도 제외 기록만 남고 벽 box는 그대로 남았다. 그런 가이드를 열 때
 // 제외한 Edge 영역을 만든 벽 box(제외보다 먼저 그린 것)와 쓸모없어진 제외 기록을 함께 정리한다.
+// styles.css의 휴대폰 세로 배치(@media max-width: 600px)와 같은 기준
+function isPhoneWidth() {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(max-width: 600px)").matches);
+}
+
 function pruneDeletedEdgeBoxes(guidance) {
   const suppressed = guidance?.suppressed_regions || [];
   const walls = guidance?.virtual_walls || [];
@@ -122,8 +127,11 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       getImage: () => imageObjRef.current,
       getKey: () => imageKey(),
       fitPadding: 0.98,
-      alignLeft: 70, // 왼쪽 도구 모음(12+46px) 바로 옆
-      reserveRight: 324, // 선택 정보 패널(300px)이 이미지를 가리지 않게 비워 둔다
+      // 휴대폰 폭에서는 도구 모음이 캔버스 아래로, 영역 패널이 화면 아래로 가므로 왼쪽 자리와 오른쪽 패널 자리를 비우지 않는다.
+      // 오른쪽 여백은 이미지 밖에 붙는 R·TG 표시 자리로 남긴다.
+      alignLeft: () => (isPhoneWidth() ? 6 : 70), // 왼쪽 도구 모음(12+46px) 바로 옆
+      rightMargin: () => (isPhoneWidth() ? 48 : 70),
+      reserveRight: () => (isPhoneWidth() ? 0 : 324), // 선택 정보 패널(300px)이 이미지를 가리지 않게 비워 둔다
       redraw: () => redraw(),
       onStatus: (text) => setStatusRef.current?.(text),
       isPanTool: () => toolRef.current === "hand",

@@ -57,14 +57,27 @@ function wheelDeltaPixels(event, host) {
 //   getKey(): 페이지 key. 바뀌면 보기를 맞춤으로 되돌린다.
 //   fitPadding: 맞춤 배율에 곱하는 여유 (0.98 등)
 //   alignLeft: 숫자(px)면 가운데 대신 왼쪽에서 그만큼 띄워 붙인다. 오른쪽 빈 공간을 패널 자리로 쓴다.
+//   rightMargin: alignLeft를 쓸 때 맞춤 배율 계산에서 오른쪽에 비울 폭(px). 없으면 alignLeft와 같다.
 //   reserveRight: 맞춤 배율을 정할 때 오른쪽에 비워 둘 폭(px). 그만큼 이미지가 많이 작아지면 무시한다.
 //   redraw(): 보기가 바뀌면 호출
 //   onStatus(text): 상태 표시
 //   isPanTool(): Hand 도구 여부
 export function createViewport(options) {
   const fitPadding = options.fitPadding ?? 0.98;
-  const alignLeft = Number.isFinite(options.alignLeft) ? options.alignLeft : null;
-  const reserveRight = Number.isFinite(options.reserveRight) ? options.reserveRight : 0;
+  // alignLeft·reserveRight·rightMargin은 숫자나 함수(화면 폭에 따라 바뀌는 값)로 받는다. 맞춤을 계산할 때마다 읽는다.
+  const optionNumber = (value) => {
+    const resolved = typeof value === "function" ? value() : value;
+    return Number.isFinite(resolved) ? resolved : null;
+  };
+  let alignLeft = null;
+  let reserveRight = 0;
+  let rightMargin = 0;
+  function readLayoutOptions() {
+    alignLeft = optionNumber(options.alignLeft);
+    reserveRight = optionNumber(options.reserveRight) ?? 0;
+    rightMargin = optionNumber(options.rightMargin) ?? alignLeft ?? 0;
+  }
+  readLayoutOptions();
   let view = { key: "", mode: "fit", scale: 1, x: 0, y: 0, hostWidth: 0, hostHeight: 0 };
   let pan = null;
   let detach = null;
@@ -80,8 +93,9 @@ export function createViewport(options) {
   }
 
   function fitTransform(width, height, img) {
+    readLayoutOptions();
     const scaleFor = (usableWidth) => Math.min(Math.max(1, usableWidth) / img.width, height / img.height) * fitPadding;
-    let scale = scaleFor(alignLeft != null ? width - alignLeft * 2 : width);
+    let scale = scaleFor(alignLeft != null ? width - alignLeft - rightMargin : width);
     // 오른쪽 패널 자리를 비워도 이미지가 15% 넘게 작아지지 않을 때만 비운다
     if (alignLeft != null && reserveRight) {
       const reserved = scaleFor(width - alignLeft - reserveRight);

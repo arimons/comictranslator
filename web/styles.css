@@ -4120,6 +4120,17 @@ button:disabled .paid-tag { opacity: .55; }
   .overlay-grid.secondary-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .overlay-grid > .overlay-final-card { display: none; }
   .app.workspace-mode .tools.open { max-height: 42dvh; overflow: auto; border-left: 0; border-top: 1px solid var(--line); }
+  /* 글자 입히기: 캔버스가 첫 화면을 채우고, 작업·폰트 패널은 아래로 스크롤해야 보인다. 영역 수정은 박스를 눌러 뜨는 팝업으로 한다.
+     패널 머리줄(작업)만 화면 아래에 살짝 보여 그 줄을 끌어 스크롤할 수 있게 한다. */
+  .app.workspace-mode.overlay-mode,
+  .app.workspace-mode.overlay-mode:not(.tools-collapsed),
+  .app.workspace-mode.overlay-mode.tools-collapsed {
+    height: auto; min-height: 100dvh; overflow: visible;
+    grid-template-rows: auto calc(100dvh - var(--mobile-topbar-h, 126px) - 52px) auto;
+  }
+  .app.workspace-mode.overlay-mode .workspace-global-topbar { position: sticky; top: 0; z-index: 20; }
+  .app.workspace-mode.overlay-mode .tools.open { max-height: none; overflow: visible; }
+  .overlay-canvas-wrap { padding-left: 0; }
   .app.workspace-mode.tools-collapsed .tools { max-height: 48px; overflow: hidden; border-left: 0; border-top: 1px solid var(--line); }
 
   /* 내보내기: 진행 현황과 미리보기를 위아래로 */

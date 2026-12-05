@@ -35,8 +35,20 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
   const okCount = rows.filter((row) => row.status === "ok").length;
   const askCount = rows.filter((row) => row.status === "ask").length;
 
+  // 선택한 대사를 목록 안에서만 보이게 한다. scrollIntoView는 페이지까지 굴려서,
+  // 휴대폰 화면(패널이 캔버스 아래에 있음)에서는 박스를 누르는 순간 캔버스가 밀려 올라간다.
   useEffect(() => {
-    activeRef.current?.scrollIntoView?.({ block: "nearest" });
+    const row = activeRef.current;
+    if (!row) return;
+    for (let box = row.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+      const overflowY = getComputedStyle(box).overflowY;
+      if ((overflowY !== "auto" && overflowY !== "scroll") || box.scrollHeight <= box.clientHeight) continue;
+      const rowRect = row.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      if (rowRect.top < boxRect.top) box.scrollTop -= boxRect.top - rowRect.top;
+      else if (rowRect.bottom > boxRect.bottom) box.scrollTop += rowRect.bottom - boxRect.bottom;
+      return;
+    }
   }, [selectedKey]);
 
   return (
