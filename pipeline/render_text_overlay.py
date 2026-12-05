@@ -21,6 +21,7 @@ try:
     from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
     from pipeline.background_restore import apply_restore_patches
     from pipeline.bubble_text_filters import is_symbol_only_text
+    from pipeline.region_types import TEXT_BASED, region_processing_basis
     from pipeline.source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
@@ -36,6 +37,7 @@ except ImportError:
     from ai_erase_region import collect_ai_erase_allowed_rects
     from background_restore import apply_restore_patches
     from bubble_text_filters import is_symbol_only_text
+    from region_types import TEXT_BASED, region_processing_basis
     from source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
@@ -4735,6 +4737,91 @@ def restore_original_pixels(
     return image
 
 
+# 삭제한 박스를 원본으로 되돌릴 때 원문 글자 bbox에 더하는 여백(px). 마스킹이 글자 둘레를 조금 더 지운 만큼이다.
+DELETED_BOX_RESTORE_PAD = 10
+
+
+def overlay_override_restores_original(override: dict | None) -> bool:
+    """글자 입히기에서 '박스 삭제'한 조각: 번역문을 그리지 않고 그 자리를 원본으로 되돌린다."""
+    return isinstance(override, dict) and override.get("restore_original") is True
+
+
+def _union_rect(rects: list[list[int]]) -> list[int] | None:
+    rects = [[int(v) for v in r[:4]] for r in rects if isinstance(r, (list, tuple)) and len(r) >= 4]
+    if not rects:
+        return None
+    x1 = min(r[0] for r in rects)
+    y1 = min(r[1] for r in rects)
+    x2 = max(r[0] + r[2] for r in rects)
+    y2 = max(r[1] + r[3] for r in rects)
+    return [x1, y1, x2 - x1, y2 - y1]
+
+
+def _clip_rect(rect: list[int], bounds: list[int]) -> list[int] | None:
+    x1, y1 = max(rect[0], bounds[0]), max(rect[1], bounds[1])
+    x2 = min(rect[0] + rect[2], bounds[0] + bounds[2])
+    y2 = min(rect[1] + rect[3], bounds[1] + bounds[3])
+    return [x1, y1, x2 - x1, y2 - y1] if x2 > x1 and y2 > y1 else None
+
+
+def deleted_box_restore_rect(cluster: dict, region: dict | None, shares_region: bool) -> list[int] | None:
+    """삭제한 박스를 원본으로 되돌릴 사각형.
+
+    기준은 이 조각의 원문 글자 bbox(+여백)다. 같은 영역의 다른 조각 원문까지 되살리지 않게 영역 전체는 쓰지 않는다.
+    영역에 이 조각 하나뿐인 텍스트 기반 영역은 LaMa로 지운 범위(erase/unboxed rect) 전체를 되돌린다.
+    경계 기반 영역은 말풍선 사각형 밖으로 넘지 않게 자른다.
+    """
+    text_rect = _union_rect([
+        detail.get("bounding_rect")
+        for detail in cluster.get("matched_cluster_details") or []
+        if isinstance(detail, dict)
+    ])
+    if text_rect is not None:
+        pad = DELETED_BOX_RESTORE_PAD
+        text_rect = [text_rect[0] - pad, text_rect[1] - pad, text_rect[2] + pad * 2, text_rect[3] + pad * 2]
+    if region is None:
+        return text_rect
+    erase_rect = region.get("erase_rect") or region.get("unboxed_rect")
+    if region_processing_basis(region) == TEXT_BASED:
+        if not shares_region and erase_rect:
+            return _union_rect([r for r in (text_rect, erase_rect) if r])
+        return text_rect
+    bubble_rect = region.get("bubble_rect")
+    if text_rect is None:
+        return None if shares_region else bubble_rect
+    return _clip_rect(text_rect, bubble_rect) if bubble_rect else text_rect
+
+
+def restore_deleted_overlay_boxes(
+    image: np.ndarray,
+    original: np.ndarray | None,
+    clusters: list[dict],
+    flood_info_by_anchor: dict[int, dict],
+    overlay_guidance: dict | None,
+    region_info_by_ref: dict[str, dict] | None,
+) -> int:
+    """'박스 삭제'한 조각 자리를 원본 픽셀로 되돌린다. 글자를 그리기 전에 실행해 다른 박스의 글자를 덮지 않는다."""
+    if original is None:
+        return 0
+    overrides = overlay_region_overrides(overlay_guidance or {})
+    ref_counts: dict[str, int] = {}
+    for cluster in clusters:
+        ref = cluster.get("overlay_ref")
+        if ref:
+            ref_counts[ref] = ref_counts.get(ref, 0) + 1
+    restored = 0
+    for cluster in clusters:
+        if not overlay_override_restores_original(overlay_override_for_cluster(cluster, flood_info_by_anchor, overrides)):
+            continue
+        ref = cluster.get("overlay_ref")
+        region = (region_info_by_ref or {}).get(ref) if ref else None
+        rect = deleted_box_restore_rect(cluster, region, ref_counts.get(ref, 0) > 1)
+        if rect:
+            restore_original_pixels(image, original, rect)
+            restored += 1
+    return restored
+
+
 def restore_untranslated_regions(
     image: np.ndarray,
     original: np.ndarray | None,
@@ -5179,6 +5266,14 @@ def apply_text_overlay(
         manual_text_keys=overlay_manual_text_keys(overlay_guidance),
     )
     applied_eraser_count = apply_overlay_eraser_rects(image, overlay_eraser_rects(overlay_guidance))
+    restored_deleted = restore_deleted_overlay_boxes(
+        image,
+        original_image,
+        clusters,
+        flood_info,
+        overlay_guidance,
+        ref_context["region_info_by_ref"] if ref_context is not None else None,
+    )
 
     prepared = prepare_page_layouts(
         image,
@@ -5199,6 +5294,8 @@ def apply_text_overlay(
     page_pil: Image.Image | None = None
     for cluster, text, bbox, bbox_source, layout, _src_lc, cluster_font_path, _is_split_rect, _split_order, *_ in prepared:
         override = overlay_override_for_cluster(cluster, flood_info, overlay_overrides)
+        if overlay_override_restores_original(override):
+            continue
         if (
             _should_preserve_original_cluster(cluster)
             and not overlay_override_disables_automatic_fallback(override)
@@ -5260,6 +5357,8 @@ def apply_text_overlay(
     cv2.imwrite(str(output_path), image)
     if restored_untranslated:
         logger.info(f"  ↩️ 미번역/누락 region {restored_untranslated}개 — 원본 복원")
+    if restored_deleted:
+        logger.info(f"  ↩️ 삭제한 박스 {restored_deleted}개 — 원본 복원")
     if preserved_original_count:
         logger.info(f"  ↩️ 원본 보존 클러스터 {preserved_original_count}개 — 원본 복원")
     if applied_eraser_count:

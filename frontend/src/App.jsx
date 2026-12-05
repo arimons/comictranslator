@@ -891,13 +891,14 @@ export default function App() {
     return true;
   }
 
-  // 박스 삭제: 고른 박스를 렌더에서 뺀다(빈 text_override). 고른 박스가 모두 삭제 상태면 번역문으로 되살린다.
+  // 박스 삭제: 고른 박스의 번역문을 그리지 않고 그 자리를 원본으로 되돌린다. 고친 글은 그대로 두므로 되살리면 돌아온다.
+  // 고른 박스가 모두 삭제 상태면 되살린다.
   function toggleOverlayItemsHidden() {
     if (!groupKeys.length) return false;
     const hide = !groupKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
-    updateOverlayRegions(groupKeys, { text_override: hide ? "" : undefined });
+    updateOverlayRegions(groupKeys, { restore_original: hide ? true : undefined });
     const label = groupKeys.length > 1 ? `${groupKeys.length}개 박스` : overlayKeyLabel(groupKeys[0]);
-    setStatus(hide ? `${label} 삭제 (다시 누르거나 Ctrl+Z로 되살리기)` : `${label} 되살림`);
+    setStatus(hide ? `${label} 삭제: 원본으로 되돌림 (다시 누르면 되살리기)` : `${label} 되살림`);
     return true;
   }
 
@@ -2683,8 +2684,8 @@ export default function App() {
         className="overlay-hide-button"
         onClick={toggleOverlayItemsHidden}
         title={allHidden
-          ? `삭제한 박스에 번역문을 다시 그립니다 (${shortcutById("overlay.hide")})`
-          : `중복으로 잡힌 박스처럼 필요 없는 박스를 최종 이미지에서 뺍니다. 박스는 흐린 점선으로 남아 다시 살릴 수 있습니다 (${shortcutById("overlay.hide")})`}
+          ? `삭제한 박스에 번역문을 다시 그립니다. 고쳐 둔 글도 그대로 돌아옵니다 (${shortcutById("overlay.hide")})`
+          : `중복으로 잡힌 박스처럼 필요 없는 박스의 번역문을 빼고 그 자리를 원본 그대로 되돌립니다. 박스는 흐린 점선으로 남아 다시 살릴 수 있습니다 (${shortcutById("overlay.hide")})`}
       >{allHidden ? "박스 되살리기" : "박스 삭제"}</button>
     );
   }

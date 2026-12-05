@@ -71,6 +71,9 @@ export function normalizeOverlayRegionOverride(value) {
     if (strokeWidth !== null) next.stroke_width = strokeWidth;
     else delete next.stroke_width;
   }
+  if ("restore_original" in next && next.restore_original !== true) {
+    delete next.restore_original;
+  }
   if ("segment_mode" in next && !["merge", "split"].includes(next.segment_mode)) {
     delete next.segment_mode;
   }

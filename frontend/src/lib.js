@@ -40,9 +40,10 @@ export const OVERLAY_HANDLE_NAMES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
 export const OVERLAY_MIN_RECT_SIZE = 12;
 export const HIDDEN_BOX_COLOR = "#9ca3af";
 
-// 글자 입히기에서 삭제한 박스: 빈 text_override는 렌더가 그 조각을 그리지 않는 신호다(render_text_overlay.py).
+// 글자 입히기에서 삭제한 박스: 렌더가 번역문을 그리지 않고 그 자리를 원본으로 되돌린다(render_text_overlay.py).
+// 글만 지운 박스(빈 text_override)는 빈칸으로 두는 것이라 삭제와 다르다.
 export function isOverlayItemHidden(override) {
-  return typeof override?.text_override === "string" && !override.text_override.trim();
+  return override?.restore_original === true;
 }
 export const OVERLAY_REGION_COLORS = {
   [BOUNDARY_BASED]: "#1d4ed8",

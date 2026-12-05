@@ -51,14 +51,14 @@ console.log("글자 입히기 수동값 정리: 범위 자르기·잘못된 값 
   assert.deepEqual(clampEditableRect([100, 100, 40, 30], img, start, "se"), [100, 100, 40, 30]);
 }
 
-// 박스 삭제 상태: 빈 text_override만 삭제로 본다
+// 박스 삭제 상태: restore_original만 삭제로 본다. 글만 지운 박스(빈 text_override)는 빈칸으로 두는 것이라 다르다
 {
   const { isOverlayItemHidden } = await loadFrontendModule("frontend/src/lib.js");
-  assert.equal(isOverlayItemHidden({ text_override: "" }), true);
-  assert.equal(isOverlayItemHidden({ text_override: "  " }), true);
-  assert.equal(isOverlayItemHidden({ text_override: "칫" }), false);
+  assert.equal(isOverlayItemHidden({ restore_original: true }), true);
+  assert.equal(isOverlayItemHidden({ text_override: "" }), false);
   assert.equal(isOverlayItemHidden({}), false);
   assert.equal(isOverlayItemHidden(null), false);
-  // 정규화가 빈 글을 지우지 않아야 삭제 상태가 저장된다
-  assert.equal(normalizeOverlayRegionOverride({ text_override: "" }).text_override, "");
+  // 되살리면 키가 사라지고, 고친 글은 그대로 남는다
+  assert.deepEqual(normalizeOverlayRegionOverride({ text_override: "칫", restore_original: undefined }), { text_override: "칫" });
+  assert.equal(normalizeOverlayRegionOverride({ restore_original: true }).restore_original, true);
 }
