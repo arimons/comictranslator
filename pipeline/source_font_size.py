@@ -26,6 +26,25 @@ FONT_SCALE_PRESETS: dict[str, dict[str, Any]] = {
 DEFAULT_FONT_SCALE_PRESET = "commercial"
 
 
+# 프리셋 도입(커밋 ce72e3b, 2026-12-04 22:45) 전에 만든 프로젝트는 '말풍선 채우기'로 그렸고,
+# 사람이 그 크기를 기준으로 박스를 손봤다. 프리셋을 고른 적이 없으면 그 방식을 유지해야
+# 박스 하나를 고칠 때 페이지 전체 글자가 상한에 걸려 작아지지 않는다(사망플래그 2권 90쪽 중 338개 축소 확인).
+FONT_SCALE_PRESET_INTRODUCED_AT = "2026-12-04T22:45:00"
+LEGACY_FONT_SCALE_PRESET = "fill"
+
+
+def effective_font_scale_preset(session: dict[str, Any] | None) -> str:
+    """프로젝트에 실제로 적용할 프리셋 id. 저장값이 있으면 그것, 없으면 만든 시점으로 예전/기본을 고른다."""
+    session = session or {}
+    preset = session.get("overlay_font_scale_preset")
+    if preset in FONT_SCALE_PRESETS:
+        return preset
+    created = str(session.get("created_at") or "")
+    if not created or created < FONT_SCALE_PRESET_INTRODUCED_AT:
+        return LEGACY_FONT_SCALE_PRESET
+    return DEFAULT_FONT_SCALE_PRESET
+
+
 def font_scale_for_preset(preset: str | None) -> float | None:
     """프리셋 id의 배수. 모르는 값이면 기본 프리셋을 쓴다. 'fill'이면 None(상한 없음)."""
     entry = FONT_SCALE_PRESETS.get(preset or "") or FONT_SCALE_PRESETS[DEFAULT_FONT_SCALE_PRESET]

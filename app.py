@@ -2533,13 +2533,15 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
 
 
 def project_font_scale_for_record(record: dict[str, Any]) -> float | None:
-    """페이지가 속한 프로젝트의 글자 크기 프리셋 배수. 프로젝트를 못 찾으면 기본 프리셋."""
-    from pipeline.source_font_size import font_scale_for_preset
+    """페이지가 속한 프로젝트의 글자 크기 프리셋 배수. 프로젝트를 못 찾으면 기본 프리셋.
+
+    프리셋을 고른 적 없는 프리셋 도입 전 프로젝트는 예전 방식(말풍선 채우기)을 쓴다."""
+    from pipeline.source_font_size import effective_font_scale_preset, font_scale_for_preset
 
     try:
         # 산출물 경로는 projects/{id}/work/json/... 이다.
         session_id = Path(record["integrated_json"]).parents[2].name
-        preset = load_session(session_id).get("overlay_font_scale_preset")
+        preset = effective_font_scale_preset(load_session(session_id))
     except (KeyError, IndexError, OSError, ValueError, HTTPException):
         preset = None
     return font_scale_for_preset(preset)

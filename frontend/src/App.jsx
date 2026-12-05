@@ -1140,7 +1140,8 @@ export default function App() {
       apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, preset: pendingFontScale }) }, () => {})
         .catch((err) => setStatus(`글자 크기 저장 실패: ${String(err.message || err)}`));
     } else {
-      setFontScalePreset(savedFontScale || DEFAULT_FONT_SCALE_PRESET);
+      // 저장값이 없으면 서버가 정한 실제 적용값(프리셋 도입 전 프로젝트는 '말풍선 채우기')을 보여 준다.
+      setFontScalePreset(savedFontScale || data.font_scale_preset || DEFAULT_FONT_SCALE_PRESET);
     }
     // OCR·번역 모델(LLM 경로)은 프로젝트에 저장한다. 예전에 이 브라우저에만 저장한 값은 한 번 서버로 옮긴다.
     const serverOcrModel = data.session?.ocr_model || "";

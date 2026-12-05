@@ -72,3 +72,16 @@ def test_font_scale_preset_saves_and_rerenders_drawn_pages(tmp_path, monkeypatch
     assert events[-1] == {"type": "complete", "rendered": 1, "failed": 0}
     assert rendered == [("00001", 1.3)]
     assert app.load_session("book")["overlay_font_scale_preset"] == "mobile"
+
+
+def test_legacy_project_without_preset_keeps_fill_mode():
+    # 2026-12-05: 프리셋 도입 전 프로젝트(사망플래그 2권)가 박스 하나만 고쳐도 페이지 전체 글자가 1.1배 상한에 걸려 줄었다.
+    from pipeline.source_font_size import effective_font_scale_preset, font_scale_for_preset
+
+    legacy = {"created_at": "2026-05-30T14:41:10"}
+    assert effective_font_scale_preset(legacy) == "fill"
+    assert font_scale_for_preset(effective_font_scale_preset(legacy)) is None
+    assert effective_font_scale_preset({}) == "fill"
+    assert effective_font_scale_preset({"created_at": "2026-12-05T10:00:00"}) == "commercial"
+    # 직접 고른 값은 만든 시점과 관계없이 그대로 쓴다.
+    assert effective_font_scale_preset({**legacy, "overlay_font_scale_preset": "commercial"}) == "commercial"

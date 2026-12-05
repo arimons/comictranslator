@@ -106,9 +106,17 @@ def build_router(app_module) -> APIRouter:
     @router.get("/api/session/{session_id}")
     def read_session(session_id: str) -> dict[str, Any]:
         # 목록용 요약만 돌려준다. 페이지 상세(regions, integrated 등)는 /page/{image_id}로 받는다.
+        from pipeline.source_font_size import effective_font_scale_preset
+
         data = app_module.load_session(session_id)
         images = app_module.session_image_summaries(session_id)
-        return {"session": data, "images": images, "hydration_pending": app_module.load_hydration_pending(session_id)}
+        # session의 저장값은 그대로 두고(빈 값이면 새 프로젝트 첫 선택을 저장하는 데 쓴다), 실제 적용값을 따로 준다.
+        return {
+            "session": data,
+            "images": images,
+            "hydration_pending": app_module.load_hydration_pending(session_id),
+            "font_scale_preset": effective_font_scale_preset(data),
+        }
 
     @router.get("/api/session/{session_id}/page/{image_id}")
     def read_session_page(session_id: str, image_id: str) -> dict[str, Any]:
