@@ -694,6 +694,28 @@ export function stepFontPx(px, deltaPt, image) {
   return next;
 }
 
+// 입력한 pt를 지금 값에서 그 방향으로 실제로 움직이는 px로 바꾼다. 저해상도에서는 이웃한 pt가 같은 px가 되어
+// (3권: 외곽선 2·3pt → 2px) 그대로 두면 +/− 나 숫자 입력이 같은 값에 잠긴다. 그럴 때는 1px 움직인다.
+function inputPx(currentPx, targetPt, toPx, toPt, minPx) {
+  const current = Number(currentPx) || 0;
+  const target = Number(targetPt);
+  if (!Number.isFinite(target)) return current;
+  if (target <= 0) return minPx;
+  const currentPt = current > 0 ? toPt(current) : 0;
+  let next = toPx(target);
+  if (target > currentPt && next <= current) next = current + 1;
+  if (target < currentPt && next >= current) next = Math.max(minPx, current - 1);
+  return next;
+}
+
+export function fontInputPx(currentPx, targetPt, image) {
+  return inputPx(currentPx, targetPt, (pt) => ptToPx(pt, image), (px) => pxToPt(px, image), 1);
+}
+
+export function strokeInputPx(currentPx, targetPt, image) {
+  return inputPx(currentPx, targetPt, (pt) => strokePtToPx(pt, image), (px) => strokePxToPt(px, image), 0);
+}
+
 // 원문 글자 크기 대비 배율 표시("원문 ×1.1"). 렌더가 layout에 적은 source_glyph_px를 쓴다.
 export function sourceRatioText(px, layoutEntry) {
   const glyph = Number(layoutEntry?.source_glyph_px);

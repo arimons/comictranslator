@@ -72,6 +72,8 @@ import {
   strokePtToPx,
   stepFontPx,
   sourceRatioText,
+  fontInputPx,
+  strokeInputPx,
 } from "./lib.js";
 import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
@@ -2781,7 +2783,7 @@ export default function App() {
           placeholder={isGroupSelection ? "혼합" : "자동"}
           key={groupKeys.join(",") || selectedRegionRefValue()}
           value={value || ""}
-          onCommit={(number) => setOverlayStyleFontSize(ptToPx(number, selected))}
+          onCommit={(number) => setOverlayStyleFontSize(fontInputPx(isGroupSelection ? groupFontSize : selectedFontSize, number, selected))}
           title="pt 단위(세로 1920px 페이지 기준)입니다. 해상도가 다른 권에서도 같은 숫자가 같은 크기로 보입니다. 숫자를 바꾸면 바로 이 크기로 지정합니다(여러 박스를 골랐으면 모두 같은 크기로 통일)"
         />
         <button type="button" onClick={() => adjustOverlayStyleFontSize(1)} disabled={!selectedRegionRefValue()}>+</button>
@@ -3907,7 +3909,7 @@ export default function App() {
                     max="16"
                     title="pt 단위(세로 1920px 페이지 기준)"
                     value={isGroupSelection ? (groupValue((o) => (Number.isFinite(Number(o.stroke_width)) ? strokePxToPt(o.stroke_width, selected) : 1)) ?? "") : strokePxToPt(selectedStrokeWidth, selected)}
-                    onChange={(e) => updateOverlayStyle({ stroke_width: e.target.value === "" ? "" : strokePtToPx(e.target.value, selected) }, "stroke")}
+                    onChange={(e) => updateOverlayStyle({ stroke_width: e.target.value === "" ? "" : strokeInputPx(isGroupSelection ? groupValue((o) => (Number.isFinite(Number(o.stroke_width)) ? Number(o.stroke_width) : 1)) : selectedStrokeWidth, e.target.value, selected) }, "stroke")}
                     disabled={!selectedRegionRefValue()}
                   />
                 </div>

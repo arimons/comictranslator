@@ -26,6 +26,8 @@ import {
   strokePtToPx,
   stepFontPx,
   sourceRatioText,
+  fontInputPx,
+  strokeInputPx,
   inferredRegionFontStyle,
   overlayLayoutEntry,
   defaultOverlayGuidance,
@@ -2008,7 +2010,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
                 <span className="inplace-group inplace-size" title="글자 크기">
                   <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, -1, image) }, `size:${floatingEditor.rid}`)}>−</button>
-                  <LiveNumberInput min={8} max={160} value={fontPt} onCommit={(value) => patch({ font_size: ptToPx(value, image) }, `size:${floatingEditor.rid}`)} />
+                  <LiveNumberInput min={8} max={160} value={fontPt} onCommit={(value) => patch({ font_size: fontInputPx(fontImg, value, image) }, `size:${floatingEditor.rid}`)} />
                   <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, 1, image) }, `size:${floatingEditor.rid}`)}>+</button>
                   <span className="inplace-mini-label">pt</span>
                   {fontRatio ? <span className="inplace-ratio" title="원문 글자 크기 대비 배율">{fontRatio}</span> : null}
@@ -2059,9 +2061,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-group inplace-size" title="외곽선 두께">
                   <span className="inplace-mini-label">외곽선</span>
-                  <button type="button" onClick={() => patch({ stroke_width: strokePtToPx(Math.max(0, strokePt - 1), image) }, `stroke:${floatingEditor.rid}`)}>−</button>
-                  <LiveNumberInput min={0} max={16} value={strokePt} onCommit={(value) => patch({ stroke_width: strokePtToPx(value, image) }, `stroke:${floatingEditor.rid}`)} />
-                  <button type="button" onClick={() => patch({ stroke_width: strokePtToPx(Math.min(16, strokePt + 1), image) }, `stroke:${floatingEditor.rid}`)}>+</button>
+                  <button type="button" onClick={() => patch({ stroke_width: strokeInputPx(strokeNow, Math.max(0, strokePt - 1), image) }, `stroke:${floatingEditor.rid}`)}>−</button>
+                  <LiveNumberInput min={0} max={16} value={strokePt} onCommit={(value) => patch({ stroke_width: strokeInputPx(strokeNow, value, image) }, `stroke:${floatingEditor.rid}`)} />
+                  <button type="button" onClick={() => patch({ stroke_width: strokeInputPx(strokeNow, Math.min(16, strokePt + 1), image) }, `stroke:${floatingEditor.rid}`)}>+</button>
                 </span>
                 <button type="button" className="icon-button inplace-close" onClick={() => closeFloatingEditor({ fit: true })} title="닫고 원래 배율로 (Esc)">×</button>
               </div>
