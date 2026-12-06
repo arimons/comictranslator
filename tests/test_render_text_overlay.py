@@ -3334,3 +3334,15 @@ class VerticalColumnsTest(unittest.TestCase):
         self.assertGreater(min(line["x"] for line in first), max(line["x"] for line in second))
         # 열은 위쪽을 맞춘다.
         self.assertEqual(first[0]["y"], second[0]["y"])
+
+
+def test_forced_vertical_stays_vertical_even_when_box_is_too_small() -> None:
+    """3권 00011 R6: 세로쓰기를 골랐는데 상자가 작아 세로가 안 들어가면 가로로 돌아가던 문제(2026-12-06)."""
+    from pipeline.render_text_overlay import choose_layout, layout_writing_mode
+
+    image = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(image)
+    layout = choose_layout(draw, "실례하겠습니다", [442, 198, 51, 89], (600, 400), Path(FONT_PATH),
+                           force_vertical_layout=True, preserve_explicit_lines=True)
+    assert layout_writing_mode(layout.lines) == "vertical"
+    assert layout.lines == list("실례하겠습니다")

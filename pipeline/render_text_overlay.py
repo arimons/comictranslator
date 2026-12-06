@@ -2642,8 +2642,12 @@ def _try_vertical_layout(
     split_order: int = -1,
     mask_centroid: list[int] | None = None,
     round_score: float = -1.0,
+    allow_overflow: bool = False,
 ) -> Layout | None:
     """세로쓰기 레이아웃 — 글자 하나씩 한 줄로 쌓아 올림.
+
+    allow_overflow: 최소 크기로도 inner에 안 들어가면 None 대신 최소 크기 세로 레이아웃을 돌려준다
+    (사용자가 세로쓰기를 직접 골랐을 때 가로로 몰래 돌아가지 않게, 2026-12-06 3권 00011 R6).
 
     - 폰트 크기는 inner_w 기준으로 결정 (bbox height 채우기 시도 안 함)
     - 말줄임표(…/...)는 앞 글자에 붙이지 않고 별도 항목으로 분리
@@ -2694,17 +2698,18 @@ def _try_vertical_layout(
         offsets = vertical_line_offsets(chars, line_height, font_size)
         total_h = int(round((offsets[-1] if offsets else 0) + max(char_heights, default=font_size)))
         max_w = max(char_widths)
+        candidate = Layout(
+            font_size=font_size,
+            lines=chars,
+            inner_rect=inner,
+            line_height=line_height,
+            measured_width=max_w,
+            measured_height=total_h,
+            target_lines=len(chars),
+        )
         if max_w <= inner_w and total_h <= inner_h:
-            return Layout(
-                font_size=font_size,
-                lines=chars,
-                inner_rect=inner,
-                line_height=line_height,
-                measured_width=max_w,
-                measured_height=total_h,
-                target_lines=len(chars),
-            )
-    return None
+            return candidate
+    return candidate if allow_overflow else None
 
 
 def _try_fixed_lines_layout(
@@ -3207,10 +3212,12 @@ def choose_layout(
 
     if force_vertical_layout:
         v_max = vertical_cap_for(max_font_size, is_unboxed, strict_max_font_size)
+        # 세로쓰기를 직접 골랐으면 상자에 다 안 들어가도 세로로 둔다(가로로 돌아가면 고른 방향이 무시된 것처럼 보인다).
         vertical = _try_vertical_layout(
             draw, text, bbox, image_size, font_path, is_unboxed, is_split_rect,
             v_max, split_order, mask_centroid,
             round_score=round_score,
+            allow_overflow=True,
         )
         if vertical:
             return vertical
