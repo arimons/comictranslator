@@ -38,7 +38,7 @@ const ALIGN_LINES = {
   right: [[3, 15], [8, 15], [3, 15], [10, 15]],
 };
 
-function AlignIcon({ kind }) {
+export function AlignIcon({ kind }) {
   return (
     <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">
       {ALIGN_LINES[kind].map(([x1, x2], index) => (

@@ -1,7 +1,7 @@
 import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import EditorCanvas from "./EditorCanvas.jsx";
-import OverlayCanvas from "./OverlayCanvas.jsx";
+import OverlayCanvas, { AlignIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
@@ -2706,6 +2706,26 @@ export default function App() {
     );
   }
 
+  // 글자 정렬(박스 안 좌·중·우). 편집 툴바와 같은 아이콘이고, 여러 박스를 골랐으면 모두에 적용된다.
+  function renderAlignButtons() {
+    const current = isGroupSelection ? groupValue((o) => o.text_align || "center") : (selectedOverlayOverride.text_align || "center");
+    return (
+      <span className="overlay-align-buttons" role="group" aria-label="글자 정렬">
+        {[["left", "왼쪽 정렬"], ["center", "가운데 정렬"], ["right", "오른쪽 정렬"]].map(([align, label]) => (
+          <button
+            key={align}
+            type="button"
+            className={current === align ? "active" : ""}
+            onClick={() => updateOverlayStyle({ text_align: align }, "align")}
+            disabled={!selectedRegionRefValue() && !isGroupSelection}
+            title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 ${label}` : label}
+            aria-label={label}
+          ><AlignIcon kind={align} /></button>
+        ))}
+      </span>
+    );
+  }
+
   function renderFontSizeControl() {
     const value = isGroupSelection ? groupFontSize : selectedFontSize;
     return (
@@ -3755,18 +3775,10 @@ export default function App() {
                     {groupRegions.map((region) => <span key={overlayItemKey(region)} className="overlay-group-chip">{overlayItemLabel(region)}</span>)}
                   </div>
                   {renderFontSizeControl()}
-                  <div className="text-align-controls" title="선택한 박스의 텍스트를 safe rect 안에서 좌/중/우 정렬합니다">
-                    {[["left", "|←", "텍스트 좌측 정렬"], ["center", "↔", "텍스트 중앙 정렬"], ["right", "→|", "텍스트 우측 정렬"]].map(([align, label, title]) => (
-                      <button
-                        key={align}
-                        type="button"
-                        className={groupValue((o) => o.text_align || "center") === align ? "active" : ""}
-                        onClick={() => { updateOverlayRegions(groupKeys, { text_align: align }); setStatus(`${groupKeys.length}개 text ${align}`); }}
-                        title={title}
-                      >{label}</button>
-                    ))}
+                  <div className="overlay-box-actions">
+                    {renderHideButton()}
+                    {renderAlignButtons()}
                   </div>
-                  {renderHideButton()}
                   <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
                 </div>
               ) : selectedRegion ? (
@@ -3781,7 +3793,10 @@ export default function App() {
                       title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${selectedFontSize}px로 맞춥니다 (Ctrl+Z로 되돌리기)`}
                     >전체 맞춤</button>
                   ) : null}
-                  {renderHideButton()}
+                  <div className="overlay-box-actions">
+                    {renderHideButton()}
+                    {renderAlignButtons()}
+                  </div>
                 </div>
               ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
             </div>
