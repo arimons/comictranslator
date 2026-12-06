@@ -124,3 +124,19 @@ class WeightRuleTest(unittest.TestCase):
     def test_without_page_baseline_only_model_bold_counts(self) -> None:
         self.assertEqual(_final_render_hint("normal", self._features(0.14)), "normal")
         self.assertEqual(_final_render_hint("bold", self._features(0.13)), "bold")
+
+
+def test_render_hint_px_thresholds_follow_page_resolution():
+    """2026-12-06: 판정의 px 기준값은 세로 1920px 기준이라 저해상도 페이지에서는 그만큼 줄여 본다."""
+    from pipeline.font_style_analyzer import _final_render_hint, page_dialogue_weight_ratio
+
+    big_short = {"line_style_features": {"short_label_candidate": True, "font_size_estimate": 50.0, "char_count": 3, "line_count": 1, "weight_ratio": 0.06}}
+    assert _final_render_hint("normal", big_short) == "normal"  # 1920px 기준 50px는 큰 제목이 아니다
+    low_res = {"line_style_features": {**big_short["line_style_features"], "page_scale": 0.5625}}
+    assert _final_render_hint("normal", low_res) == "serif_emphasis"  # 1080px 페이지의 50px는 1920 기준 89px
+
+    lines = {"weight_ratio": 0.08, "font_size_estimate": 40.0, "page_scale": 0.5}
+    regions = {i: {"anchor_style_features": {1: dict(lines)}} for i in range(3)}
+    assert page_dialogue_weight_ratio(regions) is None  # 0.5배 페이지에서 40px는 대사 기준(60px×0.5) 밖
+    regions = {i: {"anchor_style_features": {1: {**lines, "page_scale": 1.0}}} for i in range(3)}
+    assert page_dialogue_weight_ratio(regions) == 0.08

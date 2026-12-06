@@ -212,6 +212,29 @@ def _aggregate_line_style_features(
     return feature
 
 
+# 해상도 정규화(2026-12-06): 판정의 px 기준값은 세로 1920px 페이지 기준이다(렌더러 REFERENCE_PAGE_HEIGHT와 같음).
+REFERENCE_PAGE_HEIGHT = 1920
+
+
+def _page_scale_from_sheet_json(sheet_json_path: str, sheet: dict[str, Any]) -> float:
+    """regions.json의 원본 이미지 경로로 페이지 세로 크기를 읽어 배율을 낸다. 못 읽으면 1."""
+    stored = sheet.get("image") if isinstance(sheet, dict) else None
+    if not stored:
+        return 1.0
+    candidate = Path(stored)
+    candidates = [candidate] if candidate.is_absolute() else [base / candidate for base in Path(sheet_json_path).resolve().parents]
+    for path in candidates:
+        if path.is_file():
+            try:
+                from PIL import Image
+
+                with Image.open(path) as img:
+                    return max(0.1, img.size[1] / REFERENCE_PAGE_HEIGHT)
+            except Exception:
+                return 1.0
+    return 1.0
+
+
 def _measure_region_style_features(
     sheet_image_path: str,
     sheet_json_path: str,
@@ -352,6 +375,15 @@ def _measure_region_style_features(
                 line_complexity_base,
                 line_width_base,
             )
+    # 판정이 px 기준값을 페이지 해상도에 맞출 수 있게 배율을 특징값마다 적어 둔다.
+    page_scale = round(_page_scale_from_sheet_json(sheet_json_path, sheet), 4)
+    for features in measured.values():
+        features["page_scale"] = page_scale
+        if isinstance(features.get("line_style_features"), dict):
+            features["line_style_features"]["page_scale"] = page_scale
+        for anchor_feature in (features.get("anchor_style_features") or {}).values():
+            if isinstance(anchor_feature, dict):
+                anchor_feature["page_scale"] = page_scale
     return measured
 
 
@@ -414,7 +446,8 @@ def page_dialogue_weight_ratio(style_features_by_region: dict[Any, dict[str, Any
         for line_features in anchors.values():
             ratio = float(line_features.get("weight_ratio", 0.0) or 0.0)
             size = float(line_features.get("font_size_estimate", 0.0) or 0.0)
-            if ratio > 0 and 0 < size < _DIALOGUE_FONT_ESTIMATE_MAX:
+            scale = float(line_features.get("page_scale") or 1.0)
+            if ratio > 0 and 0 < size < _DIALOGUE_FONT_ESTIMATE_MAX * scale:
                 ratios.append(ratio)
     if len(ratios) < 3:
         return None
@@ -441,8 +474,11 @@ def _final_render_hint(raw_hint: Any, features: dict[str, Any] | None, page_weig
     char_count = int(line_features.get("char_count", 999) or 999)
     line_count = int(line_features.get("line_count", 1) or 1)
     short_label = bool(line_features.get("short_label_candidate")) or (char_count <= 8 and line_count <= 3)
+    # px 기준값은 세로 1920px 페이지 기준. 획 두께 상한은 저해상도에서 측정이 2px 안팎 계단이라 줄이지 않고 고해상도에서만 늘린다.
+    page_scale = float(line_features.get("page_scale") or features.get("page_scale") or 1.0)
+    stroke_scale = max(1.0, page_scale)
 
-    if short_label and font_size_estimate >= 80 and line_count <= 3 and char_count <= 10:
+    if short_label and font_size_estimate >= 80 * page_scale and line_count <= 3 and char_count <= 10:
         return "serif_emphasis"
 
     serif_like = (
@@ -461,8 +497,8 @@ def _final_render_hint(raw_hint: Any, features: dict[str, Any] | None, page_weig
         return "serif_emphasis"
 
     memory_serif_like = (
-        line_stroke_width_px <= 2.2
-        and 24.0 <= font_size_estimate <= 58.0
+        line_stroke_width_px <= 2.2 * stroke_scale
+        and 24.0 * page_scale <= font_size_estimate <= 58.0 * page_scale
         and weight_ratio <= 0.08
         and line_density <= 0.235
         and line_width_rel >= 0.8
