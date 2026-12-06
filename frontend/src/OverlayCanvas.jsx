@@ -197,6 +197,9 @@ const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 // 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
 const SOURCE_PEEK_GAP = 10;
+// 원문 조각 여백(원본 이미지 px): 영역 긴 변의 12%, 최소 16px. 영역 사각형이 글자에 딱 붙어 가장자리 글자가 잘려 보이지 않게 한다.
+const SOURCE_PEEK_PAD_RATIO = 0.12;
+const SOURCE_PEEK_PAD_MIN = 16;
 // 편집 툴바 배치: 박스와의 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
 const TOOLBAR_GAP = 8;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
@@ -1832,11 +1835,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         // 원본 페이지에서 그 영역(말풍선·텍스트 영역)을 잘라 선택한 박스 오른쪽에 같은 배율로 보여 준다. 새로 캡처하지 않는다.
         if (selectedRegionId == null || !image?.input_url || !hostRef.current) return null;
         const region = overlayControlItems(image, overlayGuidance).find((item) => overlayItemKey(item) === String(selectedRegionId));
-        const src = region ? regionDisplayRect(region) : null;
+        const rawSrc = region ? regionDisplayRect(region) : null;
         const boxRect = region ? selectedBoxRect(region, overlayRegionValue(overlayGuidance, selectedRegionId)) : null;
         const pageW = imageObjRef.current?.width;
         const pageH = imageObjRef.current?.height;
-        if (!src || !boxRect || !pageW || !pageH || src[2] <= 0 || src[3] <= 0) return null;
+        if (!rawSrc || !boxRect || !pageW || !pageH || rawSrc[2] <= 0 || rawSrc[3] <= 0) return null;
+        const pad = Math.max(SOURCE_PEEK_PAD_MIN, Math.round(Math.max(rawSrc[2], rawSrc[3]) * SOURCE_PEEK_PAD_RATIO));
+        const x0 = Math.max(0, rawSrc[0] - pad);
+        const y0 = Math.max(0, rawSrc[1] - pad);
+        const x1 = Math.min(pageW, rawSrc[0] + rawSrc[2] + pad);
+        const y1 = Math.min(pageH, rawSrc[1] + rawSrc[3] + pad);
+        const src = [x0, y0, x1 - x0, y1 - y0];
         void viewTick; // 확대·이동 때마다 다시 계산한다
         const host = hostRef.current;
         const wrapW = host.parentElement?.clientWidth || 0;
