@@ -3065,11 +3065,17 @@ export default function App() {
               : "번역·작업";
   const jobsChipTone = jobsActive ? "running" : ocrNeedsAttentionImages.length > 0 ? "attention" : "";
 
+  // AI 지우기가 영역마다 지우는 사각형(서버 region_erase_rect와 같은 우선순위)
+  function aiEraseRegionRect(region) {
+    return region?.unboxed_rect || region?.erase_rect || region?.bubble_rect || null;
+  }
+
   const aiEraseNode = (
     <AiErasePanel
       sessionId={sessionId}
       page={selected?.detail_loaded ? selected : null}
-      region={aiEraseTarget === "region" && selectedGuidanceRegion ? { id: regionId(selectedGuidanceRegion) } : null}
+      region={aiEraseTarget === "region" && selectedGuidanceRegion ? { id: regionId(selectedGuidanceRegion), rect: aiEraseRegionRect(selectedGuidanceRegion) } : null}
+      pageRegions={guidanceRegions.map((item) => ({ id: regionId(item), rect: aiEraseRegionRect(item) })).filter((item) => item.id != null && item.rect)}
       disabled={anyBusy || selected?.processing_excluded}
       onCandidate={handleAiEraseCandidate}
       onApplied={reloadSelectedPage}

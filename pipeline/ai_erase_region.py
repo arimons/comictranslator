@@ -34,6 +34,15 @@ def region_erase_rect(region: dict) -> list[int] | None:
     return None
 
 
+def union_rect(rects: list[list[int]]) -> list[int]:
+    """사각형들을 모두 감싸는 사각형."""
+    x1 = min(r[0] for r in rects)
+    y1 = min(r[1] for r in rects)
+    x2 = max(r[0] + r[2] for r in rects)
+    y2 = max(r[1] + r[3] for r in rects)
+    return [x1, y1, x2 - x1, y2 - y1]
+
+
 def context_rect(rect: list[int], page_w: int, page_h: int) -> list[int]:
     """영역을 감싸되 모델 최소 크기·비율을 만족하도록 넓힌 크롭 사각형."""
     x, y, w, h = rect
@@ -160,10 +169,14 @@ def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[
     """영역 모드로 확정한 패치 중 현재 어느 영역과도 겹치지 않는(영역이 지워진) 패치 id."""
     stale = []
     for patch in patches:
-        target = patch.get("region_rect")
-        if patch.get("engine") != "ai-erase" or not target:
+        # 여러 영역을 한 번에 지운 패치는 그중 하나라도 남아 있으면 유지한다.
+        targets = patch.get("region_rects") or ([patch["region_rect"]] if patch.get("region_rect") else [])
+        if patch.get("engine") != "ai-erase" or not targets:
             continue
-        if not any(overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP for rect in region_rects):
+        if not any(
+            overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP
+            for target in targets for rect in region_rects
+        ):
             stale.append(str(patch["id"]))
     return stale
 

@@ -620,6 +620,7 @@ class AiEraseRequest(BaseModel):
     quality: str | None = None  # 비우면 모델별 기본값: gpt-image medium, Gemini low(1K가 반투명 말풍선을 주변 색에 더 잘 맞춤)
     ocr_model: str | None = None  # 세션의 OCR·번역 모델. gemini-*이면 Gemini 이미지 모델로 지운다
     region_id: int | None = None  # 주면 그 영역(R 번호)의 크롭만 보내 그 영역만 지운다. 비우면 쪽 전체
+    extra_region_ids: list[int] = []  # 영역 모드에서 함께 지울 영역들. 영역들을 모두 감싸는 크롭 하나로 한 번에 보낸다
     scope: str = "page"  # 쪽 전체 모드의 범위: page=쪽 전체 글자, regions=영역(R) 안의 글자 획만(영역 밖 효과음 등은 원본 유지)
     include_sfx: bool = False  # scope=regions일 때 효과음 위치도 함께 찾아(요청 1회 추가) 그 박스까지 지우고, 박스를 영역 후보로 돌려준다
 
@@ -3490,19 +3491,30 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     h, w = page.shape[:2]
     region_info: dict[str, Any] | None = None
     if req.region_id is not None:
-        from pipeline.ai_erase_region import context_rect, region_erase_rect
+        from pipeline.ai_erase_region import context_rect, region_erase_rect, union_rect
 
         regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
-        region = next((r for r in regions if int(r.get("region_id", -1)) == int(req.region_id)), None)
-        rect = region_erase_rect(region) if region else None
-        if rect is None:
-            raise HTTPException(status_code=404, detail=f"R{req.region_id} 영역을 찾을 수 없습니다. 영역 분석을 먼저 적용하세요.")
+        ids = [int(req.region_id)] + [int(i) for i in req.extra_region_ids if int(i) != int(req.region_id)]
+        ids = list(dict.fromkeys(ids))
+        picked: list[tuple[int, dict, list[int]]] = []
+        for rid in ids:
+            region = next((r for r in regions if int(r.get("region_id", -1)) == rid), None)
+            rect = region_erase_rect(region) if region else None
+            if rect is None:
+                raise HTTPException(status_code=404, detail=f"R{rid} 영역을 찾을 수 없습니다. 영역 분석을 먼저 적용하세요.")
+            picked.append((rid, region, rect))
+        rect = picked[0][2] if len(picked) == 1 else union_rect([item[2] for item in picked])
         region_info = {
-            "region_id": int(req.region_id),
-            "region_ref": region.get("region_instance_ref") or region.get("region_ref"),
+            "region_id": ids[0],
+            "region_ref": picked[0][1].get("region_instance_ref") or picked[0][1].get("region_ref"),
             "region_rect": rect,
             "context_rect": context_rect(rect, w, h),
         }
+        if len(picked) > 1:
+            # 여러 영역을 한 크롭으로 지울 때: 영역마다 사각형·참조를 남겨 교체·정리에 쓴다.
+            region_info["region_ids"] = ids
+            region_info["region_refs"] = [item[1].get("region_instance_ref") or item[1].get("region_ref") for item in picked]
+            region_info["region_rects"] = [item[2] for item in picked]
     job_id = f"{dt.datetime.now().strftime('%H%M%S')}_{AI_ERASE_ENGINE}_{hashlib.sha1(str(time.time_ns()).encode()).hexdigest()[:6]}"
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
     job: dict[str, Any] = {
@@ -3572,7 +3584,12 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 cx, cy, cw, ch = context
                 crop = page[cy:cy + ch, cx:cx + cw].copy()
                 erased, meta = erase_page_text(crop, job_dir, model=model, quality=quality, prompt=ERASE_PROMPT)
-                mask = region_patch_mask(page, region_info["region_rect"], context)
+                mask = region_patch_mask(page, region_info["region_rect"], context) if "region_rects" not in region_info else None
+                if mask is None:
+                    # 여러 영역: 영역마다 그 사각형 안의 글자 획 마스크를 합친다(영역 사이 그림은 건드리지 않는다).
+                    for one_rect in region_info["region_rects"]:
+                        one = region_patch_mask(page, one_rect, context)
+                        mask = one if mask is None else np.maximum(mask, one)
                 cv2.imwrite(str(job_dir / "crop_before.png"), crop)
                 cv2.imwrite(str(job_dir / "crop_after.png"), erased)
                 cv2.imwrite(str(job_dir / "crop_mask.png"), mask)
@@ -3589,7 +3606,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 "params": {"engine": AI_ERASE_ENGINE, "model": meta["model"], "quality": meta["quality"]},
                 "timing": {"total_sec": meta["elapsed_sec"]},
                 "usage": {k: meta[k] for k in ("input_tokens", "output_tokens", "estimated_cost_usd", "request_size")},
-                **({k: region_info[k] for k in ("region_id", "region_ref", "region_rect")} if region_info else {}),
+                **({k: region_info[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects") if k in region_info} if region_info else {}),
                 **({"scope": req.scope} if region_info is None else {}),
                 **({"sfx_items": sfx_items, "sfx_count": len(sfx_items)} if req.include_sfx and region_info is None else {}),
                 **({"pending_sfx_rects": [item["rect"] for item in sfx_items]} if req.include_sfx and region_info is None and sfx_items else {}),
@@ -3651,12 +3668,18 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         "source": job.get("source"),
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
         # 영역 모드로 만든 패치는 어느 영역 것인지 남겨 두 가지에 쓴다: 같은 영역을 다시 지울 때 교체, 영역이 지워지면 정리
-        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "scope", "sfx_count", "pending_sfx_rects") if meta.get(k) is not None},
+        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects") if meta.get(k) is not None},
     }
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
         # 같은 영역을 다시 지운 결과는 그 영역의 이전 패치만 교체한다. 다른 영역·쪽 전체 패치는 그대로 둔다.
-        same_region = lambda p: bool(patch.get("region_ref")) and p.get("region_ref") == patch["region_ref"] and p.get("engine") == patch["engine"]  # noqa: E731
+        # 새 패치가 덮는 영역 조합에 모두 들어가는 이전 영역 패치를 교체한다(같은 영역 하나, 또는 R3+R4로 다시 지운 경우 R3·R4 각각의 이전 패치).
+        new_refs = set(patch.get("region_refs") or ([patch["region_ref"]] if patch.get("region_ref") else []))
+        same_region = lambda p: (  # noqa: E731
+            bool(new_refs) and p.get("engine") == patch["engine"]
+            and bool(set(p.get("region_refs") or ([p["region_ref"]] if p.get("region_ref") else [])))
+            and set(p.get("region_refs") or [p["region_ref"]]) <= new_refs
+        )
         # 쪽 전체 AI 지움 결과는 이전 쪽 전체 AI 지움을 교체한다(영역 AI 지움은 남긴다).
         same_page_wide = lambda p: (  # noqa: E731
             patch["engine"] == AI_ERASE_ENGINE and patch.get("region_id") is None

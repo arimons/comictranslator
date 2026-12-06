@@ -667,3 +667,48 @@ def test_ai_erase_is_applied_when_job_finishes_without_accept(tmp_path, monkeypa
     # 쪽 전체 AI 지움을 다시 하면 이전 쪽 전체 결과를 교체한다.
     second = run_page_erase()
     assert [p["id"] for p in app._restore_state(record)["patches"]] == [second["job_id"]]
+
+
+def test_region_ai_erase_can_cover_several_regions_in_one_crop(tmp_path, monkeypatch):
+    # 2026-12-06: 사망플래그 2권 150쪽 R3·R4처럼 가까운 두 영역을 한 번에 지우고 싶다.
+    img_path = _session_with_image(tmp_path, monkeypatch)
+    page = np.full((200, 160, 3), 255, np.uint8)
+    page[40:70, 30:40] = 0
+    page[120:150, 100:110] = 0
+    cv2.imwrite(str(img_path), page)
+    client = TestClient(app.create_app())
+    calls = []
+    fake = _fake_erase_factory()
+
+    def counting(*args, **kwargs):
+        calls.append(args[0].shape)
+        return fake(*args, **kwargs)
+
+    monkeypatch.setattr(ate, "erase_page_text", counting)
+    record = app._restore_record("s1", "p1")
+    _write_regions(record, [
+        {"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 30, 40, 50]},
+        {"region_id": 2, "region_instance_ref": "auto|tg:2", "unboxed_rect": [90, 110, 40, 50]},
+    ])
+
+    def erase(body):
+        started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", **body})
+        assert started.status_code == 200, started.text
+        job = _wait_job(client, started.json()["job_id"])
+        assert job["status"] == "done", job
+        return job
+
+    erase({"region_id": 1})
+    assert len(app._restore_state(record)["patches"]) == 1
+    job = erase({"region_id": 1, "extra_region_ids": [2]})
+    assert job["meta"]["region_ids"] == [1, 2]
+    assert len(calls) == 2  # 두 영역도 모델 호출은 한 번
+    cx, cy, cw, ch = job["meta"]["context_rect"]
+    assert cx <= 20 and cy <= 30 and cx + cw >= 130 and cy + ch >= 160  # 두 영역을 모두 감싼다
+    patches = app._restore_state(record)["patches"]
+    assert [p["id"] for p in patches] == [job["job_id"]]  # R1 단독 패치는 교체된다
+    assert patches[0]["region_refs"] == ["auto|tg:1", "auto|tg:2"]
+
+    # 영역 2만 지워져도 R1이 남아 있으면 패치는 유지한다.
+    _write_regions(record, [{"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 30, 40, 50]}])
+    assert app.prune_stale_region_ai_patches(record) == []

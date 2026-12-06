@@ -17,6 +17,7 @@ function tagPatches(patches, pageKey) {
 }
 
 function patchLabel(patch) {
+  if (Array.isArray(patch.region_ids) && patch.region_ids.length > 1) return `영역 ${patch.region_ids.map((id) => `R${id}`).join("·")}`;
   if (patch.region_id != null) return `영역 R${patch.region_id}`;
   if (patch.scope === "regions") return patch.sfx_count > 0 ? `쪽 전체 · 대화 영역 + 효과음 ${patch.sfx_count}개` : "쪽 전체 · 대화 영역만";
   return "쪽 전체 · 모든 글자";
@@ -40,7 +41,7 @@ function fmtUsage(meta) {
   return [sec != null ? `${Number(sec).toFixed(0)}초` : null, cost != null ? `약 $${Number(cost).toFixed(3)}` : null].filter(Boolean).join(" · ");
 }
 
-export default function AiErasePanel({ sessionId, page, region, disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageModel, confirmOpen, onConfirmClose, onRequestConfirm }) {
+export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageModel, confirmOpen, onConfirmClose, onRequestConfirm }) {
   const [job, setJob] = useState(null);
   const [applied, setApplied] = useState([]);
   const [error, setError] = useState("");
@@ -51,6 +52,9 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
   // 쪽 전체 모드에서 지울 범위: regions_sfx=대화 영역 + 효과음 찾기(효과음 위치도 함께 찾아 지우고 영역 후보로 추가),
   // regions=영역(R) 안의 글자만(효과음 등은 원본 유지), page=쪽 전체 글자
   const [scope, setScope] = useState("regions_sfx");
+  // 영역 모드에서 함께 지울 영역(R 번호). 고른 영역들을 모두 감싸는 크롭 하나로 한 번에 보낸다.
+  const [extraIds, setExtraIds] = useState([]);
+  useEffect(() => { setExtraIds([]); }, [region?.id, page?.id]);
   const pageKey = page ? `${sessionId}:${page.id}` : "";
 
   // 적용된 AI 지움 목록을 화면의 영역 정보 패널이 볼 수 있게 알린다(영역 옵션의 "AI" 선택 상태 표시용).
@@ -107,10 +111,11 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
     setError("");
     try {
       const regionId = region?.id ?? null;
-      const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx" }) });
+      const extra = regionId != null ? extraIds.filter((id) => id !== regionId) : [];
+      const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx" }) });
       setJob(started);
       onCandidate?.(null);
-      setStatus?.(regionId != null ? `R${regionId} 영역만 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
+      setStatus?.(regionId != null ? `${[regionId, ...extra].map((id) => `R${id}`).join("·")} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
     } catch (exc) {
       setError(String(exc.message || exc));
     }
@@ -191,6 +196,15 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
   }
 
   if (!page) return null;
+  // 함께 지울 후보: 선택 영역에서 가까운 순으로 8개(사각형 사이 거리 기준).
+  const gapBetween = (a, b) => {
+    const dx = Math.max(0, Math.max(a[0], b[0]) - Math.min(a[0] + a[2], b[0] + b[2]));
+    const dy = Math.max(0, Math.max(a[1], b[1]) - Math.min(a[1] + a[3], b[1] + b[3]));
+    return Math.hypot(dx, dy);
+  };
+  const nearbyRegions = region?.rect
+    ? pageRegions.filter((item) => item.id !== region.id).map((item) => ({ ...item, gap: gapBetween(region.rect, item.rect) })).sort((a, b) => a.gap - b.gap).slice(0, 8)
+    : [];
   const done = job?.status === "done";
   // 대기 상태에서는 아무것도 그리지 않는다. 시작은 도구 모음의 AI 지우개에서 한다.
   const showCard = Boolean(running || done || error || (applied.length && !collapsed));
@@ -229,15 +243,29 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
           <div className="ai-erase-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
-            <h2 id="ai-erase-title">{region ? `R${region.id} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
+            <h2 id="ai-erase-title">{region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
             <p>{region
-              ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 다른 영역은 다시 보내거나 바꾸지 않습니다."
+              ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 고르지 않은 영역은 바꾸지 않습니다."
               : "마스크 결과가 아쉬운 페이지에만 쓰세요. 원본 페이지를 이미지 모델로 보내 글자를 지운 배경을 받습니다. 영역과 OCR은 그대로이고, 번역은 글자 입히기에서 얹습니다."}</p>
             <dl className="ai-erase-facts">
               <div><dt>경로</dt><dd>{providerOf(imageModel)}<small> {imageModel || "-"} · 번역 경로와 따로 정해집니다</small></dd></div>
               <div><dt>시간</dt><dd>20초 안팎</dd></div>
               <div><dt>비용</dt><dd>{region ? "한 영역에 약 2센트" : "한 장에 약 3~5센트"} (외부 API 요금이 발생합니다)</dd></div>
             </dl>
+            {region && nearbyRegions.length ? (
+              <fieldset className="ai-erase-extra">
+                <legend>함께 지울 영역</legend>
+                <p className="hint">고른 영역까지 모두 감싸는 크롭 하나로 한 번에 보냅니다. 각 영역 안의 글자 획만 합성하고, 영역 사이 그림은 그대로 둡니다. 크롭이 커질수록 비용이 조금 늘 수 있습니다.</p>
+                <div className="ai-erase-extra-list">
+                  {nearbyRegions.map((item) => (
+                    <label key={item.id} className="check">
+                      <input type="checkbox" checked={extraIds.includes(item.id)} onChange={(event) => setExtraIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                      R{item.id}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
             {!region ? (
               <fieldset className="ai-erase-scope">
                 <legend>지울 범위</legend>
@@ -249,7 +277,7 @@ export default function AiErasePanel({ sessionId, page, region, disabled, onCand
             {applied.some((p) => region ? p.region_id === region.id : p.region_id == null) ? <p className="ai-erase-note">{region ? "이 영역에 이미 적용된 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다." : "이미 적용된 쪽 전체 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다."}</p> : null}
             <div className="ai-erase-actions">
               <button ref={cancelRef} onClick={() => onConfirmClose?.()}>취소</button>
-              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy}>{region ? `R${region.id}만 AI로 지우기` : "AI로 글자 지우기"}</button>
+              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy}>{region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
             </div>
           </div>
         </div>
