@@ -1,0 +1,108 @@
+"""TrueType 글꼴의 글자 폭을 가로로만 줄인 파생 글꼴을 만든다(장체).
+
+자간이 아니라 글자 모양 자체를 좁힌다. 렌더러(PIL)와 글자 입히기 편집창(브라우저 FontFace)이 같은 파일을
+쓰므로 측정·줄바꿈·편집 화면이 함께 맞는다.
+
+라이선스: 나눔글꼴은 SIL OFL 1.1이고 "NanumSquareRound"는 예약 글꼴 이름(RFN)이다. 수정본은 예약 이름을
+쓸 수 없으므로 이름 테이블의 글꼴 이름을 --family로 바꾼다. 저작권 표기(nameID 0)와 라이선스 표기는 그대로 둔다.
+
+사용 예:
+    python scripts/make_condensed_font.py Fonts/NanumSquareRoundR.ttf Fonts/SqRoundCondR.ttf \
+        --scale 0.9 --family "SqRound Condensed" --family-ko "스퀘어라운드 장체" --style Regular
+개발용 의존성: fonttools (requirements-dev.txt)
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from fontTools.ttLib import TTFont
+
+HINTING_TABLES = ("fpgm", "prep", "cvt ", "hdmx", "LTSH", "VDMX")
+
+
+def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str) -> None:
+    font = TTFont(str(src))
+    glyf = font["glyf"]
+    hmtx = font["hmtx"]
+
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        if glyph.isComposite():
+            for component in glyph.components:
+                component.x = int(round(component.x * scale))
+        elif glyph.numberOfContours > 0:
+            coords = glyph.coordinates
+            for index in range(len(coords)):
+                x, y = coords[index]
+                coords[index] = (int(round(x * scale)), y)
+        # 가로로 줄이면 힌팅 명령이 가리키는 점 위치가 어긋나므로 지운다(작은 크기에서 깨지는 것을 막는다).
+        glyph.removeHinting()
+    for name in font.getGlyphOrder():
+        glyf[name].recalcBounds(glyf)
+        advance, _lsb = hmtx[name]
+        glyph = glyf[name]
+        lsb = getattr(glyph, "xMin", 0) if getattr(glyph, "numberOfContours", 0) else 0
+        hmtx[name] = (int(round(advance * scale)), int(lsb))
+
+    for tag in HINTING_TABLES:
+        if tag in font:
+            del font[tag]
+    if "gasp" in font:
+        # 힌팅을 지웠으니 모든 크기에서 부드럽게(그레이스케일) 그리게 한다.
+        font["gasp"].gaspRange = {0xFFFF: 0x000A}
+
+    if "kern" in font:
+        for table in font["kern"].kernTables:
+            if hasattr(table, "kernTable"):
+                table.kernTable = {pair: int(round(value * scale)) for pair, value in table.kernTable.items()}
+    # GPOS의 위치 조정값(커닝 등)은 그대로 둔다. 한글 대사에서는 거의 쓰이지 않고, 줄인 폭 대비 약간 넓은 정도다.
+
+    head = font["head"]
+    head.xMin = int(round(head.xMin * scale))
+    head.xMax = int(round(head.xMax * scale))
+    hhea = font["hhea"]
+    hhea.advanceWidthMax = max(advance for advance, _ in hmtx.metrics.values())
+    if "OS/2" in font:
+        font["OS/2"].xAvgCharWidth = int(round(font["OS/2"].xAvgCharWidth * scale))
+        font["OS/2"].usWidthClass = 3 if scale < 0.95 else font["OS/2"].usWidthClass  # 3 = Condensed
+
+    ps_name = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
+    names = {
+        1: family,
+        2: style,
+        3: f"{ps_name};condensed-{scale:g}",
+        4: f"{family} {style}",
+        6: ps_name,
+        16: family,
+        17: style,
+    }
+    name_table = font["name"]
+    for record in list(name_table.names):
+        if record.nameID not in names:
+            continue
+        is_korean = record.platformID == 3 and record.langID == 0x0412
+        value = names[record.nameID]
+        if is_korean and record.nameID in (1, 4, 16):
+            value = family_ko if record.nameID != 4 else f"{family_ko} {style}"
+        record.string = value
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    font.save(str(dst))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("src", type=Path)
+    parser.add_argument("dst", type=Path)
+    parser.add_argument("--scale", type=float, default=0.9, help="가로 배율(0.9 = 글자 폭 90%%)")
+    parser.add_argument("--family", required=True)
+    parser.add_argument("--family-ko", required=True)
+    parser.add_argument("--style", default="Regular")
+    args = parser.parse_args()
+    condense(args.src, args.dst, args.scale, args.family, args.family_ko, args.style)
+    print(f"{args.dst} (가로 {args.scale:g}배)")
+
+
+if __name__ == "__main__":
+    main()

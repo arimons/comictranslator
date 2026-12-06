@@ -84,8 +84,9 @@ _FONT_IMPACT           = Path("Fonts/Pretendard-Black.otf")
 _FONT_SERIF_EMPHASIS   = _first_existing_font("Fonts/a트랙터.ttf", "Fonts/a트랙터.ttf")
 # Serif(회상·서술) 계열: 일본 만화의 명조 서술체를 한글 명조로 옮기면 그림체와 어긋나 2026-12-04부터 나눔스퀘어라운드로 맞춘다.
 # 예전 명조 파일은 없을 때의 대체 후보로만 남긴다.
-_FONT_MEMORY_SERIF     = _first_existing_font("Fonts/NanumSquareRoundR.ttf", "Fonts/SourceHanSerifK-Medium.otf", "Fonts/RIDIBatang.otf")
-_FONT_MEMORY_SERIF_BOLD = _first_existing_font("Fonts/NanumSquareRoundB.ttf", "Fonts/SourceHanSerifK-Bold.otf", "Fonts/RIDIBatang.otf")
+# Serif 계열은 나눔스퀘어라운드를 가로 90%로 줄인 장체(scripts/make_condensed_font.py, 2026-12-06 사용자 요청: 글자가 뚱뚱해 보임)
+_FONT_MEMORY_SERIF     = _first_existing_font("Fonts/SqRoundCondR.ttf", "Fonts/NanumSquareRoundR.ttf", "Fonts/SourceHanSerifK-Medium.otf", "Fonts/RIDIBatang.otf")
+_FONT_MEMORY_SERIF_BOLD = _first_existing_font("Fonts/SqRoundCondB.ttf", "Fonts/NanumSquareRoundB.ttf", "Fonts/SourceHanSerifK-Bold.otf", "Fonts/RIDIBatang.otf")
 _FONT_HANDWRITTEN      = Path("Fonts/NanumGiBbeumBarkEum.ttf")
 
 MIN_FIT_FONT_SIZE = 16
@@ -103,6 +104,8 @@ _FONT_TRACKING: dict[str, int] = {
     "SourceHanSerifK-Medium":  0,
     "NanumSquareRoundR":       0,
     "NanumSquareRoundB":       0,
+    "SqRoundCondR":            0,
+    "SqRoundCondB":            0,
 }
 
 _GLOBAL_TRACKING_OFFSET: int = 0

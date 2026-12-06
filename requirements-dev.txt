@@ -2,3 +2,5 @@
 # FastAPI·MCP 테스트와 검증 도구
 pytest==9.1.1
 httpx==0.28.1
+# 글꼴 파생본 생성(scripts/make_condensed_font.py)
+fonttools==4.69.1

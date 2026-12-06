@@ -550,7 +550,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertEqual(font_path_for_style("light", FONT_PATH), expected)
 
     def test_serif_bold_font_style_uses_bold_serif_font(self) -> None:
-        expected = Path("Fonts/NanumSquareRoundB.ttf")
+        expected = Path("Fonts/SqRoundCondB.ttf")
         if not expected.exists():
             self.skipTest(f"font not found: {expected}")
 

@@ -10,8 +10,9 @@
 - Light: `Freesentation-3Light.ttf`
 - Bold: `Freesentation-7Bold.ttf`
 - Impact: `Pretendard-Black.otf`
-- Serif (`memory_serif`): `NanumSquareRoundR.ttf`, 없을 때 본명조 Medium → RIDIBatang
-- Serif Bold: `NanumSquareRoundB.ttf`, 없을 때 본명조 Bold → RIDIBatang
+- Serif (`memory_serif`): `SqRoundCondR.ttf`, 없을 때 `NanumSquareRoundR.ttf` → 본명조 Medium → RIDIBatang
+- Serif Bold: `SqRoundCondB.ttf`, 없을 때 `NanumSquareRoundB.ttf` → 본명조 Bold → RIDIBatang
+- 2026-12-06 변경: 나눔스퀘어라운드가 대사에 쓰기에 글자가 넓어 보인다는 사용자 의견에 따라, 글자 모양을 가로 90%로 줄인 장체를 Serif 계열 기본으로 바꿨습니다. 자간이 아니라 글자 윤곽·글자 폭을 줄인 것이고, `scripts/make_condensed_font.py`로 원본 R·B에서 만들었습니다(힌팅은 지움). 나눔글꼴은 OFL 1.1이고 "NanumSquareRound"가 예약 글꼴 이름이라 수정본의 글꼴 이름은 "SqRound Condensed"(한글 "스퀘어라운드 장체")로 바꿨으며 저작권 표기는 그대로 두었습니다.
 - 2026-12-04 변경: 일본 만화의 명조 서술체를 한글 명조(본명조)로 옮기면 획 대비가 강해 그림체와 어긋났습니다. 사용자 확인을 거쳐 Serif 계열 기본을 나눔스퀘어라운드로 바꿨습니다. Bold는 네이버 공식 웹폰트 배포처(아래 CSS가 가리키는 `NanumSquareRoundB.ttf`, 기존 R과 같은 출처)에서 받았습니다.
 - Handwritten: `NanumGiBbeumBarkEum.ttf`
 - 대체 글꼴(2026-12-05): 고른 글꼴에 없는 글자는 `Pretendard-Medium.otf`, 그다음 `NotoEmoji.ttf`(흑백 이모지, Google Fonts 배포본, OFL)로 그립니다. LLM 번역문에 섞여 오는 ♪ ♡ 💢 같은 기호가 빈칸으로 찍히지 않게 하려는 것입니다. 순서는 `render_text_overlay.py`의 `GLYPH_FALLBACK_FONT_PATHS`가 정본입니다. `Fonts/*`는 gitignore 대상이므로 이 파일은 `git add -f`로 올려야 다른 환경에 따라갑니다.
@@ -52,6 +53,7 @@
 | SUIT-Variable | 1 | SIL OFL 1.1 | `licenses/SUIT-OFL.txt` |
 | SourceHanSerifK Medium, Bold | 2 | SIL OFL 1.1 | `licenses/SourceHanSerif-OFL.txt` |
 | NanumSquareRound R, B | 2 | 네이버 나눔글꼴 라이선스 | `licenses/NAVER-NanumFonts-License.txt` |
+| SqRoundCond R, B (NanumSquareRound 가로 90% 수정본, 이름 변경) | 2 | 네이버 나눔글꼴 라이선스(OFL 1.1) | `licenses/NAVER-NanumFonts-License.txt` |
 | NanumGiBbeumBarkEum (클로바 나눔손글씨) | 1 | 네이버 나눔글꼴 라이선스로 판단 | `licenses/NAVER-NanumFonts-License.txt` |
 
 - Freesentation, Pretendard, SUIT의 라이선스 파일은 각 폰트 파일에 내장된 저작권 문구와 OFL 1.1 표준 전문으로 만들었다. 공식 배포처는 각 파일 첫 줄에 적었다.
