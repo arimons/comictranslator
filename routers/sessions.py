@@ -116,6 +116,7 @@ def build_router(app_module) -> APIRouter:
             "images": images,
             "hydration_pending": app_module.load_hydration_pending(session_id),
             "font_scale_preset": effective_font_scale_preset(data),
+            "last_image_id": app_module.load_last_page(session_id).get("image_id"),
         }
 
     @router.get("/api/session/{session_id}/page/{image_id}")
@@ -128,6 +129,11 @@ def build_router(app_module) -> APIRouter:
         data["project_name"] = req.project_name.strip()[:120]
         app_module.save_session(data)
         return {"session": data}
+
+    @router.post("/api/session/last-page")
+    def update_session_last_page(req: app_module.SessionLastPageRequest) -> dict[str, Any]:
+        # 페이지를 넘길 때마다 화면이 알려 준다. 다른 기기에서 열어도 이 쪽에서 이어 간다.
+        return {"ok": True, "last_page": app_module.save_last_page(req.session_id, req.image_id)}
 
     @router.post("/api/session/overlay-font-scale")
     def update_session_font_scale(req: app_module.SessionFontScaleRequest) -> StreamingResponse:

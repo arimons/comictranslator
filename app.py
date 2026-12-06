@@ -464,6 +464,11 @@ class SessionMetaRequest(BaseModel):
     project_name: str = ""
 
 
+class SessionLastPageRequest(BaseModel):
+    session_id: str
+    image_id: str
+
+
 class SessionFontScaleRequest(BaseModel):
     session_id: str
     preset: str
@@ -717,6 +722,30 @@ def save_session(data: dict[str, Any]) -> None:
     write_json(session_dir(data["session_id"]) / "project.json", portable)
 
 
+def last_page_path(session_id: str) -> Path:
+    """프로젝트별 마지막으로 보던 페이지 기록. 여러 기기·브라우저에서 서버에 접속해도 같은 쪽에서 이어 가게 한다.
+
+    project.json은 여러 작업이 읽고 다시 쓰므로 페이지를 넘길 때마다 쓰지 않고 작은 파일에 따로 둔다."""
+    return session_dir(session_id) / "work" / "last_page.json"
+
+
+def load_last_page(session_id: str) -> dict[str, Any]:
+    data = load_json(last_page_path(session_id), default={})
+    return data if isinstance(data, dict) else {}
+
+
+def save_last_page(session_id: str, image_id: str) -> dict[str, Any]:
+    images = load_session(session_id).get("images", [])
+    ids = [item.get("id") for item in sorted_image_records(images)]
+    if image_id not in ids:
+        raise HTTPException(status_code=404, detail=f"페이지를 찾을 수 없습니다: {image_id}")
+    record = {"image_id": image_id, "page_number": ids.index(image_id) + 1, "updated_at": dt.datetime.now().isoformat(timespec="seconds")}
+    path = last_page_path(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, record)
+    return record
+
+
 def delete_session(session_id: str) -> None:
     base = session_dir(session_id)
     if base.exists():
@@ -765,6 +794,15 @@ def project_ocr_model(session_id: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _last_page_summary(base: Path, images: list[dict[str, Any]]) -> dict[str, Any]:
+    data = load_json(base / "work" / "last_page.json", default={})
+    image_id = data.get("image_id") if isinstance(data, dict) else None
+    ids = [item.get("id") for item in sorted_image_records(images)]
+    if not image_id or image_id not in ids:
+        return {}
+    return {"last_image_id": image_id, "last_page_number": ids.index(image_id) + 1, "last_page_at": data.get("updated_at", "")}
+
+
 def recent_sessions_page(limit: int | None, offset: int = 0, sort: str = "recent") -> tuple[list[dict[str, Any]], int]:
     """(해당 구간의 프로젝트 목록, 합쳐진 뒤 전체 프로젝트 수). limit=None이면 offset부터 끝까지.
 
@@ -791,6 +829,8 @@ def recent_sessions_page(limit: int | None, offset: int = 0, sort: str = "recent
             "image_count": len(images),
             "first_image": images[0].get("name", ""),
             "thumbnail_url": file_url(first_input),
+            # 마지막으로 보던 페이지(어느 기기에서든). 홈 카드와 '이어서 작업'이 쓴다.
+            **_last_page_summary(session_json.parent, images),
             "_updated_ts": mtime,
             "_image_hashes": image_hash_set,
             **progress,

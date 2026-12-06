@@ -330,6 +330,8 @@ export default function App() {
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
   // 프로젝트를 만들기 전(홈 화면)에 고른 프리셋. 프로젝트가 생기면 처음 읽을 때 한 번 저장한다.
   const pendingFontScaleRef = useRef("");
+  // 서버에 기록된 이 프로젝트의 마지막 페이지(refresh가 채운다)
+  const serverLastImageIdRef = useRef("");
   const [overlayEditVersion, setOverlayEditVersion] = useState(0);
   const [overlayApplyRequest, setOverlayApplyRequest] = useState(0);
   const [toolsOpen, setToolsOpen] = useState(true);
@@ -1136,6 +1138,7 @@ export default function App() {
     const data = await api(`/api/session/${sid}`);
     // 요청 사이에 다른 세션을 열었으면 이전 세션 응답으로 이미지 목록을 덮어쓰지 않는다.
     if (sid !== sessionIdRef.current) return;
+    serverLastImageIdRef.current = data.last_image_id || "";
     if (!projectNameDirtyRef.current) {
       setProjectName(data.session?.project_name || "");
     }
@@ -1795,12 +1798,15 @@ export default function App() {
     if (!recent?.session_id) return false;
     setHomeNotice("");
     // 세션을 바꾸기 전에 읽어야 이전 세션 선택이 저장돼도 영향받지 않는다
-    const lastImageId = readSessionSettings(recent.session_id).lastImageId;
+    const localLastImageId = readSessionSettings(recent.session_id).lastImageId;
     setSessionTracked(recent.session_id);
     selectedIdRef.current = "";
+    serverLastImageIdRef.current = "";
     const imgs = await refreshOrLeaveMissing(recent.session_id);
     if (imgs === null) return false;
     if (sessionIdRef.current !== recent.session_id) return false;
+    // 마지막 페이지는 서버 기록(어느 기기에서든 마지막으로 본 쪽)을 먼저 쓰고, 없으면 이 브라우저 기록을 쓴다.
+    const lastImageId = serverLastImageIdRef.current || recent.last_image_id || localLastImageId;
     scheduleLazyRefresh(recent.session_id);
     const lastIndex = imgs?.length ? imgs.findIndex((img) => img.id === lastImageId) : -1;
     if (imgs?.length) {

@@ -387,6 +387,8 @@ textarea {
 .recent-project-progress { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; font-size: 12px; margin-top: 15px; color: #5d6877; }
 .recent-project-progress strong { color: #334155; font-weight: 600; }
 .recent-project-analysis { margin-top: 5px; font-size: 11px; color: var(--muted); }
+.recent-project-last-page { font-size: 11px; color: var(--muted); }
+.recent-project-last-page strong { color: var(--blue); }
 .recent-note { margin-top: 14px; }
 .recent-sort { font-size: 13px; padding: 4px 8px; border: 1px solid var(--line, #d7dbe0); border-radius: 6px; background: transparent; color: inherit; }
 .recent-load-more { margin-top: 16px; padding: 14px 0; text-align: center; font-size: 13px; color: var(--muted, #6b7280); }

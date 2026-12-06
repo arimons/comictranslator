@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { writeSessionSettings } from "../lib.js";
+import { api, writeSessionSettings } from "../lib.js";
 import { OPEN_WORKSPACE_KEY, RESUME_KEY, readResumeTarget } from "../workspaceResume.js";
 
 // 서버 재시작·새로고침 뒤 보던 프로젝트로 돌아가기와, 프로젝트별 마지막으로 보던 페이지 기억.
@@ -24,6 +24,16 @@ export default function useWorkspaceResume({
     if (!images.some((img) => img.id === selectedId)) return;
     writeSessionSettings(sessionId, { lastImageId: selectedId });
   }, [workspaceStarted, sessionId, selectedId, images]);
+
+  // 서버(프로젝트 폴더)에도 남겨 다른 기기·브라우저에서 열어도 이 쪽에서 이어 간다.
+  // 페이지가 바뀔 때만 돈다(작업 진행 중 목록 갱신으로 타이머가 계속 미뤄지지 않게). 빠르게 넘길 때는 멈춘 쪽만 보낸다.
+  useEffect(() => {
+    if (!workspaceStarted || !sessionId || !selectedId) return undefined;
+    const timer = setTimeout(() => {
+      api("/api/session/last-page", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selectedId }) }).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [workspaceStarted, sessionId, selectedId]);
 
   useEffect(() => {
     if (!workspaceStarted || !sessionId) return;

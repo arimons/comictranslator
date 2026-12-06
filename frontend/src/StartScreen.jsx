@@ -140,6 +140,7 @@ export default function StartScreen({
                           <time dateTime={date} title="프로젝트와 저장된 작업 파일의 마지막 변경 시각">{workDate(date)}</time>
                           <span className="recent-project-progress">결과 생성 <strong>{recent.final_count ?? 0} / {recent.image_count}장</strong></span>
                           <span className="recent-project-analysis">분석 {recent.analysis_count ?? 0} / {recent.image_count}장</span>
+                          {recent.last_page_number ? <span className="recent-project-last-page" title={`어느 기기에서든 마지막으로 본 쪽${recent.last_page_at ? ` (${recent.last_page_at.replace("T", " ")})` : ""}. 열면 이 쪽에서 이어 갑니다.`}>마지막 작업 <strong>{recent.last_page_number}쪽</strong></span> : null}
                           <span className="recent-project-route" title="이 프로젝트의 OCR·번역 모델(LLM 경로). 이미지 작업도 이 제공자를 따라갑니다.">
                             번역 경로 <strong>{ocrModelLabel ? ocrModelLabel(recent.ocr_model) : (recent.ocr_model || "기본")}</strong>
                           </span>
