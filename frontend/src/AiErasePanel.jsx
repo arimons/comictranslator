@@ -180,6 +180,29 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     }
   }
 
+  // 확인 창이 열려 있는 동안 보낼 크롭 크기로 비용을 추정한다(함께 지울 영역을 바꿀 때마다 다시). 모델 호출은 없다.
+  const [estimate, setEstimate] = useState(null);
+  const extraKey = extraIds.join(",");
+  useEffect(() => {
+    if (!confirmOpen || !sessionId || !page?.id) return undefined;
+    let cancelled = false;
+    setEstimate((current) => (current ? { ...current, loading: true } : { loading: true }));
+    const regionId = region?.id ?? null;
+    api("/api/restore/ai-erase/estimate", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: regionId != null ? extraIds : [] }) })
+      .then((result) => { if (!cancelled) setEstimate(result); })
+      .catch(() => { if (!cancelled) setEstimate({ failed: true }); });
+    return () => { cancelled = true; };
+  }, [confirmOpen, sessionId, page?.id, region?.id, extraKey, ocrModel]);
+
+  function costText() {
+    const fallback = region ? "한 영역에 약 2센트" : "한 장에 약 3~5센트";
+    if (!estimate || (estimate.loading && estimate.estimated_cost_usd == null)) return "추정 중…";
+    if (estimate.failed || estimate.estimated_cost_usd == null) return `${fallback} (이 모델의 지난 기록이 부족해 크기별로 추정하지 못했습니다)`;
+    const cents = (usd) => (usd * 100).toFixed(1);
+    const size = Array.isArray(estimate.crop_size) ? ` · 크롭 ${estimate.crop_size[0]}×${estimate.crop_size[1]}` : "";
+    return `약 ${cents(estimate.estimated_cost_usd)}센트 (${cents(estimate.low_usd)}-${cents(estimate.high_usd)})${size} · 지난 ${Number(estimate.samples).toLocaleString()}건 기준`;
+  }
+
   // 확인 창: 비용이 드는 작업이라 한 번 더 묻는다. 기본 포커스는 취소에 둔다.
   const cancelRef = useRef(null);
   useEffect(() => {
@@ -250,7 +273,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             <dl className="ai-erase-facts">
               <div><dt>경로</dt><dd>{providerOf(imageModel)}<small> {imageModel || "-"} · 번역 경로와 따로 정해집니다</small></dd></div>
               <div><dt>시간</dt><dd>20초 안팎</dd></div>
-              <div><dt>비용</dt><dd>{region ? "한 영역에 약 2센트" : "한 장에 약 3~5센트"} (외부 API 요금이 발생합니다)</dd></div>
+              <div><dt>비용</dt><dd>{costText()} <small>외부 API 요금이 발생합니다</small></dd></div>
             </dl>
             {region && nearbyRegions.length ? (
               <fieldset className="ai-erase-extra">

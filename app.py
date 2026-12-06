@@ -3472,6 +3472,59 @@ def submit_restore_job(req: RestoreRunRequest) -> dict[str, Any]:
 AI_ERASE_ENGINE = "ai-erase"
 
 
+def _ai_erase_region_info(record: dict[str, Any], region_id: int, extra_region_ids: list[int], w: int, h: int) -> dict[str, Any]:
+    """영역 AI 지우기의 대상 영역과 크롭. 여러 영역이면 사각형들의 합집합을 감싸는 크롭 하나를 쓴다.
+
+    실제 요청(submit_ai_erase_job)과 비용 추정(estimate_ai_erase_cost)이 같은 크롭을 쓰도록 한곳에서 계산한다."""
+    from pipeline.ai_erase_region import context_rect, region_erase_rect, union_rect
+
+    regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
+    ids = [int(region_id)] + [int(i) for i in extra_region_ids if int(i) != int(region_id)]
+    ids = list(dict.fromkeys(ids))
+    picked: list[tuple[int, dict, list[int]]] = []
+    for rid in ids:
+        region = next((r for r in regions if int(r.get("region_id", -1)) == rid), None)
+        rect = region_erase_rect(region) if region else None
+        if rect is None:
+            raise HTTPException(status_code=404, detail=f"R{rid} 영역을 찾을 수 없습니다. 영역 분석을 먼저 적용하세요.")
+        picked.append((rid, region, rect))
+    rect = picked[0][2] if len(picked) == 1 else union_rect([item[2] for item in picked])
+    info: dict[str, Any] = {
+        "region_id": ids[0],
+        "region_ref": picked[0][1].get("region_instance_ref") or picked[0][1].get("region_ref"),
+        "region_rect": rect,
+        "context_rect": context_rect(rect, w, h),
+    }
+    if len(picked) > 1:
+        # 여러 영역을 한 크롭으로 지울 때: 영역마다 사각형·참조를 남겨 교체·정리에 쓴다.
+        info["region_ids"] = ids
+        info["region_refs"] = [item[1].get("region_instance_ref") or item[1].get("region_ref") for item in picked]
+        info["region_rects"] = [item[2] for item in picked]
+    return info
+
+
+def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
+    """AI 지우기를 보내기 전 비용 추정. 보낼 크롭 크기와 같은 모델의 지난 기록으로 계산한다(모델 호출 없음)."""
+    import cv2
+
+    from pipeline.ai_erase_cost import cost_model_for, estimate_cost, request_size_for
+    from pipeline.gemini_image import image_model_for
+
+    model = image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
+    record = _restore_record(req.session_id, req.image_id)
+    page = cv2.imread(str(record["input_path"]), cv2.IMREAD_UNCHANGED)
+    if page is None:
+        raise HTTPException(status_code=404, detail="원본 이미지를 읽을 수 없습니다")
+    h, w = page.shape[:2]
+    if req.region_id is not None:
+        crop = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)["context_rect"]
+    else:
+        crop = [0, 0, w, h]
+    request_w, request_h = request_size_for(model, crop[2], crop[3])
+    estimate = estimate_cost(cost_model_for(SESSION_ROOT, model), request_w, request_h)
+    return {"model": model, "crop_size": [int(crop[2]), int(crop[3])], "request_size": [request_w, request_h], **(estimate or {"estimated_cost_usd": None})}
+
+
 def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     """원본 페이지를 이미지 편집 모델로 보내 글자를 지운 배경을 만든다. 끝나면 바로 배경 복원 패치로
     적용되어(job["applied"]) 렌더 때 합성된다. 되돌리기는 /api/restore/patch/remove."""
@@ -3491,30 +3544,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     h, w = page.shape[:2]
     region_info: dict[str, Any] | None = None
     if req.region_id is not None:
-        from pipeline.ai_erase_region import context_rect, region_erase_rect, union_rect
-
-        regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
-        ids = [int(req.region_id)] + [int(i) for i in req.extra_region_ids if int(i) != int(req.region_id)]
-        ids = list(dict.fromkeys(ids))
-        picked: list[tuple[int, dict, list[int]]] = []
-        for rid in ids:
-            region = next((r for r in regions if int(r.get("region_id", -1)) == rid), None)
-            rect = region_erase_rect(region) if region else None
-            if rect is None:
-                raise HTTPException(status_code=404, detail=f"R{rid} 영역을 찾을 수 없습니다. 영역 분석을 먼저 적용하세요.")
-            picked.append((rid, region, rect))
-        rect = picked[0][2] if len(picked) == 1 else union_rect([item[2] for item in picked])
-        region_info = {
-            "region_id": ids[0],
-            "region_ref": picked[0][1].get("region_instance_ref") or picked[0][1].get("region_ref"),
-            "region_rect": rect,
-            "context_rect": context_rect(rect, w, h),
-        }
-        if len(picked) > 1:
-            # 여러 영역을 한 크롭으로 지울 때: 영역마다 사각형·참조를 남겨 교체·정리에 쓴다.
-            region_info["region_ids"] = ids
-            region_info["region_refs"] = [item[1].get("region_instance_ref") or item[1].get("region_ref") for item in picked]
-            region_info["region_rects"] = [item[2] for item in picked]
+        region_info = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)
     job_id = f"{dt.datetime.now().strftime('%H%M%S')}_{AI_ERASE_ENGINE}_{hashlib.sha1(str(time.time_ns()).encode()).hexdigest()[:6]}"
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
     job: dict[str, Any] = {
