@@ -31,7 +31,7 @@
 - 렌더러: `vertical_text_columns`가 세로쓰기 `text_override`를 줄마다 한 열로 나눈다. 모든 줄이 한 글자(또는 점·종결부호)인 예전 형식은 한 열로 두고, 점·종결부호만 있는 줄은 앞 열에 붙인다. `Layout.columns`(열마다 글자 수), `vertical_columns_layout`(크기 지정 또는 맞춤, 원본 글자 상한 적용), `_draw_vertical_columns`(열 위쪽 맞춤, 묶음은 inner 가운데, 열 간격 0.3em)를 추가했다. overlay_layout의 `text_layout`은 열마다 한 줄, draw 기록에 `vertical_columns`(count·column_width·gap·step)와 줄마다 `column`을 남긴다.
 - 프런트: 쓰기 방향을 세로로 바꾸면 줄을 그대로 열로 쓴다(예전 형식은 한 열로 붙임). 세로 박스 편집창은 `vertical-rl` 입력창이라 Enter가 왼쪽에 새 열을 만든다. 예전 형식 글은 편집창에서 한 열로 붙여 보여 주고, 고치면 그 형식으로 저장된다. 세로 편집창 커서는 브라우저 기본 커서(분홍)를 쓴다.
 - 영향: 2권에서 세로쓰기인데 여러 글자 줄이 저장된 3개 박스(00011 tg:7, 00123 tg:2, 00127 tg:11)는 지금까지 가로줄로 그려졌고, 다시 그리면 여러 열이 된다. `/tmp`에 렌더해 세 박스가 오른쪽 열부터 그려지는 것을 확인했다.
-- 확인: 테스트 841개 통과(예전 동작을 확인하던 `test_text_override_line_breaks_are_preserved_even_in_tall_rect`를 새 기준으로 고침), 프런트 13개 통과. 세로 편집창은 브라우저에서 직접 써 보지 않았다(미확인).
+- 확인: 테스트 840개 통과(예전 동작을 확인하던 `test_text_override_line_breaks_are_preserved_even_in_tall_rect`를 새 기준으로 고침), 프런트 13개 통과. 세로 편집창은 브라우저에서 직접 써 보지 않았다(미확인).
 
 ## 2026-12-06 외곽선 자간 보정을 절반으로 (커밋·서버 반영 완료)
 
