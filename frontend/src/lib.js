@@ -657,10 +657,12 @@ export function pageScale(image) {
   return Number.isFinite(height) && height > 0 ? height / REFERENCE_PAGE_HEIGHT : 1;
 }
 
+// 표시값은 그 px가 되는 가장 작은 pt다. 저해상도에서는 여러 pt가 같은 px가 되는데(예: 3권 37·38pt → 21px),
+// 입력한 값과 다시 보이는 값이 엇갈리지 않게 한 값으로 정한다.
 export function pxToPt(px, image) {
   const value = Number(px);
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.max(1, Math.round(value / pageScale(image)));
+  return Math.max(1, Math.ceil((value - 0.5) / pageScale(image) - 1e-9));
 }
 
 export function ptToPx(pt, image) {
@@ -669,17 +671,18 @@ export function ptToPx(pt, image) {
   return Math.max(1, Math.round(value * pageScale(image)));
 }
 
-// 외곽선 두께: 0은 0으로 둔다(외곽선 없음).
+// 외곽선 두께: 0은 0으로 둔다(외곽선 없음). 가장자리 안티앨리어싱으로 해상도와 상관없이 약 1px가 덜 굵어 보이므로
+// 1px는 고정하고 그 위만 비율로 바꾼다: px = 배율 × (pt − 1) + 1 (렌더러 scaled_stroke_px와 같은 식).
 export function strokePxToPt(px, image) {
   const value = Number(px);
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.max(1, Math.round(value / pageScale(image)));
+  return Math.max(1, Math.ceil((value - 1.5) / pageScale(image) + 1 - 1e-9));
 }
 
 export function strokePtToPx(pt, image) {
   const value = Number(pt);
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.max(1, Math.round(value * pageScale(image)));
+  return Math.max(1, Math.round(pageScale(image) * (value - 1) + 1));
 }
 
 // pt로 deltaPt만큼 키우거나 줄인 px. 저해상도에서 반올림 때문에 그대로면 1px이라도 움직인다.

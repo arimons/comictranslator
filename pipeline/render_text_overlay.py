@@ -147,14 +147,25 @@ def scaled_px(value: float) -> int:
     return max(1, int(round(value * _PAGE_SCALE)))
 
 
+def scaled_stroke_px(width_at_reference: float) -> int:
+    """세로 1920px 기준 외곽선 두께를 지금 페이지 px로 바꾼다. 0은 0(외곽선 없음).
+
+    외곽선 가장자리는 안티앨리어싱으로 해상도와 상관없이 약 1px가 덜 굵어 보인다. 비율대로만 줄이면 저해상도에서
+    눈에 띄게 가늘어지므로(3권 1080px에서 기준 4가 2px로 줄어 2권의 3-4보다 얇아 보임) 1px는 고정하고 그 위만 비율로 줄인다.
+    """
+    if width_at_reference <= 0:
+        return 0
+    return max(1, int(round(_PAGE_SCALE * (width_at_reference - 1) + 1)))
+
+
 def set_page_scale(page_height: int | float | None) -> float:
     """이 페이지의 해상도 배율을 정하고 고정 px 기준값들을 그 배율로 맞춘다."""
     global _PAGE_SCALE, MIN_FIT_FONT_SIZE, UNBOXED_MAX_FONT_SIZE, TEXT_STROKE_WIDTH, DARK_TEXT_STROKE_WIDTH
     _PAGE_SCALE = page_scale_for_height(page_height)
     MIN_FIT_FONT_SIZE = max(8, scaled_px(_BASE_MIN_FIT_FONT_SIZE))
     UNBOXED_MAX_FONT_SIZE = scaled_px(_BASE_UNBOXED_MAX_FONT_SIZE)
-    TEXT_STROKE_WIDTH = scaled_px(_BASE_TEXT_STROKE_WIDTH)
-    DARK_TEXT_STROKE_WIDTH = scaled_px(_BASE_DARK_TEXT_STROKE_WIDTH)
+    TEXT_STROKE_WIDTH = scaled_stroke_px(_BASE_TEXT_STROKE_WIDTH)
+    DARK_TEXT_STROKE_WIDTH = scaled_stroke_px(_BASE_DARK_TEXT_STROKE_WIDTH)
     return _PAGE_SCALE
 # 글자 자리의 글자를 지운 배경 밝기(0-255 중앙값)가 이 값보다 낮으면 어두운 배경으로 보고 흰 외곽선을 DARK_TEXT_STROKE_WIDTH로 둔다.
 DARK_BACKGROUND_LUMA = 100
