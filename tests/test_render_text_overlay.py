@@ -2863,7 +2863,10 @@ class RenderTextOverlayTest(unittest.TestCase):
             overlay_guidance={"regions": {"3": {"text_override": override_text, "force_vertical": True}}},
         )
 
-        self.assertEqual(prepared[0][4].lines, override_text.splitlines())
+        # 2026-12-06: 세로쓰기에서 줄바꿈은 열 나눔이다. 줄마다 한 열이 되고 첫 줄이 오른쪽 열이다.
+        layout = prepared[0][4]
+        self.assertEqual(len(layout.columns or []), len(override_text.splitlines()))
+        self.assertEqual(layout.lines[:3], ["자", "신", "의"])
 
     def test_text_override_line_breaks_do_not_fallback_when_lines_are_tight(self) -> None:
         if not Path(FONT_PATH).exists():
@@ -3300,3 +3303,34 @@ def test_etc_font_path_resolves_repo_relative_token(tmp_path):
     )
     loaded = load_overlay_guidance(guidance_path)
     assert Path(loaded["regions"]["1"]["font_path"]) == target_font
+
+
+class VerticalColumnsTest(unittest.TestCase):
+    """세로쓰기 줄바꿈은 열 나눔이고 첫 줄이 오른쪽 열이다(2026-12-06)."""
+
+    def test_columns_detection_keeps_legacy_char_per_line_as_one_column(self) -> None:
+        from pipeline.render_text_overlay import vertical_text_columns
+
+        self.assertIsNone(vertical_text_columns("납\n득\n이\n안\n가\n.\n.\n."))
+        self.assertIsNone(vertical_text_columns("할 수 있을 거야!"))
+        self.assertEqual(vertical_text_columns("할 수\n있을 거야!"), [["할", "수"], ["있", "을", "거", "야", "!"]])
+        # 점·종결부호만 있는 줄은 앞 열에 붙는다(사망플래그 2권 00127).
+        self.assertEqual(vertical_text_columns("죽어도\n싫어\n.\n.\n.\n!"), [["죽", "어", "도"], ["싫", "어", ".", ".", ".", "!"]])
+
+    def test_first_column_is_drawn_rightmost(self) -> None:
+        from pipeline.render_text_overlay import draw_text_block_pil, vertical_columns_layout, vertical_text_columns
+
+        image = Image.new("RGB", (300, 400), "white")
+        draw = ImageDraw.Draw(image)
+        columns = vertical_text_columns("가나\n다라마")
+        layout = vertical_columns_layout(draw, columns, (50, 50, 200, 300), Path(FONT_PATH), font_size=40)
+        self.assertEqual(layout.columns, [2, 3])
+        self.assertLessEqual(layout.measured_width, 200)
+        record: dict = {}
+        draw_text_block_pil(image, "", [50, 50, 200, 300], Path(FONT_PATH), layout=layout, draw_record=record)
+        first = [line for line in record["lines"] if line["column"] == 0]
+        second = [line for line in record["lines"] if line["column"] == 1]
+        self.assertEqual([line["text"] for line in first], ["가", "나"])
+        self.assertGreater(min(line["x"] for line in first), max(line["x"] for line in second))
+        # 열은 위쪽을 맞춘다.
+        self.assertEqual(first[0]["y"], second[0]["y"])

@@ -130,6 +130,8 @@ class Layout:
     measured_width: int
     measured_height: int
     target_lines: int
+    # 여러 열 세로쓰기: 열마다 글자 수(오른쪽 열부터). lines는 그 순서로 펼친 글자다. None이면 한 열/가로.
+    columns: list[int] | None = None
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -717,7 +719,8 @@ def overlay_layout_summary(
             "source_segment_index": cluster.get("source_segment_index"),
             "matched_cluster": cluster.get("matched_cluster", []),
             "text_source": text,
-            "text_layout": "\n".join(layout.lines),
+            # 여러 열 세로쓰기는 열마다 한 줄(편집기·첫 편집 고정이 열 구조를 그대로 쓴다)
+            "text_layout": "\n".join("".join(column) for column in layout_columns(layout)) if layout_columns(layout) else "\n".join(layout.lines),
             "lines": layout.lines,
             "writing_mode": layout_writing_mode(layout.lines),
             "bbox": [int(v) for v in bbox[:4]],
@@ -2511,6 +2514,119 @@ def wrap_tokens(
     return best[1] if best else None
 
 
+def vertical_units(text: str) -> list[str]:
+    """세로쓰기 한 열에 위에서 아래로 놓을 글자 단위. 공백은 빼고, 말줄임표·종결부호도 각각 한 칸이다."""
+    # 세로쓰기 말줄임표는 글자 간격 제어를 위해 period 3개 단위로 펼친다.
+    text = expand_vertical_ellipsis_to_periods(text)
+    # U+2015 HORIZONTAL BAR → U+2014 EM DASH (폰트에서 h=0으로 보이지 않음)
+    text = text.replace("―", "—")
+    text = re.sub(r"[—-]{2,}", "｜", text)
+    # !? / ！？ 조합은 한 칸으로 묶는다 (원본 느낌 유지).
+    raw_chars = [ch for ch in text if not ch.isspace()]
+    chars: list[str] = []
+    i = 0
+    while i < len(raw_chars):
+        ch = raw_chars[i]
+        if ch in {"!", "！"} and i + 1 < len(raw_chars) and raw_chars[i + 1] in {"?", "？"}:
+            chars.append(ch + raw_chars[i + 1])
+            i += 2
+        else:
+            chars.append(ch)
+            i += 1
+    return chars
+
+
+# 예전 세로쓰기 저장 형식(글자마다 한 줄)의 줄: 한 글자, 또는 점·종결부호만 있는 줄.
+_LEGACY_VERTICAL_ROW_RE = re.compile(r"[.．・…‥·!?！？]+")
+# 여러 열 세로쓰기의 열 사이 간격(글자 크기 대비)
+VERTICAL_COLUMN_GAP_RATIO = 0.3
+
+
+def vertical_text_columns(text: str) -> list[list[str]] | None:
+    """세로쓰기 글을 열로 나눈다. 줄 하나가 열 하나이고, 화면에서는 첫 줄이 가장 오른쪽 열이다.
+    점·종결부호만 있는 줄은 새 열이 아니라 앞 열에 이어 붙인다.
+
+    모든 줄이 한 글자(또는 점·종결부호)인 예전 형식은 한 열로 보고 None을 돌려준다.
+    """
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    if all(len(re.sub(r"\s+", "", line)) <= 1 or _LEGACY_VERTICAL_ROW_RE.fullmatch(re.sub(r"\s+", "", line)) for line in lines):
+        return None
+    columns: list[list[str]] = []
+    for line in lines:
+        units = vertical_units(line)
+        if not units:
+            continue
+        # 점·종결부호만 있는 줄은 앞 열의 끝에 붙인다(「죽어도/싫어/./././!」가 열 6개가 되지 않게).
+        if columns and _LEGACY_VERTICAL_ROW_RE.fullmatch(re.sub(r"\s+", "", line)):
+            columns[-1].extend(units)
+        else:
+            columns.append(units)
+    return columns if len(columns) >= 2 else None
+
+
+def _vertical_columns_metrics(draw: ImageDraw.ImageDraw, columns: list[list[str]], font_path: Path, font_size: int):
+    font = cached_truetype_font(str(font_path), int(font_size))
+    units = [unit for column in columns for unit in column]
+    widths = [text_size(draw, font, unit)[0] for unit in units]
+    heights = [text_size(draw, font, unit)[1] for unit in units]
+    line_height = max(int(round(font_size * 1.05)), max(heights, default=font_size))
+    col_w = max(widths, default=font_size)
+    gap = int(round(font_size * VERTICAL_COLUMN_GAP_RATIO))
+    max_unit_h = max(heights, default=font_size)
+    col_offsets = [vertical_line_offsets(column, line_height, font_size) for column in columns]
+    col_heights = [int(round((offsets[-1] if offsets else 0) + max_unit_h)) for offsets in col_offsets]
+    total_w = len(columns) * col_w + (len(columns) - 1) * gap
+    return line_height, col_w, gap, col_offsets, col_heights, total_w
+
+
+def vertical_columns_layout(
+    draw: ImageDraw.ImageDraw,
+    columns: list[list[str]],
+    inner: tuple[int, int, int, int],
+    font_path: Path,
+    font_size: int | None = None,
+    max_font_size: int | None = None,
+) -> Layout:
+    """여러 열 세로쓰기 레이아웃. font_size가 있으면 그 크기 그대로, 없으면 inner에 들어가는 가장 큰 크기."""
+    _, _, inner_w, inner_h = inner
+
+    def build(size: int) -> Layout:
+        line_height, _col_w, _gap, _offsets, col_heights, total_w = _vertical_columns_metrics(draw, columns, font_path, size)
+        return Layout(
+            font_size=size,
+            lines=[unit for column in columns for unit in column],
+            inner_rect=tuple(int(v) for v in inner),
+            line_height=line_height,
+            measured_width=int(total_w),
+            measured_height=max(col_heights, default=size),
+            target_lines=sum(len(column) for column in columns),
+            columns=[len(column) for column in columns],
+        )
+
+    if font_size:
+        return build(max(MIN_FIT_FONT_SIZE, int(font_size)))
+    start = max(MIN_FIT_FONT_SIZE, int(max_font_size) if max_font_size else 72)
+    for size in range(start, MIN_FIT_FONT_SIZE - 1, -1):
+        layout = build(size)
+        if layout.measured_width <= inner_w and layout.measured_height <= inner_h:
+            return layout
+    return build(MIN_FIT_FONT_SIZE)
+
+
+def layout_columns(layout: Layout) -> list[list[str]] | None:
+    """Layout.columns(열마다 글자 수)로 펼친 글자를 다시 열로 묶는다."""
+    if not layout.columns or len(layout.columns) < 2:
+        return None
+    columns: list[list[str]] = []
+    start = 0
+    for count in layout.columns:
+        columns.append(layout.lines[start:start + count])
+        start += count
+    return columns
+
+
 def _try_vertical_layout(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -2558,26 +2674,7 @@ def _try_vertical_layout(
                 )
         return None
 
-    # 세로쓰기 말줄임표는 글자 간격 제어를 위해 period 3개 단위로 펼친다.
-    text = expand_vertical_ellipsis_to_periods(text)
-    # U+2015 HORIZONTAL BAR → U+2014 EM DASH (폰트에서 h=0으로 보이지 않음)
-    text = text.replace("―", "—")
-    text = re.sub(r"[—-]{2,}", "｜", text)
-
-    # 공백 제거 후 글자 단위 분리
-    # 세로쓰기에서는 말줄임표와 종결부호도 각각 독립 줄로 배치한다.
-    # !? / ！？ 조합은 한 줄로 묶어 처리한다 (원본 느낌 유지).
-    raw_chars = [ch for ch in text if not ch.isspace()]
-    chars: list[str] = []
-    i = 0
-    while i < len(raw_chars):
-        ch = raw_chars[i]
-        if ch in {"!", "！"} and i + 1 < len(raw_chars) and raw_chars[i + 1] in {"?", "？"}:
-            chars.append(ch + raw_chars[i + 1])
-            i += 2
-        else:
-            chars.append(ch)
-            i += 1
+    chars = vertical_units(text)
     if not chars:
         return None
 
@@ -3262,6 +3359,39 @@ def draw_text_block(
     return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR), layout
 
 
+def _draw_vertical_columns(
+    draw: ImageDraw.ImageDraw,
+    layout: Layout,
+    columns: list[list[str]],
+    font_path: Path,
+    font: ImageFont.FreeTypeFont,
+    text_fill: tuple[int, int, int],
+    stroke_width: int,
+    stroke_fill: tuple[int, int, int] | None,
+    draw_record: dict | None,
+) -> None:
+    """여러 열 세로쓰기를 그린다. 첫 열이 가장 오른쪽이고(만화 읽는 방향), 열은 위쪽을 맞추며 묶음은 inner 가운데에 둔다."""
+    ix, iy, iw, ih = layout.inner_rect
+    line_height, col_w, gap, col_offsets, col_heights, total_w = _vertical_columns_metrics(draw, columns, font_path, layout.font_size)
+    block_right = ix + (iw + total_w) / 2.0
+    block_top = iy + (ih - max(col_heights, default=layout.font_size)) / 2.0
+    if draw_record is not None:
+        draw_record.update({
+            "line_height": int(line_height),
+            "vertical_columns": {"count": len(columns), "column_width": int(col_w), "gap": int(gap), "step": int(line_height)},
+            "block_y": round(float(block_top), 2),
+        })
+    for col_index, column in enumerate(columns):
+        col_left = block_right - col_index * (col_w + gap) - col_w
+        for unit, offset in zip(column, col_offsets[col_index]):
+            unit_w, _ = text_size(draw, font, unit, vertical_dot_run=True)
+            x = col_left + (col_w - unit_w) / 2.0
+            y = block_top + offset
+            draw_tracked_text(draw, (x, y), unit, font, text_fill, stroke_width=stroke_width, stroke_fill=stroke_fill, vertical_dot_run=True)
+            if draw_record is not None:
+                draw_record["lines"].append({"text": unit, "x": round(float(x), 2), "y": round(float(y), 2), "w": int(unit_w), "column": col_index})
+
+
 def draw_text_block_pil(
     pil: Image.Image,
     text: str,
@@ -3342,6 +3472,16 @@ def draw_text_block_pil(
             "visual_bottom": round(float(visual_bottom), 2),
             "lines": [],
         })
+    columns = layout_columns(layout)
+    if columns:
+        _draw_vertical_columns(draw, layout, columns, font_path, font, text_fill, text_stroke_width, text_stroke_fill, draw_record)
+        if render_layer is not None and base_rgba is not None:
+            cx = float(bbox[0]) + float(bbox[2]) / 2.0
+            cy = float(bbox[1]) + float(bbox[3]) / 2.0
+            rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
+            composed = Image.alpha_composite(base_rgba, rotated)
+            pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
+        return pil, layout
     decorative_kind = decorative_line_kind(layout.lines)
     if decorative_kind:
         if draw_record is not None:
@@ -4649,6 +4789,30 @@ def prepare_page_layouts(
         explicit_override_lines = [line.strip() for line in text.splitlines() if line.strip()]
         # 직접 고친 글 + 고정 크기면 줄을 다시 나누거나 크기를 다시 고르지 않는다. 한 줄도 그대로 한 줄로 둔다
         # (단 세로쓰기를 고른 한 줄은 세로 배치를 위해 자동 경로로 보낸다).
+        # 세로쓰기에서 줄바꿈은 열 나눔이다(첫 줄이 오른쪽 열). 예전 형식(글자마다 한 줄)은 한 열로 아래 경로를 탄다.
+        vertical_columns = vertical_text_columns(text) if force_vertical and has_text_override else None
+        if vertical_columns:
+            columns_inner = inner_rect_for(
+                bbox, (img_w, img_h), is_unboxed=is_unboxed, is_split_rect=is_split_rect,
+                split_order=split_order, mask_centroid=mask_centroid, round_score=round_score,
+            )
+            if font_size_override:
+                raw = vertical_columns_layout(draw, vertical_columns, columns_inner, cluster_font_path, font_size=font_size_override)
+            else:
+                caps = [
+                    int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
+                    for aid in cluster.get("matched_cluster", [])
+                ]
+                caps = [cap for cap in caps if cap > 0]
+                raw = vertical_columns_layout(
+                    draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=max(caps) if caps else None,
+                )
+                if font_size_delta:
+                    raw = vertical_columns_layout(
+                        draw, vertical_columns, columns_inner, cluster_font_path, font_size=raw.font_size + font_size_delta,
+                    )
+            prepared.append((cluster, text, bbox, bbox_source, raw, src_lc, cluster_font_path, is_split_rect, split_order, mask_centroid, round_score, fvs, fvt, font_size_delta, raw.font_size, True))
+            continue
         use_manual_lines = bool(font_size_override and has_text_override and explicit_override_lines) and (
             len(explicit_override_lines) > 1 or not force_vertical
         )

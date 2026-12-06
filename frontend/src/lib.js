@@ -685,6 +685,19 @@ function changedOverrideKeys(before, after) {
   return [...keys].filter((key) => !key.startsWith("_") && !overrideValueEqual(before?.[key], after?.[key]));
 }
 
+// 예전 세로쓰기 저장 형식: 모든 줄이 한 글자(또는 점·종결부호만). 렌더러 vertical_text_columns와 같은 기준이다.
+export function isLegacyVerticalText(text) {
+  const rows = String(text ?? "").split("\n").map((line) => line.replace(/\s+/g, "")).filter(Boolean);
+  return rows.length >= 2 && rows.every((row) => [...row].length <= 1 || /^[.．・…‥·!?！？]+$/.test(row));
+}
+
+// 세로쓰기 글의 편집·저장 표기: 줄 하나가 열 하나. 예전 형식(글자마다 한 줄)은 한 열(한 줄)로 붙인다.
+export function verticalColumnsText(text) {
+  const raw = String(text ?? "");
+  if (!isLegacyVerticalText(raw)) return raw;
+  return raw.split("\n").map((line) => line.replace(/\s+/g, "")).filter(Boolean).join("");
+}
+
 export function pinAutoLayoutOnFirstEdit(previous, next, image) {
   const prevRegions = previous?.regions || {};
   const nextRegions = next?.regions || {};
@@ -704,8 +717,9 @@ export function pinAutoLayoutOnFirstEdit(previous, next, image) {
       if (typeof text !== "string" || !text.trim()) return;
       const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
       let converted = null;
-      if (region.force_vertical) converted = [...text.replace(/\s+/g, "")].join("\n");
-      else if (lines.length > 1 && lines.every((line) => [...line].length <= 1)) converted = lines.join("");
+      // 세로쓰기는 줄 하나가 열 하나다(첫 줄이 오른쪽 열). 가로 줄은 그대로 열이 되고, 예전 글자당 한 줄 형식은 한 열로 붙인다.
+      if (region.force_vertical) converted = verticalColumnsText(text);
+      else if (isLegacyVerticalText(text)) converted = lines.join("");
       if (converted == null) return;
       const { font_size: _size, font_size_delta: _delta, ...rest } = region;
       regions[key] = { ...rest, text_override: converted };

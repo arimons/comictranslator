@@ -19,6 +19,7 @@ import {
   overlayEraserRects,
   overlayItemFontSize,
   overlayWritingModeChoice,
+  verticalColumnsText,
   inferredRegionFontStyle,
   overlayLayoutEntry,
   defaultOverlayGuidance,
@@ -752,8 +753,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return JSON.stringify(rest);
   }
 
+  // 입력창에 넣을 글. 세로쓰기는 줄 하나가 열 하나라, 예전 형식(글자마다 한 줄)은 한 열로 붙여 보여 준다.
+  function editorDraftText(text, override, region) {
+    const vertical = overlayWritingModeChoice(override, region ? overlayLayoutEntry(imageRef.current, region) : null) === "vertical";
+    return vertical ? verticalColumnsText(text) : text;
+  }
+
   // 편집 글자를 렌더가 그린 자리·글꼴·크기·외곽선 그대로 DOM으로 그린다(편집 중 그 영역은 항상 마스크 위의 이 글자).
-  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg }) {
+  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg, vertical = false }) {
     const t = transformRef.current;
     const s = t.scale || 1;
     const draw = snapshot?.draw || null;
@@ -800,6 +807,55 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const desc = Number.isFinite(m.descent) && m.descent >= 0 ? m.descent : fontPx * 0.25;
     const pad = Math.ceil(strokePx) + 3;
     const maxW = Math.max(1, ...m.widths);
+
+    if (vertical) {
+      // 세로쓰기: 줄 하나가 열 하나이고 첫 줄이 오른쪽 열이다(렌더러 _draw_vertical_columns와 같은 배치).
+      // 입력창을 세로쓰기(vertical-rl)로 두어 Enter가 왼쪽에 새 열을 만든다. 커서는 브라우저 기본 커서를 쓴다.
+      const vc = draw?.vertical_columns || null;
+      const stepImg = (vc ? Number(vc.step) * sizeRatio : 0) || Math.max(fontImg * 1.05, fontImg);
+      const colWImg = (vc ? Number(vc.column_width) * sizeRatio : 0) || fontImg;
+      const gapImg = (vc ? Number(vc.gap) * sizeRatio : 0) || Math.round(fontImg * 0.3);
+      const unitCounts = lines.map((line) => Math.max(1, [...line.replace(/\s+/g, "")].length));
+      const maxUnits = Math.max(1, ...unitCounts);
+      const pitchPx = (colWImg + gapImg) * s;
+      const stepPx = stepImg * s;
+      const contentW = n * colWImg * s + (n - 1) * gapImg * s;
+      const contentH = maxUnits * stepPx;
+      const width = contentW + pad * 2 + 2;
+      const height = contentH + pad * 2;
+      const left = t.x + (inner[0] + inner[2] / 2) * s - width / 2;
+      const top = t.y + (inner[1] + inner[3] / 2) * s - height / 2;
+      const color = /^#[0-9a-f]{6}$/i.test(String(override.font_color || "")) ? override.font_color : "#000000";
+      const strokeColor = /^#[0-9a-f]{6}$/i.test(String(override.stroke_color || "")) ? override.stroke_color : "#ffffff";
+      return {
+        fontImg,
+        caretAt: () => null,
+        style: {
+          position: "absolute",
+          left: left + box.offsetX - box.left,
+          top: top + box.offsetY - box.top,
+          width,
+          height,
+          padding: pad,
+          margin: 0,
+          boxSizing: "border-box",
+          writingMode: "vertical-rl",
+          textOrientation: "upright",
+          fontFamily: familyCss,
+          fontSize: fontPx,
+          lineHeight: `${pitchPx}px`,
+          fontWeight: weight || "normal",
+          fontVariationSettings: weight ? `"wght" ${weight}` : undefined,
+          letterSpacing: `${Math.max(0, stepPx - fontPx)}px`,
+          whiteSpace: "pre",
+          overflow: "hidden",
+          caretColor: "#ff1f5a",
+          color,
+          WebkitTextFillColor: color,
+          WebkitTextStroke: strokePx > 0 ? `${strokePx * 2}px ${strokeColor}` : "0px transparent",
+        },
+      };
+    }
 
     // 렌더러는 가로·세로 모두 줄(세로는 한 글자씩의 줄)을 위에서 아래로 쌓아 그린다. 입력창도 같은 줄을 그대로 쌓는다.
     // 세로 위치: 렌더처럼 글 묶음의 잉크 가운데를 같은 자리에 둔다(줄 수가 바뀌어도). 기준선은 첫 줄 y + ascent.
@@ -951,7 +1007,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     // 한쪽 축이 거의 찰 만큼 확대한다. 캔버스 위쪽 화면(타이틀 영역)으로 모자라는 툴바 자리만큼은 캔버스 안에 비워 둔다.
     vpRef.current.zoomToRect(rect, 0.72, toolbarInsetTop());
     focusOpenedAtRef.current = Date.now();
-    const text = override.text_override ?? baseRegionText(imageRef.current, region);
+    const text = editorDraftText(override.text_override ?? baseRegionText(imageRef.current, region), override, region);
     const fontImg = Number(override.font_size) || overlayItemFontSize(region) || 24;
     const fontPx = Math.max(9, Math.round(fontImg * transformRef.current.scale));
     editorSnapshotRef.current = editorSnapshotFrom(imageRef.current, region, key);
@@ -970,7 +1026,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const override = overlayRegionValue(overlayRef.current, open.rid);
     editorSnapshotRef.current = editorSnapshotFrom(imageRef.current, region, open.rid);
     editorPendingTextRef.current = null;
-    setFloatingDraft(override.text_override ?? baseRegionText(imageRef.current, region));
+    setFloatingDraft(editorDraftText(override.text_override ?? baseRegionText(imageRef.current, region), override, region));
     setFloatingEditor({ ...open, editing: true });
   }
 
@@ -1767,13 +1823,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const fresh = editorSnapshotFrom(image, editorRegion, floatingEditor.rid);
           if (fresh.styleSig !== editorSnapshotRef.current?.styleSig && overridesMatch(fresh.renderedOverride, override)) {
             editorSnapshotRef.current = fresh;
-            const renderedDraft = fresh.textLayout?.trim();
+            const renderedDraft = fresh.textLayout ? editorDraftText(fresh.textLayout.trim(), override, editorRegion) : "";
             if (override.text_override == null && renderedDraft && renderedDraft !== floatingDraft) setFloatingDraft(renderedDraft);
           }
           // 실행 취소·쓰기 방향 전환 등으로 저장된 글이 바뀌면 입력창도 따라간다(입력 중인 글이 없을 때만).
-          if (typeof override.text_override === "string" && override.text_override !== floatingDraft) setFloatingDraft(override.text_override);
+          const storedDraft = typeof override.text_override === "string" ? editorDraftText(override.text_override, override, editorRegion) : null;
+          if (storedDraft != null && storedDraft !== floatingDraft) setFloatingDraft(storedDraft);
         }
-        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg });
+        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical" });
         const fontImg = geo.fontImg;
         const patch = (value, key) => {
           commitEditorText();
