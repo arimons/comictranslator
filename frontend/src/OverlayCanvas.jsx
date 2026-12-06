@@ -194,6 +194,9 @@ const DRAG_COMMIT_THRESHOLD_PX = 3;
 const ROTATION_SNAP_DEG = 15;
 
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
+// 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
+const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
+const SOURCE_PEEK_GAP = 10;
 // 편집 툴바 배치: 박스와의 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
 const TOOLBAR_GAP = 8;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
@@ -224,6 +227,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   // 박스를 한 번 누르면 그 박스로 확대한다(기본 켬). 끄면 선택만 한다. 글 편집은 더블클릭이나 Enter.
   const [focusOnClick, setFocusOnClick] = useState(() => {
     try { return window.localStorage.getItem(FOCUS_ON_CLICK_KEY) !== "0"; } catch { return true; }
+  });
+  const [sourcePeek, setSourcePeek] = useState(() => {
+    try { return window.localStorage.getItem(SOURCE_PEEK_KEY) === "1"; } catch { return false; }
   });
   const focusOnClickRef = useRef(focusOnClick);
   focusOnClickRef.current = focusOnClick;
@@ -1810,6 +1816,53 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         />
         클릭 시 박스 확대
       </label>
+      <label className="focus-on-click source-peek-toggle" title="켜면 선택한 박스 옆에 그 영역의 원문(일본어)을 같은 배율로 띄웁니다.">
+        <input
+          type="checkbox"
+          checked={sourcePeek}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setSourcePeek(next);
+            try { window.localStorage.setItem(SOURCE_PEEK_KEY, next ? "1" : "0"); } catch { /* 저장 실패는 무시 */ }
+          }}
+        />
+        원문 함께 보기
+      </label>
+      {sourcePeek ? (() => {
+        // 원본 페이지에서 그 영역(말풍선·텍스트 영역)을 잘라 선택한 박스 오른쪽에 같은 배율로 보여 준다. 새로 캡처하지 않는다.
+        if (selectedRegionId == null || !image?.input_url || !hostRef.current) return null;
+        const region = overlayControlItems(image, overlayGuidance).find((item) => overlayItemKey(item) === String(selectedRegionId));
+        const src = region ? regionDisplayRect(region) : null;
+        const boxRect = region ? selectedBoxRect(region, overlayRegionValue(overlayGuidance, selectedRegionId)) : null;
+        const pageW = imageObjRef.current?.width;
+        const pageH = imageObjRef.current?.height;
+        if (!src || !boxRect || !pageW || !pageH || src[2] <= 0 || src[3] <= 0) return null;
+        void viewTick; // 확대·이동 때마다 다시 계산한다
+        const host = hostRef.current;
+        const wrapW = host.parentElement?.clientWidth || 0;
+        const wrapH = host.parentElement?.clientHeight || 0;
+        const box = toStageRect(boxRect);
+        let k = transformRef.current.scale || 1;
+        // 화면에 비해 너무 크면 줄인다(가로 40%, 세로 85%까지).
+        k = Math.min(k, (wrapW * 0.4) / src[2], (wrapH * 0.85) / src[3]);
+        const w = src[2] * k;
+        const h = src[3] * k;
+        const rightLeft = host.offsetLeft + box.x + box.width + SOURCE_PEEK_GAP;
+        const left = rightLeft + w <= wrapW - 4 ? rightLeft : Math.max(4, host.offsetLeft + box.x - SOURCE_PEEK_GAP - w);
+        const top = Math.min(Math.max(4, host.offsetTop + box.y), Math.max(4, wrapH - h - 4));
+        return (
+          <div
+            className="source-peek"
+            aria-label="원문"
+            style={{
+              left, top, width: w, height: h,
+              backgroundImage: `url("${image.input_url}")`,
+              backgroundSize: `${pageW * k}px ${pageH * k}px`,
+              backgroundPosition: `${-src[0] * k}px ${-src[1] * k}px`,
+            }}
+          />
+        );
+      })() : null}
       {floatingEditor && editorRegion ? (() => {
         const override = overlayRegionValue(overlayGuidance, floatingEditor.rid);
         const choice = overlayWritingModeChoice(override, overlayLayoutEntry(image, editorRegion));

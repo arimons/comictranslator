@@ -1295,6 +1295,9 @@ button.wide {
 }
 
 .overlay-canvas-wrap .focus-on-click input { margin: 0; accent-color: var(--blue); }
+.overlay-canvas-wrap .source-peek-toggle { bottom: 44px; }
+/* 선택한 박스 옆 원문 조각. 캔버스 클릭을 막지 않는다. */
+.overlay-canvas-wrap .source-peek { position: absolute; z-index: 4; pointer-events: none; background-repeat: no-repeat; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.28); }
 
 .overlay-local-toolbar button {
   width: 24px;
