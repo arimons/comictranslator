@@ -66,6 +66,12 @@ import {
   patchTargetsRegion,
   FONT_SCALE_PRESETS,
   DEFAULT_FONT_SCALE_PRESET,
+  pxToPt,
+  ptToPx,
+  strokePxToPt,
+  strokePtToPx,
+  stepFontPx,
+  sourceRatioText,
 } from "./lib.js";
 import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
@@ -953,7 +959,7 @@ export default function App() {
         rid,
         region: preserved ? { ...region, preserve_original: true } : region,
         label: overlayItemLabel(region),
-        fontSize,
+        fontSize: pxToPt(fontSize, selected),
         fontSizeManual,
         original,
         translation: translation || (preserved ? "(원본 유지)" : ""),
@@ -1055,8 +1061,9 @@ export default function App() {
     const region = overlayRegions.find((item) => overlayItemKey(item) === String(rid));
     updateOverlayRegion(rid, (current) => {
       const baseSize = Number(current.font_size || overlayItemFontSize(region) || 24);
-      const nextSize = normalizedFontSize(baseSize + delta);
-      setStatus(`${region ? overlayItemLabel(region) : overlayKeyLabel(rid)} font size ${nextSize}`);
+      // delta는 pt(세로 1920px 기준) 단위다. 저장은 이 페이지 px로 한다.
+      const nextSize = normalizedFontSize(stepFontPx(baseSize, delta, selected));
+      setStatus(`${region ? overlayItemLabel(region) : overlayKeyLabel(rid)} 글자 크기 ${pxToPt(nextSize, selected)}pt`);
       return { font_size: nextSize };
     }, `size:${rid}`);
   }
@@ -1075,7 +1082,7 @@ export default function App() {
     // 각 박스의 현재 크기에서 같은 만큼 올리고 내린다. 크기를 맞추려면 숫자 칸을 쓴다.
     updateOverlayRegions(groupKeys, (current, key) => {
       const region = overlayRegions.find((item) => overlayItemKey(item) === key);
-      return { font_size: normalizedFontSize(Number(current.font_size || overlayItemFontSize(region) || 24) + delta) };
+      return { font_size: normalizedFontSize(stepFontPx(Number(current.font_size || overlayItemFontSize(region) || 24), delta, selected)) };
     }, "size:group");
     setStatus(`${groupKeys.length}개 font size ${delta > 0 ? "+" : ""}${delta}`);
   }
@@ -1084,7 +1091,7 @@ export default function App() {
     const size = normalizedFontSize(value);
     if (!size) return;
     updateOverlayStyle({ font_size: size }, "size");
-    if (isGroupSelection) setStatus(`${groupKeys.length}개 font size ${size}로 통일`);
+    if (isGroupSelection) setStatus(`${groupKeys.length}개 글자 크기 ${pxToPt(size, selected)}pt로 통일`);
   }
 
   function matchAllOverlayFontSize(sizeValue) {
@@ -1092,7 +1099,7 @@ export default function App() {
     if (!size || !overlayRegions.length) return;
     const allKeys = overlayRegions.map((region) => overlayItemKey(region));
     updateOverlayRegions(allKeys, { font_size: size }, "match_all_size");
-    setStatus(`이 페이지 ${allKeys.length}개 박스 글자 크기를 ${size}px로 맞췄습니다`);
+    setStatus(`이 페이지 ${allKeys.length}개 박스 글자 크기를 ${pxToPt(size, selected)}pt로 맞췄습니다`);
   }
 
   function moveSelectedSafeRect(dx, dy) {
@@ -2727,7 +2734,9 @@ export default function App() {
   }
 
   function renderFontSizeControl() {
-    const value = isGroupSelection ? groupFontSize : selectedFontSize;
+    // 화면 값은 pt(세로 1920px 페이지 기준), 저장은 이 페이지 px
+    const value = pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected);
+    const ratio = !isGroupSelection && selectedRegion ? sourceRatioText(selectedFontSize, overlayLayoutEntry(selected, selectedRegion)) : "";
     return (
       <div className="font-size-control compact-font-size region-size-control" onClick={(event) => event.stopPropagation()}>
         <span className="region-size-label">글자 크기</span>
@@ -2739,10 +2748,12 @@ export default function App() {
           placeholder={isGroupSelection ? "혼합" : "자동"}
           key={groupKeys.join(",") || selectedRegionRefValue()}
           value={value || ""}
-          onCommit={(number) => setOverlayStyleFontSize(number)}
-          title="숫자를 바꾸면 바로 이 크기로 지정합니다(여러 박스를 골랐으면 모두 같은 크기로 통일)"
+          onCommit={(number) => setOverlayStyleFontSize(ptToPx(number, selected))}
+          title="pt 단위(세로 1920px 페이지 기준)입니다. 해상도가 다른 권에서도 같은 숫자가 같은 크기로 보입니다. 숫자를 바꾸면 바로 이 크기로 지정합니다(여러 박스를 골랐으면 모두 같은 크기로 통일)"
         />
         <button type="button" onClick={() => adjustOverlayStyleFontSize(1)} disabled={!selectedRegionRefValue()}>+</button>
+        <span className="region-size-unit">pt</span>
+        {ratio ? <span className="region-size-ratio" title="원문 글자 크기 대비 배율">{ratio}</span> : null}
       </div>
     );
   }
@@ -3790,7 +3801,7 @@ export default function App() {
                       type="button"
                       className="size-match-all-button"
                       onClick={() => matchAllOverlayFontSize(selectedFontSize)}
-                      title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${selectedFontSize}px로 맞춥니다 (Ctrl+Z로 되돌리기)`}
+                      title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${pxToPt(selectedFontSize, selected)}pt로 맞춥니다 (Ctrl+Z로 되돌리기)`}
                     >전체 맞춤</button>
                   ) : null}
                   <div className="overlay-box-actions">
@@ -3858,9 +3869,10 @@ export default function App() {
                   <input
                     type="number"
                     min="0"
-                    max="12"
-                    value={isGroupSelection ? (groupValue((o) => (Number.isFinite(Number(o.stroke_width)) ? Number(o.stroke_width) : 1)) ?? "") : selectedStrokeWidth}
-                    onChange={(e) => updateOverlayStyle({ stroke_width: e.target.value }, "stroke")}
+                    max="16"
+                    title="pt 단위(세로 1920px 페이지 기준)"
+                    value={isGroupSelection ? (groupValue((o) => (Number.isFinite(Number(o.stroke_width)) ? strokePxToPt(o.stroke_width, selected) : 1)) ?? "") : strokePxToPt(selectedStrokeWidth, selected)}
+                    onChange={(e) => updateOverlayStyle({ stroke_width: e.target.value === "" ? "" : strokePtToPx(e.target.value, selected) }, "stroke")}
                     disabled={!selectedRegionRefValue()}
                   />
                 </div>

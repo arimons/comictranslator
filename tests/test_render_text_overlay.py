@@ -2665,7 +2665,8 @@ class RenderTextOverlayTest(unittest.TestCase):
     def test_overlay_guidance_can_override_text_outline_width(self) -> None:
         self.assertEqual(overlay_override_stroke_width({"stroke_width": 0}, 2), 0)
         self.assertEqual(overlay_override_stroke_width({"stroke_width": 5}, 2), 5)
-        self.assertEqual(overlay_override_stroke_width({"text_stroke_width": 20}, 2), 12)
+        self.assertEqual(overlay_override_stroke_width({"text_stroke_width": 20}, 2), 20)
+        self.assertEqual(overlay_override_stroke_width({"text_stroke_width": 40}, 2), 30)  # 고해상도 pt 환산까지 받는 상한
         self.assertEqual(overlay_override_stroke_width({}, 2), 2)
 
     def test_unboxed_tg_bbox_fallback_font_softening_targets_only_fallback(self) -> None:
@@ -3346,3 +3347,18 @@ def test_forced_vertical_stays_vertical_even_when_box_is_too_small() -> None:
                            force_vertical_layout=True, preserve_explicit_lines=True)
     assert layout_writing_mode(layout.lines) == "vertical"
     assert layout.lines == list("실례하겠습니다")
+
+
+def test_page_scale_normalizes_px_baselines_and_resets() -> None:
+    """2026-12-06 해상도 정규화: 1920px 페이지는 기준값 그대로, 1080px 페이지는 비율대로 줄고, 렌더 뒤에는 되돌린다."""
+    from pipeline import render_text_overlay as r
+
+    try:
+        r.set_page_scale(1920)
+        assert (r.MIN_FIT_FONT_SIZE, r.TEXT_STROKE_WIDTH, r.DARK_TEXT_STROKE_WIDTH, r.UNBOXED_MAX_FONT_SIZE) == (16, 1, 4, 38)
+        r.set_page_scale(1080)
+        assert r.MIN_FIT_FONT_SIZE == 9 and r.DARK_TEXT_STROKE_WIDTH == 2 and r.TEXT_STROKE_WIDTH == 1
+        assert r.scaled_px(72) == 40
+    finally:
+        r.set_page_scale(None)
+    assert r.MIN_FIT_FONT_SIZE == 16

@@ -20,6 +20,12 @@ import {
   overlayItemFontSize,
   overlayWritingModeChoice,
   verticalColumnsText,
+  pxToPt,
+  ptToPx,
+  strokePxToPt,
+  strokePtToPx,
+  stepFontPx,
+  sourceRatioText,
   inferredRegionFontStyle,
   overlayLayoutEntry,
   defaultOverlayGuidance,
@@ -1430,7 +1436,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const shownFontSize = Number(override.font_size) || overlayItemFontSize(region) || 0;
         const tagText = hidden
           ? `${labelText} · 삭제됨`
-          : (shownFontSize ? `${labelText} · ${shownFontSize}px` : labelText);
+          : (shownFontSize ? `${labelText} · ${pxToPt(shownFontSize, imageRef.current)}pt` : labelText);
         // 오버레이에는 R 번호와 현재 글자 크기만 간결히 둔다. 처리 기준 배지는 다른 박스 선택을 가려서 뺀다.
         const label = new Konva.Label({ x: lx, y: Math.max(0, ly - 18), listening: false });
         label.opacity(selected ? 0.96 : 0.78);
@@ -1935,6 +1941,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           for (const name of LAST_STYLE_KEYS) {
             if (name in (value || {}) && value[name] !== "" && value[name] != null) picked[name] = value[name];
           }
+          // 외곽선 두께는 pt(세로 1920px 기준)로 기억해 해상도가 다른 권에 붙여도 같은 굵기로 보이게 한다.
+          if (picked.stroke_width != null) picked.stroke_width = strokePxToPt(picked.stroke_width, image);
           if (Object.keys(picked).length) {
             const merged = { ...(readLastStyle() || {}), ...picked };
             writeLastStyle(merged);
@@ -1948,6 +1956,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const value = {};
           if (last.font_style) Object.assign(value, { font_style: last.font_style, font_path: last.font_path || "", custom_font_path: last.custom_font_path || "", font_weight: last.font_weight || "" });
           for (const name of ["font_color", "stroke_color", "stroke_width"]) if (last[name] !== undefined && last[name] !== "") value[name] = last[name];
+          if (value.stroke_width != null) value.stroke_width = strokePtToPx(value.stroke_width, image);
           if (Object.keys(value).length) patch(value);
         };
         const colorKey = colorPopover === "stroke" ? "stroke_color" : "font_color";
@@ -1957,6 +1966,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const strokeNow = Number.isFinite(Number(override.stroke_width)) && override.stroke_width !== "" && override.stroke_width != null
           ? Number(override.stroke_width)
           : (Number.isFinite(Number(editorSnapshotRef.current?.draw?.stroke_width)) ? Number(editorSnapshotRef.current.draw.stroke_width) : 1);
+        // 화면 값은 pt(세로 1920px 기준). 저장은 이 페이지 px.
+        const strokePt = strokePxToPt(strokeNow, image);
+        const fontPt = pxToPt(fontImg, image);
+        const fontRatio = sourceRatioText(fontImg, overlayLayoutEntry(image, editorRegion));
         const syncCaret = (el, focused = document.activeElement === el) => {
           setEditorCaret((current) => (
             current.start === el.selectionStart && current.end === el.selectionEnd && current.focused === focused
@@ -1994,15 +2007,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               <div className="inplace-row">
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
                 <span className="inplace-group inplace-size" title="글자 크기">
-                  <button type="button" onClick={() => patch({ font_size: Math.max(8, fontImg - 1) }, `size:${floatingEditor.rid}`)}>−</button>
-                  <LiveNumberInput min={8} max={160} value={fontImg} onCommit={(value) => patch({ font_size: value }, `size:${floatingEditor.rid}`)} />
-                  <button type="button" onClick={() => patch({ font_size: Math.min(160, fontImg + 1) }, `size:${floatingEditor.rid}`)}>+</button>
+                  <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, -1, image) }, `size:${floatingEditor.rid}`)}>−</button>
+                  <LiveNumberInput min={8} max={160} value={fontPt} onCommit={(value) => patch({ font_size: ptToPx(value, image) }, `size:${floatingEditor.rid}`)} />
+                  <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, 1, image) }, `size:${floatingEditor.rid}`)}>+</button>
+                  <span className="inplace-mini-label">pt</span>
+                  {fontRatio ? <span className="inplace-ratio" title="원문 글자 크기 대비 배율">{fontRatio}</span> : null}
                   {onMatchAllFontSize ? (
                     <button
                       type="button"
                       className="inplace-match-all"
                       onClick={() => onMatchAllFontSize(fontImg)}
-                      title={`이 페이지의 모든 박스를 ${fontImg}px로 맞춥니다 (실행 취소 가능)`}
+                      title={`이 페이지의 모든 박스를 ${fontPt}pt로 맞춥니다 (실행 취소 가능)`}
                     >전체 맞춤</button>
                   ) : null}
                 </span>
@@ -2044,18 +2059,19 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-group inplace-size" title="외곽선 두께">
                   <span className="inplace-mini-label">외곽선</span>
-                  <button type="button" onClick={() => patch({ stroke_width: Math.max(0, strokeNow - 1) }, `stroke:${floatingEditor.rid}`)}>−</button>
-                  <LiveNumberInput min={0} max={12} value={strokeNow} onCommit={(value) => patch({ stroke_width: value }, `stroke:${floatingEditor.rid}`)} />
-                  <button type="button" onClick={() => patch({ stroke_width: Math.min(12, strokeNow + 1) }, `stroke:${floatingEditor.rid}`)}>+</button>
+                  <button type="button" onClick={() => patch({ stroke_width: strokePtToPx(Math.max(0, strokePt - 1), image) }, `stroke:${floatingEditor.rid}`)}>−</button>
+                  <LiveNumberInput min={0} max={16} value={strokePt} onCommit={(value) => patch({ stroke_width: strokePtToPx(value, image) }, `stroke:${floatingEditor.rid}`)} />
+                  <button type="button" onClick={() => patch({ stroke_width: strokePtToPx(Math.min(16, strokePt + 1), image) }, `stroke:${floatingEditor.rid}`)}>+</button>
                 </span>
                 <button type="button" className="icon-button inplace-close" onClick={() => closeFloatingEditor({ fit: true })} title="닫고 원래 배율로 (Esc)">×</button>
               </div>
               <div className="inplace-row presets" role="group" aria-label="스타일 프리셋">
                 <span className="inplace-mini-label">프리셋</span>
                 {STYLE_PRESETS.map((preset) => {
-                  const active = textColor.toLowerCase() === preset.style.font_color && outlineColor.toLowerCase() === preset.style.stroke_color && strokeNow === preset.style.stroke_width;
+                  // 프리셋 두께는 pt(세로 1920px 기준)다.
+                  const active = textColor.toLowerCase() === preset.style.font_color && outlineColor.toLowerCase() === preset.style.stroke_color && strokePt === preset.style.stroke_width;
                   return (
-                    <button key={preset.id} type="button" className={`preset-chip ${active ? "active" : ""}`} title={`${preset.hint} (글자색·외곽선색·두께를 한 번에 맞춥니다)`} onClick={() => patch(preset.style)}>{preset.label}</button>
+                    <button key={preset.id} type="button" className={`preset-chip ${active ? "active" : ""}`} title={`${preset.hint} (글자색·외곽선색·두께를 한 번에 맞춥니다)`} onClick={() => patch({ ...preset.style, stroke_width: strokePtToPx(preset.style.stroke_width, image) })}>{preset.label}</button>
                   );
                 })}
                 <button type="button" className="preset-chip" disabled={!lastStyle} title={describeLastStyle(lastStyle)} onClick={applyLastStyle}>직전 스타일</button>

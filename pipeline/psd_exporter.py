@@ -309,7 +309,19 @@ def _build_manual_eraser_rgba(
     return layer_rgba if np.any(layer_rgba[:, :, 3] > 0) else None
 
 
-def _render_text_layer_rgba(
+def _render_text_layer_rgba(*args, **kwargs) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """PNG 렌더(apply_text_overlay)와 같은 해상도 배율·잠금 아래에서 텍스트 레이어를 그린다."""
+    base_cleaned_bgr = args[0] if args else kwargs["base_cleaned_bgr"]
+    with rto._RENDER_LOCK:
+        try:
+            rto.set_page_scale(base_cleaned_bgr.shape[0])
+            return _render_text_layer_rgba_unlocked(*args, **kwargs)
+        finally:
+            rto.set_page_scale(None)
+            rto.set_stroke_tracking(0)
+
+
+def _render_text_layer_rgba_unlocked(
     base_cleaned_bgr: np.ndarray,
     integrated_json: Path,
     regions_json: Path | None,

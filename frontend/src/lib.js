@@ -648,6 +648,57 @@ export function overlayWritingModeChoice(override, layoutEntry = null) {
   return layoutEntry?.writing_mode === "vertical" ? "vertical" : "horizontal";
 }
 
+// 해상도 정규화(2026-12-06): 글자 크기·외곽선은 px로 저장하고, 화면에서는 세로 1920px 페이지 기준 값(pt)으로 보여 주고 받는다.
+// 그래서 해상도가 다른 권에서도 같은 숫자가 같은 크기로 보인다(렌더러 REFERENCE_PAGE_HEIGHT와 같은 기준).
+export const REFERENCE_PAGE_HEIGHT = 1920;
+
+export function pageScale(image) {
+  const height = Number(image?.height);
+  return Number.isFinite(height) && height > 0 ? height / REFERENCE_PAGE_HEIGHT : 1;
+}
+
+export function pxToPt(px, image) {
+  const value = Number(px);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.max(1, Math.round(value / pageScale(image)));
+}
+
+export function ptToPx(pt, image) {
+  const value = Number(pt);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.max(1, Math.round(value * pageScale(image)));
+}
+
+// 외곽선 두께: 0은 0으로 둔다(외곽선 없음).
+export function strokePxToPt(px, image) {
+  const value = Number(px);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.max(1, Math.round(value / pageScale(image)));
+}
+
+export function strokePtToPx(pt, image) {
+  const value = Number(pt);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.max(1, Math.round(value * pageScale(image)));
+}
+
+// pt로 deltaPt만큼 키우거나 줄인 px. 저해상도에서 반올림 때문에 그대로면 1px이라도 움직인다.
+export function stepFontPx(px, deltaPt, image) {
+  const current = Number(px) || 0;
+  let next = ptToPx(Math.max(1, pxToPt(current, image) + deltaPt), image);
+  if (deltaPt > 0 && next <= current) next = current + 1;
+  if (deltaPt < 0 && next >= current) next = Math.max(1, current - 1);
+  return next;
+}
+
+// 원문 글자 크기 대비 배율 표시("원문 ×1.1"). 렌더가 layout에 적은 source_glyph_px를 쓴다.
+export function sourceRatioText(px, layoutEntry) {
+  const glyph = Number(layoutEntry?.source_glyph_px);
+  const value = Number(px);
+  if (!(glyph > 0) || !(value > 0)) return "";
+  return `원문 ×${(Math.round((value / glyph) * 100) / 100).toFixed(2).replace(/0$/, "")}`;
+}
+
 export function overlayItemFontSize(item) {
   const raw = item?.overlay_layout?.font_size;
   const parsed = Number(raw);

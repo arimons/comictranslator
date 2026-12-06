@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -120,6 +121,41 @@ SPLIT_PARENT_FONT_CAP_RATIO = 1.20
 # 두께 2가 알맞다. 2 이상이면 이웃 글자의 외곽선이 붙으므로 자간을 (두께 - 1)px 넓혀 보정한다(박스별로 바꿀 수 있다).
 TEXT_STROKE_WIDTH = 1
 DARK_TEXT_STROKE_WIDTH = 4
+
+# 해상도 정규화(2026-12-06): 글자 크기·외곽선의 고정 px 기준값은 세로 1920px 페이지 기준이다.
+# 페이지마다 set_page_scale(세로 px)로 배율을 정해 아래 전역값을 바꾼다. 1920px 페이지는 배율 1이라 결과가 같다.
+# 렌더는 _RENDER_LOCK으로 한 장씩 돌아 다른 스레드의 페이지 배율과 섞이지 않는다.
+REFERENCE_PAGE_HEIGHT = 1920
+_BASE_MIN_FIT_FONT_SIZE = MIN_FIT_FONT_SIZE
+_BASE_UNBOXED_MAX_FONT_SIZE = UNBOXED_MAX_FONT_SIZE
+_BASE_TEXT_STROKE_WIDTH = TEXT_STROKE_WIDTH
+_BASE_DARK_TEXT_STROKE_WIDTH = DARK_TEXT_STROKE_WIDTH
+_PAGE_SCALE: float = 1.0
+_RENDER_LOCK = threading.RLock()
+
+
+def page_scale_for_height(page_height: int | float | None) -> float:
+    try:
+        height = float(page_height or 0)
+    except (TypeError, ValueError):
+        return 1.0
+    return height / REFERENCE_PAGE_HEIGHT if height > 0 else 1.0
+
+
+def scaled_px(value: float) -> int:
+    """세로 1920px 기준 px 값을 지금 페이지 해상도 px로 바꾼다(최소 1)."""
+    return max(1, int(round(value * _PAGE_SCALE)))
+
+
+def set_page_scale(page_height: int | float | None) -> float:
+    """이 페이지의 해상도 배율을 정하고 고정 px 기준값들을 그 배율로 맞춘다."""
+    global _PAGE_SCALE, MIN_FIT_FONT_SIZE, UNBOXED_MAX_FONT_SIZE, TEXT_STROKE_WIDTH, DARK_TEXT_STROKE_WIDTH
+    _PAGE_SCALE = page_scale_for_height(page_height)
+    MIN_FIT_FONT_SIZE = max(8, scaled_px(_BASE_MIN_FIT_FONT_SIZE))
+    UNBOXED_MAX_FONT_SIZE = scaled_px(_BASE_UNBOXED_MAX_FONT_SIZE)
+    TEXT_STROKE_WIDTH = scaled_px(_BASE_TEXT_STROKE_WIDTH)
+    DARK_TEXT_STROKE_WIDTH = scaled_px(_BASE_DARK_TEXT_STROKE_WIDTH)
+    return _PAGE_SCALE
 # 글자 자리의 글자를 지운 배경 밝기(0-255 중앙값)가 이 값보다 낮으면 어두운 배경으로 보고 흰 외곽선을 DARK_TEXT_STROKE_WIDTH로 둔다.
 DARK_BACKGROUND_LUMA = 100
 
@@ -592,7 +628,7 @@ def default_stroke_width(cluster: dict, background: np.ndarray | None) -> int:
 
 
 def overlay_override_stroke_width(override: dict | None, default_width: int) -> int:
-    """수동 outline/stroke 두께를 0~12px 범위로 정규화한다."""
+    """수동 outline/stroke 두께를 0~30px 범위로 정규화한다(고해상도 페이지의 pt 환산값까지 받는다)."""
     if not isinstance(override, dict):
         return default_width
     raw_value = override.get("stroke_width", override.get("text_stroke_width"))
@@ -602,7 +638,7 @@ def overlay_override_stroke_width(override: dict | None, default_width: int) -> 
         width = int(round(float(raw_value)))
     except (TypeError, ValueError):
         return default_width
-    return max(0, min(12, width))
+    return max(0, min(30, width))
 
 
 def _override_hex_color(override: dict | None, key: str, default_color: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -732,10 +768,19 @@ def overlay_layout_summary(
             "font_size": int(layout.font_size),
             "font_path": str(cluster_font_path),
         }
+        # 원문 글자 크기(px). 화면이 번역문 크기를 "원문 ×배율"로 함께 보여 준다.
+        glyphs = [
+            float(flood_info_by_anchor.get(int(aid), {}).get("source_glyph_px") or 0)
+            for aid in cluster.get("matched_cluster", [])
+        ]
+        glyphs = [value for value in glyphs if value > 0]
+        if glyphs:
+            regions[key]["source_glyph_px"] = round(max(glyphs), 2)
         record = (draw_records or {}).get(id(cluster))
         if record:
             regions[key]["draw"] = record
-    return {"regions": regions}
+    # 화면이 글자 크기·외곽선을 세로 1920px 기준 값(pt)으로 환산하는 데 쓴다.
+    return {"regions": regions, "page_scale": round(_PAGE_SCALE, 6), "reference_page_height": REFERENCE_PAGE_HEIGHT}
 
 
 def font_path_for_cluster(cluster: dict, default_font_path: Path) -> Path:
@@ -949,7 +994,7 @@ def vertical_cap_for(
         return None
     if is_unboxed or strict_max_font_size:
         return max_font_size
-    return max_font_size + 8
+    return max_font_size + scaled_px(8)
 
 
 def weighted_len(text: str) -> float:
@@ -2610,7 +2655,7 @@ def vertical_columns_layout(
 
     if font_size:
         return build(max(MIN_FIT_FONT_SIZE, int(font_size)))
-    start = max(MIN_FIT_FONT_SIZE, int(max_font_size) if max_font_size else 72)
+    start = max(MIN_FIT_FONT_SIZE, int(max_font_size) if max_font_size else scaled_px(72))
     for size in range(start, MIN_FIT_FONT_SIZE - 1, -1):
         layout = build(size)
         if layout.measured_width <= inner_w and layout.measured_height <= inner_h:
@@ -2659,7 +2704,7 @@ def _try_vertical_layout(
 
     if is_dot_ellipsis_only_text(text):
         lines = dot_ellipsis_vertical_lines(text)
-        max_font = max_font_size if max_font_size is not None else 72
+        max_font = max_font_size if max_font_size is not None else scaled_px(72)
         font_start = max(MIN_FIT_FONT_SIZE, min(int(inner_w * 0.90), max_font))
         for font_size in range(font_start, MIN_FIT_FONT_SIZE - 1, -1):
             font = cached_truetype_font(str(font_path), int(font_size))
@@ -2687,7 +2732,7 @@ def _try_vertical_layout(
 
     # 폰트 시작값: inner_w 의 90% 이하, max_font_size 상한 모두 적용
     _width_cap = int(inner_w * 0.90)
-    _max_cap = max_font_size if max_font_size is not None else 72
+    _max_cap = max_font_size if max_font_size is not None else scaled_px(72)
     font_start = max(MIN_FIT_FONT_SIZE, min(_width_cap, _max_cap))
     for font_size in range(font_start, MIN_FIT_FONT_SIZE - 1, -1):
         font = cached_truetype_font(str(font_path), int(font_size))
@@ -2718,7 +2763,7 @@ def _try_fixed_lines_layout(
     bbox: list[int],
     image_size: tuple[int, int],
     font_path: Path,
-    min_font_size: int = 20,
+    min_font_size: int | None = None,
     max_font_size: int | None = None,
     is_unboxed: bool = False,
     is_split_rect: bool = False,
@@ -2728,12 +2773,14 @@ def _try_fixed_lines_layout(
     allow_overflow: bool = False,
 ) -> Layout | None:
     """이미 정한 짧은 줄 묶음을 다시 합치지 않고 fit만 평가한다."""
+    if min_font_size is None:
+        min_font_size = scaled_px(20)
     if not lines:
         return None
     inner = inner_rect_for(bbox, image_size, is_unboxed=is_unboxed, is_split_rect=is_split_rect, split_order=split_order, mask_centroid=mask_centroid, round_score=round_score)
     _, _, inner_w, inner_h = inner
     line_w_limit = allowed_line_width(inner_w, inner_h, is_unboxed)
-    font_start = max(MIN_FIT_FONT_SIZE, max_font_size if max_font_size is not None else 56)
+    font_start = max(MIN_FIT_FONT_SIZE, max_font_size if max_font_size is not None else scaled_px(56))
     font_floor = min(min_font_size, font_start)
     smallest: Layout | None = None
     for font_size in range(font_start, font_floor - 1, -1):
@@ -2797,7 +2844,7 @@ def _try_overlong_vertical_ellipsis_chunk_layout(
     image_size: tuple[int, int],
     font_path: Path,
     vertical_layout: Layout,
-    min_font_size: int = 20,
+    min_font_size: int | None = None,
     max_font_size: int | None = None,
     is_unboxed: bool = False,
     is_split_rect: bool = False,
@@ -2806,6 +2853,8 @@ def _try_overlong_vertical_ellipsis_chunk_layout(
     round_score: float = -1.0,
 ) -> Layout | None:
     """세로 1열이 말줄임표 때문에 꽉 찰 때 짧은 구절 2줄 후보를 시도한다."""
+    if min_font_size is None:
+        min_font_size = scaled_px(20)
     _, _, _inner_w, inner_h = vertical_layout.inner_rect
     if len(vertical_layout.lines) < 9:
         return None
@@ -2845,7 +2894,7 @@ def _choose_layout_raw(
     bbox: list[int],
     image_size: tuple[int, int],
     font_path: Path,
-    min_font_size: int = 20,
+    min_font_size: int | None = None,
     max_font_size: int | None = None,
     is_unboxed: bool = False,
     is_split_rect: bool = False,
@@ -2858,6 +2907,8 @@ def _choose_layout_raw(
     allow_overestimated_font_size: bool = False,
 ) -> Layout:
     """세로쓰기 보정 없이 순수 가로쓰기 레이아웃만 결정."""
+    if min_font_size is None:
+        min_font_size = scaled_px(20)
     # 정규화 전에 명시적 줄바꿈 수 저장 (Gemini가 넣은 \n을 target_lines 하한으로 활용)
     raw_text = text
     explicit_min_lines = text.strip().count("\n") + 1
@@ -3168,7 +3219,7 @@ def choose_layout(
     bbox: list[int],
     image_size: tuple[int, int],
     font_path: Path,
-    min_font_size: int = 20,
+    min_font_size: int | None = None,
     max_font_size: int | None = None,
     is_unboxed: bool = False,
     src_line_count: int = 0,
@@ -3190,6 +3241,8 @@ def choose_layout(
     세로 전환 조건: 원본 1줄(src_line_count==1) + aspect >= 2.0 + 짧은 텍스트(weighted_len <= 6)
     조건 충족 시 폰트 크기 비교 없이 세로쓰기 사용, 페이지 밴드 max로 캡.
     """
+    if min_font_size is None:
+        min_font_size = scaled_px(20)
     layout = _choose_layout_raw(
         draw, text, bbox, image_size, font_path,
         min_font_size, max_font_size, is_unboxed, is_split_rect, split_order, mask_centroid,
@@ -3225,7 +3278,7 @@ def choose_layout(
     if force_vertical_title_layout and aspect >= 1.35 and wlen <= 12:
         vertical = _try_vertical_layout(
             draw, text, bbox, image_size, font_path, is_unboxed, is_split_rect,
-            vertical_cap_for(max_font_size, is_unboxed, strict_max_font_size) if max_font_size is not None else 88,
+            vertical_cap_for(max_font_size, is_unboxed, strict_max_font_size) if max_font_size is not None else scaled_px(88),
             split_order, mask_centroid,
             round_score=round_score,
         )
@@ -4546,8 +4599,8 @@ def layout_with_font_size(
 def area_based_font_cap(inner_w: int, inner_h: int, is_unboxed: bool) -> int:
     area_root = math.sqrt(max(1, inner_w * inner_h))
     if is_unboxed:
-        return int(round(clamp(area_root * 0.22 + 8, UNBOXED_MAX_FONT_SIZE, 56)))
-    return int(round(clamp(area_root * 0.24 + 8, 30, 58)))
+        return int(round(clamp(area_root * 0.22 + scaled_px(8), UNBOXED_MAX_FONT_SIZE, scaled_px(56))))
+    return int(round(clamp(area_root * 0.24 + scaled_px(8), scaled_px(30), scaled_px(58))))
 
 
 def should_rescue_area_fit(raw: Layout, page_max_size: int, is_unboxed: bool) -> bool:
@@ -4604,6 +4657,7 @@ def prepare_page_layouts(
     pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil)
     img_w, img_h = pil.size
+    # 해상도 배율은 apply_text_overlay가 페이지마다 정한다(여기서 바꾸면 다른 호출에 남는다).
     shared_groups = shared_groups or {}
     flood_info_by_anchor = flood_info_by_anchor or {}
     split_region_by_anchor = split_region_by_anchor or {}
@@ -5454,7 +5508,17 @@ def _overlay_is_newer_than_integrated(overlay_path: Path | None, integrated_path
         return True
 
 
-def apply_text_overlay(
+def apply_text_overlay(*args, **kwargs):
+    """페이지 하나에 번역문을 그린다. 해상도 배율·외곽선 자간 같은 모듈 전역값을 쓰므로 한 번에 한 장만 그린다."""
+    with _RENDER_LOCK:
+        try:
+            return _apply_text_overlay_unlocked(*args, **kwargs)
+        finally:
+            set_page_scale(None)
+            set_stroke_tracking(0)
+
+
+def _apply_text_overlay_unlocked(
     masked_jpg: Path,
     integrated_json: Path,
     output_path: Path,
@@ -5477,6 +5541,8 @@ def apply_text_overlay(
     _GLOBAL_TRACKING_OFFSET = tracking_offset if tracking_offset is not None else 0
 
     image = cv2.imread(str(masked_jpg))
+    if image is not None:
+        set_page_scale(image.shape[0])
     if image is None:
         raise FileNotFoundError(f"이미지 로드 실패: {masked_jpg}")
 
@@ -5519,11 +5585,13 @@ def apply_text_overlay(
                     flood_info[anchor_id]["mask_centroid"] = info["mask_centroid"]
             else:
                 flood_info[anchor_id] = info
-    # 원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 자동 배치가 이 크기의 배수를 넘지 않게 한다.
-    for anchor_id, glyph_px in (source_glyph_px_by_anchor(regions_json) if source_font_scale else {}).items():
+    # 원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 화면의 "원문 ×배율" 표시에 쓰고,
+    # 크기 프리셋이 있으면 자동 배치가 이 크기의 배수를 넘지 않게 한다.
+    for anchor_id, glyph_px in source_glyph_px_by_anchor(regions_json).items():
         if anchor_id in flood_info:
             flood_info[anchor_id]["source_glyph_px"] = glyph_px
-            flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale)
+            if source_font_scale:
+                flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale, minimum=MIN_FIT_FONT_SIZE)
     # shared_groups가 없으면 regions.json의 anchor_ids로 동일 버블 그룹핑 보완
     if not shared_groups and regions_json:
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)

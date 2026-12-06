@@ -79,9 +79,9 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
               {row.fontSize ? (
                 <span
                   className={`dialogue-size${row.fontSizeManual ? " manual" : ""}`}
-                  title={row.fontSizeManual ? `수동 지정 글자 크기: ${row.fontSize}px` : `자동 배치 글자 크기: ${row.fontSize}px`}
+                  title={row.fontSizeManual ? `수동 지정 글자 크기: ${row.fontSize}pt` : `자동 배치 글자 크기: ${row.fontSize}pt`}
                 >
-                  {row.fontSize}px
+                  {row.fontSize}pt
                 </span>
               ) : null}
               {row.warnings.map((warning) => <span key={warning} className="dialogue-warning">{warning}</span>)}

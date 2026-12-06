@@ -11,7 +11,7 @@ export function normalizedFontSizeDelta(value) {
 export function normalizedFontSize(value) {
   const parsed = Number(value || 0);
   if (!Number.isFinite(parsed)) return 0;
-  return Math.max(8, Math.min(160, Math.round(parsed)));
+  return Math.max(8, Math.min(400, Math.round(parsed))); // px. 고해상도(세로 4000px대) 페이지까지 받는다
 }
 
 export function normalizedFontWeight(value) {
@@ -23,7 +23,7 @@ export function normalizedFontWeight(value) {
 export function normalizedStrokeWidth(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
-  return Math.max(0, Math.min(12, Math.round(parsed)));
+  return Math.max(0, Math.min(30, Math.round(parsed))); // px
 }
 
 export function normalizeOverlayRegionOverride(value) {

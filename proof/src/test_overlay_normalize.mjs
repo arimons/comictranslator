@@ -8,13 +8,13 @@ const {
 
 // 글자 크기·굵기·외곽선은 허용 범위로 자르고 반올림한다
 assert.equal(normalizedFontSize(3), 8);
-assert.equal(normalizedFontSize(500), 160);
+assert.equal(normalizedFontSize(500), 400);
 assert.equal(normalizedFontSize("abc"), 0);
 assert.equal(normalizedFontWeight(430), 450);
 assert.equal(normalizedFontWeight(0), 0);
 assert.equal(normalizedStrokeWidth(""), 0);
 assert.equal(normalizedStrokeWidth("x"), null);
-assert.equal(normalizedStrokeWidth(20), 12);
+assert.equal(normalizedStrokeWidth(40), 30);
 
 // 영역 수동값: 작은 안전 영역·잘못된 색·허용 밖 정렬은 지우고, 글자 크기를 정하면 크기 증감값은 버린다
 assert.deepEqual(normalizeOverlayRegionOverride(null), {});
