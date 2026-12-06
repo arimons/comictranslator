@@ -106,7 +106,7 @@ _FONT_TRACKING: dict[str, int] = {
 }
 
 _GLOBAL_TRACKING_OFFSET: int = 0
-# 외곽선이 두꺼운 박스는 이웃 글자의 외곽선이 붙지 않게 자간을 (두께 - 1)px 넓힌다. 박스마다 레이아웃 계산과
+# 외곽선이 두꺼운 박스는 이웃 글자의 외곽선이 획을 덮지 않게 자간을 (두께 // 2)px 넓힌다. 박스마다 레이아웃 계산과
 # 그리기 직전에 set_stroke_tracking으로 맞추며, 기본 두께 1이면 0이라 기존 렌더와 같다.
 _STROKE_TRACKING_EXTRA: int = 0
 
@@ -1705,9 +1705,12 @@ def _font_tracking_base(font_path: str) -> int:
 
 
 def stroke_tracking_extra(stroke_width: int | float | None) -> int:
-    """외곽선 두께에 따른 추가 자간(px). 두께 1까지는 0이다."""
+    """외곽선 두께에 따른 추가 자간(px). 두께의 절반(내림)이라 1까지는 0, 2·3은 1, 4는 2다.
+
+    예전 (두께 - 1)은 두께 3-4에서 자간이 너무 벌어졌다(2026-12-06 사용자 판단). 글꼴 자체 글자 사이 여백이
+    외곽선 일부를 받아 주므로 절반만 넓혀도 두께 4에서 획이 붙지 않는다(Freesentation·나눔스퀘어라운드 36px 비교)."""
     try:
-        return max(0, int(stroke_width) - 1)
+        return max(0, int(stroke_width) // 2)
     except (TypeError, ValueError):
         return 0
 

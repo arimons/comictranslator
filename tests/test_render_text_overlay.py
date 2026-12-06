@@ -118,7 +118,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertEqual(with_draw["regions"]["2"]["draw"], record)
 
     def test_stroke_tracking_widens_text_only_above_stroke_one(self) -> None:
-        """외곽선 두께가 1을 넘으면 그만큼 자간이 늘고, 1이면 기존과 같다."""
+        """외곽선 두께의 절반(내림)만큼 자간이 늘고, 1이면 기존과 같다."""
         from pipeline import render_text_overlay as renderer
 
         font = load_font(FONT_PATH, 28, 700)
@@ -128,8 +128,10 @@ class RenderTextOverlayTest(unittest.TestCase):
             base_tracking = renderer.tracking_for_font(font)
             base_width = renderer.text_size(draw, font, "가나다라")[0]
             renderer.set_stroke_tracking(3)
+            self.assertEqual(renderer.tracking_for_font(font) - base_tracking, 1)
+            self.assertEqual(renderer.text_size(draw, font, "가나다라")[0] - base_width, 1 * 3)
+            renderer.set_stroke_tracking(4)
             self.assertEqual(renderer.tracking_for_font(font) - base_tracking, 2)
-            self.assertEqual(renderer.text_size(draw, font, "가나다라")[0] - base_width, 2 * 3)
             renderer.set_stroke_tracking(0)
             self.assertEqual(renderer.tracking_for_font(font), base_tracking)
         finally:
