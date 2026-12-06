@@ -234,6 +234,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const [sourcePeek, setSourcePeek] = useState(() => {
     try { return window.localStorage.getItem(SOURCE_PEEK_KEY) === "1"; } catch { return false; }
   });
+  // OCR 인덱스 시트 원본 크기(배경으로 잘라 보이려면 전체 크기가 필요하다). 주소가 바뀔 때만 다시 읽는다.
+  const [sheetDims, setSheetDims] = useState(null);
+  const sheetUrl = sourcePeek ? image?.indexed_sheet_url || null : null;
+  useEffect(() => {
+    if (!sheetUrl || sheetDims?.url === sheetUrl) return undefined;
+    let cancelled = false;
+    const img = new window.Image();
+    img.onload = () => { if (!cancelled) setSheetDims({ url: sheetUrl, w: img.naturalWidth, h: img.naturalHeight }); };
+    img.src = sheetUrl;
+    return () => { cancelled = true; };
+  }, [sheetUrl]);
   const focusOnClickRef = useRef(focusOnClick);
   focusOnClickRef.current = focusOnClick;
   const overlayLayerRef = useRef(null);
@@ -1832,26 +1843,48 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         원문 함께 보기
       </label>
       {sourcePeek ? (() => {
-        // 원본 페이지에서 그 영역(말풍선·텍스트 영역)을 잘라 선택한 박스 오른쪽에 같은 배율로 보여 준다. 새로 캡처하지 않는다.
-        if (selectedRegionId == null || !image?.input_url || !hostRef.current) return null;
+        // OCR에 보낸 조각(인덱스 시트에서 그 영역 칸, 왼쪽 R 번호 라벨 칸은 뺌)을 선택한 박스 옆에 원본과 같은 배율로 보여 준다.
+        // 시트가 없거나 영역 칸 정보가 없으면 원본 페이지에서 영역 사각형+여백을 잘라 보여 준다.
+        if (selectedRegionId == null || !hostRef.current) return null;
         const region = overlayControlItems(image, overlayGuidance).find((item) => overlayItemKey(item) === String(selectedRegionId));
-        const rawSrc = region ? regionDisplayRect(region) : null;
         const boxRect = region ? selectedBoxRect(region, overlayRegionValue(overlayGuidance, selectedRegionId)) : null;
-        const pageW = imageObjRef.current?.width;
-        const pageH = imageObjRef.current?.height;
-        if (!rawSrc || !boxRect || !pageW || !pageH || rawSrc[2] <= 0 || rawSrc[3] <= 0) return null;
-        const pad = Math.max(SOURCE_PEEK_PAD_MIN, Math.round(Math.max(rawSrc[2], rawSrc[3]) * SOURCE_PEEK_PAD_RATIO));
-        const x0 = Math.max(0, rawSrc[0] - pad);
-        const y0 = Math.max(0, rawSrc[1] - pad);
-        const x1 = Math.min(pageW, rawSrc[0] + rawSrc[2] + pad);
-        const y1 = Math.min(pageH, rawSrc[1] + rawSrc[3] + pad);
-        const src = [x0, y0, x1 - x0, y1 - y0];
+        if (!region || !boxRect) return null;
         void viewTick; // 확대·이동 때마다 다시 계산한다
         const host = hostRef.current;
         const wrapW = host.parentElement?.clientWidth || 0;
         const wrapH = host.parentElement?.clientHeight || 0;
         const box = toStageRect(boxRect);
-        let k = transformRef.current.scale || 1;
+        const indexed = region.indexed_sheet_rect;
+        const sheetRect = region.sheet_rect;
+        // 원래 영역 크기(박스 항목의 bubble_rect는 글자 박스로 덮여 있어 원래 값은 region_outline_rect에 있다)
+        const outline = region.region_outline_rect || region.unboxed_rect || null;
+        let srcUrl;
+        let src;
+        let fullW;
+        let fullH;
+        let pagePx; // 조각 1px이 원본 페이지 몇 px인지
+        if (image?.indexed_sheet_url && sheetDims?.url === image.indexed_sheet_url && Array.isArray(indexed) && Array.isArray(sheetRect) && sheetRect[2] > 0 && sheetRect[3] > 0) {
+          const labelW = Math.max(0, indexed[2] - sheetRect[2]);
+          src = [indexed[0] + labelW, indexed[1], sheetRect[2], sheetRect[3]];
+          srcUrl = image.indexed_sheet_url;
+          fullW = sheetDims.w;
+          fullH = sheetDims.h;
+          pagePx = outline && outline[2] > 0 ? outline[2] / sheetRect[2] : 1;
+        } else {
+          const rawSrc = outline || regionDisplayRect(region);
+          const pageW = imageObjRef.current?.width;
+          const pageH = imageObjRef.current?.height;
+          if (!image?.input_url || !rawSrc || !pageW || !pageH || rawSrc[2] <= 0 || rawSrc[3] <= 0) return null;
+          const pad = Math.max(SOURCE_PEEK_PAD_MIN, Math.round(Math.max(rawSrc[2], rawSrc[3]) * SOURCE_PEEK_PAD_RATIO));
+          const x0 = Math.max(0, rawSrc[0] - pad);
+          const y0 = Math.max(0, rawSrc[1] - pad);
+          src = [x0, y0, Math.min(pageW, rawSrc[0] + rawSrc[2] + pad) - x0, Math.min(pageH, rawSrc[1] + rawSrc[3] + pad) - y0];
+          srcUrl = image.input_url;
+          fullW = pageW;
+          fullH = pageH;
+          pagePx = 1;
+        }
+        let k = (transformRef.current.scale || 1) * pagePx;
         // 화면에 비해 너무 크면 줄인다(가로 40%, 세로 85%까지).
         k = Math.min(k, (wrapW * 0.4) / src[2], (wrapH * 0.85) / src[3]);
         const w = src[2] * k;
@@ -1865,8 +1898,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             aria-label="원문"
             style={{
               left, top, width: w, height: h,
-              backgroundImage: `url("${image.input_url}")`,
-              backgroundSize: `${pageW * k}px ${pageH * k}px`,
+              backgroundImage: `url("${srcUrl}")`,
+              backgroundSize: `${fullW * k}px ${fullH * k}px`,
               backgroundPosition: `${-src[0] * k}px ${-src[1] * k}px`,
             }}
           />
