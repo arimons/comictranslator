@@ -54,7 +54,7 @@ export function AlignIcon({ kind }) {
   );
 }
 
-function WritingIcon({ vertical }) {
+export function WritingIcon({ vertical }) {
   return vertical
     ? <span className="wm-icon vertical" aria-hidden="true"><i>가</i><i>나</i><i>다</i></span>
     : <span className="wm-icon" aria-hidden="true">가나다</span>;

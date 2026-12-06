@@ -1,7 +1,7 @@
 import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import EditorCanvas from "./EditorCanvas.jsx";
-import OverlayCanvas, { AlignIcon } from "./OverlayCanvas.jsx";
+import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
@@ -2739,6 +2739,33 @@ export default function App() {
     );
   }
 
+  // 쓰기 방향(가로·세로). 편집 툴바와 같은 아이콘이고, 여러 박스를 골랐으면 모두에 적용된다.
+  function renderWritingModeButtons() {
+    const choiceOf = (key) => {
+      const region = overlayRegions.find((item) => overlayItemKey(item) === String(key));
+      return overlayWritingModeChoice(overlayRegionValue(overlayGuidance, key), region ? overlayLayoutEntry(selected, region) : null);
+    };
+    const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
+    const choices = new Set(keys.map(choiceOf));
+    const current = choices.size === 1 ? [...choices][0] : "";
+    const apply = (mode) => updateOverlayStyle(mode === "vertical" ? { force_vertical: true, force_horizontal: false } : { force_horizontal: true, force_vertical: false }, "writing");
+    return (
+      <span className="overlay-align-buttons overlay-writing-buttons" role="group" aria-label="쓰기 방향">
+        {[["horizontal", "가로쓰기"], ["vertical", "세로쓰기"]].map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            className={current === mode ? "active" : ""}
+            onClick={() => apply(mode)}
+            disabled={!keys.length}
+            title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 ${label}` : `${label} (O 키로 전환)`}
+            aria-label={label}
+          ><WritingIcon vertical={mode === "vertical"} /></button>
+        ))}
+      </span>
+    );
+  }
+
   function renderFontSizeControl() {
     // 화면 값은 pt(세로 1920px 페이지 기준), 저장은 이 페이지 px
     const value = pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected);
@@ -3795,6 +3822,7 @@ export default function App() {
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
+                    {renderWritingModeButtons()}
                   </div>
                   <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
                 </div>
@@ -3813,6 +3841,7 @@ export default function App() {
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
+                    {renderWritingModeButtons()}
                   </div>
                 </div>
               ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
