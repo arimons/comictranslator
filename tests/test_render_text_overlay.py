@@ -3364,3 +3364,12 @@ def test_page_scale_normalizes_px_baselines_and_resets() -> None:
     finally:
         r.set_page_scale(None)
     assert r.MIN_FIT_FONT_SIZE == 16
+
+
+def test_dashes_are_rotated_in_vertical_text() -> None:
+    """3권 00066 R6: 세로쓰기의 「—」가 가로 막대로 그려졌다(2026-12-06)."""
+    from pipeline.render_text_overlay import is_vertical_rotated_glyph
+
+    for ch in ("—", "ー", "-", "－", "～"):
+        assert is_vertical_rotated_glyph(ch), ch
+    assert not is_vertical_rotated_glyph("ㅡ")  # 「ㅡㅡ」 이모티콘에도 쓰이는 한글 자모는 돌리지 않는다

@@ -93,7 +93,9 @@ _FONT_HANDWRITTEN      = Path("Fonts/NanumGiBbeumBarkEum.ttf")
 MIN_FIT_FONT_SIZE = 16
 VERTICAL_ELLIPSIS = "⋮"
 VERTICAL_DOT_CHARS = frozenset({".", "･", "・"})
-VERTICAL_ROTATED_GLYPHS = frozenset({"~", "～", "〜"})
+# 세로쓰기에서 글리프를 90도 돌려 그리는 가로 획 기호. 대시·장음 기호는 세로쓰기에서 세로 막대여야 한다
+# (2026-12-06 3권 00066 R6 「—뭐」의 —가 가로로 그려졌다). 한글 자모 ㅡ는 「ㅡㅡ」 같은 이모티콘에도 쓰여 넣지 않는다.
+VERTICAL_ROTATED_GLYPHS = frozenset({"~", "～", "〜", "—", "―", "–", "‒", "-", "－", "ー", "ｰ", "─", "━"})
 
 _FONT_TRACKING: dict[str, int] = {
     "Freesentation-5Medium": 0,
