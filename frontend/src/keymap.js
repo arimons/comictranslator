@@ -114,8 +114,8 @@ export const KEYMAP = [
   { id: "overlay.style.handwritten", context: "overlay", group: "스타일", label: "Handwritten 스타일", kind: "key", when: ["regionSelected"], keys: [["7"]], match: { code: DIGIT_CODES(7) }, action: "overlay.style", arg: "handwritten" },
   { id: "overlay.style.serif_emphasis", context: "overlay", group: "스타일", label: "EFX 스타일", kind: "key", when: ["regionSelected"], keys: [["8"]], match: { code: DIGIT_CODES(8) }, action: "overlay.style", arg: "serif_emphasis" },
   { id: "overlay.style.etc", context: "overlay", group: "스타일", label: "Etc 스타일", kind: "key", when: ["regionSelected"], keys: [["9"]], match: { code: DIGIT_CODES(9) }, action: "overlay.style", arg: "etc" },
-  { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, action: "overlay.fontSize", arg: 1 },
-  { id: "overlay.fontSmaller", context: "overlay", group: "스타일", label: "글자 크기 -3 (Shift는 -1)", kind: "key", when: ["regionSelected"], keys: [["-"], ["Shift", "-"]], match: { code: ["Minus", "NumpadSubtract"], shift: "any" }, action: "overlay.fontSize", arg: -1 },
+  { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: 1 },
+  { id: "overlay.fontSmaller", context: "overlay", group: "스타일", label: "글자 크기 -3 (Shift는 -1)", kind: "key", when: ["regionSelected"], keys: [["-"], ["Shift", "-"]], match: { code: ["Minus", "NumpadSubtract"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: -1 },
   { id: "overlay.orientation", context: "overlay", group: "스타일", label: "쓰기 방향 전환: 가로 ↔ 세로", kind: "key", when: ["regionSelected"], keys: [["O"]], match: { code: "KeyO" }, action: "overlay.orientation" },
 
   // 적용

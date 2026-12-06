@@ -1647,6 +1647,7 @@ export default function App() {
     const target = event.target;
     const tag = target?.tagName?.toLowerCase();
     const isTextTarget = tag === "input" || tag === "textarea" || tag === "select" || Boolean(target?.isContentEditable);
+    const isNumberTarget = tag === "input" && target?.type === "number";
     // 버튼·링크 등에 포커스가 있으면 일반 Enter는 그 컨트롤의 기본 동작에 맡긴다.
     const isInteractiveTarget = Boolean(target?.closest?.(
       "button, a[href], input, select, textarea, summary, [role='button'], [role='link'], [role='checkbox'], [role='radio'], [role='tab'], [role='menuitem'], [contenteditable='true']",
@@ -1666,7 +1667,8 @@ export default function App() {
         if (entry.passive || entry.kind !== "key" || !entry.action) continue;
         if (!entryInContext(entry, context) || !entryVisibleOnPlatform(entry)) continue;
         if (!eventMatches(entry, event)) continue;
-        if (isTextTarget && !entry.allowInInput) continue;
+        // 숫자 칸(외곽선 두께 등)에서 - / + 는 음수·부호 입력이 되어 값이 0으로 바뀐다. 그런 키는 숫자 칸에서도 단축키로 쓴다.
+        if (isTextTarget && !entry.allowInInput && !(isNumberTarget && entry.allowInNumberInput)) continue;
         if (!entry.allowInInput && event.code === "Enter" && !event.metaKey && !event.ctrlKey && isInteractiveTarget) continue;
         if ((entry.when || []).some((name) => !shortcutConditions[name]?.(event))) continue;
         const handler = shortcutActions[entry.action];
