@@ -843,7 +843,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const stepImg = (vc ? Number(vc.step) * sizeRatio : 0) || Math.max(fontImg * 1.05, fontImg);
       const colWImg = (vc ? Number(vc.column_width) * sizeRatio : 0) || fontImg;
       const gapImg = (vc ? Number(vc.gap) * sizeRatio : 0) || Math.round(fontImg * 0.3);
-      const unitCounts = lines.map((line) => Math.max(1, [...line.replace(/\s+/g, "")].length));
+      // 띄어쓰기는 렌더러처럼 반 칸으로 센다(VERTICAL_SPACE_RATIO).
+      const unitCounts = lines.map((line) => Math.max(1, [...line.replace(/\s+/g, " ").trim()].reduce((sum, ch) => sum + (ch === " " ? 0.5 : 1), 0)));
       const maxUnits = Math.max(1, ...unitCounts);
       const pitchPx = (colWImg + gapImg) * s;
       const stepPx = stepImg * s;

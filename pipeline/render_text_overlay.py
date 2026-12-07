@@ -1755,6 +1755,16 @@ def layout_from_manual_lines_with_font_size(
         target_lines=target_lines or len(clean_lines),
     )
     if layout_uses_vertical_dot_runs(candidate):
+        # 글자마다 한 줄인 세로쓰기에서 공백 줄은 띄어쓰기 칸이다(vertical_units와 같은 " " 칸, 연속은 하나).
+        spaced: list[str] = []
+        for line in lines:
+            if line.strip():
+                spaced.append(line.strip())
+            elif line and spaced and spaced[-1] != " ":
+                spaced.append(" ")
+        while spaced and spaced[-1] == " ":
+            spaced.pop()
+        clean_lines = spaced or clean_lines
         offsets = vertical_line_offsets(clean_lines, line_height, next_size)
         measured_height = int(round((offsets[-1] if offsets else 0.0) + max(line_heights, default=next_size)))
     else:
@@ -2465,6 +2475,10 @@ def has_ellipsis(text: str) -> bool:
     return bool(re.search(r"\.{2,}|…+", text or ""))
 
 
+# 세로쓰기 띄어쓰기 한 칸의 높이(글줄 높이 대비)
+VERTICAL_SPACE_RATIO = 0.5
+
+
 def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) -> list[float]:
     """세로쓰기 줄별 y offset. 연속 말줄임표 점은 정사각형에 가깝게 압축한다.
 
@@ -2483,12 +2497,22 @@ def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) ->
         text = line.strip()
         return len(text) == 1 and bool(re.match(r"[\w가-힣]", text))
 
-    for idx, line in enumerate(lines):
-        if idx == 0:
-            offsets.append(0.0)
-            continue
-        prev = lines[idx - 1].strip()
+    prev: str | None = None
+    pending_space = False
+    for line in lines:
         cur = line.strip()
+        if not cur:
+            # 띄어쓰기 칸: 높이 없이 자리만 표시하고, 다음 글자를 반 칸 더 내린다.
+            offsets.append(y)
+            pending_space = prev is not None
+            continue
+        if prev is None:
+            offsets.append(y)
+            prev = cur
+            continue
+        if pending_space:
+            y += line_height * VERTICAL_SPACE_RATIO
+            pending_space = False
         if is_synthetic_vertical_dot(cur):
             y += dot_step if is_synthetic_vertical_dot(prev) else dot_lead_step
         elif is_synthetic_vertical_dot(prev) and re.search(r"[!?！？]", cur):
@@ -2508,6 +2532,7 @@ def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) ->
         else:
             y += line_height
         offsets.append(y)
+        prev = cur
     return offsets
 
 
@@ -2584,14 +2609,19 @@ def wrap_tokens(
 
 
 def vertical_units(text: str) -> list[str]:
-    """세로쓰기 한 열에 위에서 아래로 놓을 글자 단위. 공백은 빼고, 말줄임표·종결부호도 각각 한 칸이다."""
+    """세로쓰기 한 열에 위에서 아래로 놓을 글자 단위. 말줄임표·종결부호도 각각 한 칸이다.
+
+    줄바꿈은 버리고, 띄어쓰기는 " " 한 칸으로 남긴다(연속 공백은 하나, 앞뒤 공백은 버림).
+    " " 칸은 그리지 않고 vertical_line_offsets가 반 칸 간격으로 둔다.
+    """
     # 세로쓰기 말줄임표는 글자 간격 제어를 위해 period 3개 단위로 펼친다.
     text = expand_vertical_ellipsis_to_periods(text)
     # U+2015 HORIZONTAL BAR → U+2014 EM DASH (폰트에서 h=0으로 보이지 않음)
     text = text.replace("―", "—")
     text = re.sub(r"[—-]{2,}", "｜", text)
     # !? / ！？ 조합은 한 칸으로 묶는다 (원본 느낌 유지).
-    raw_chars = [ch for ch in text if not ch.isspace()]
+    text = re.sub(r"\s+", " ", text.replace("\r", "").replace("\n", "")).strip()
+    raw_chars = list(text)
     chars: list[str] = []
     i = 0
     while i < len(raw_chars):
@@ -4923,7 +4953,8 @@ def prepare_page_layouts(
             )
             raw = layout_from_manual_lines_with_font_size(
                 draw,
-                explicit_override_lines,
+                # 공백 줄(세로쓰기 띄어쓰기 칸)을 살리도록 원래 줄을 넘긴다. 빈 줄은 함수 안에서 거른다.
+                text.splitlines(),
                 manual_inner,
                 cluster_font_path,
                 font_size_override,

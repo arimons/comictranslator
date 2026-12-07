@@ -771,7 +771,13 @@ export function isLegacyVerticalText(text) {
 export function verticalColumnsText(text) {
   const raw = String(text ?? "");
   if (!isLegacyVerticalText(raw)) return raw;
-  return raw.split("\n").map((line) => line.replace(/\s+/g, "")).filter(Boolean).join("");
+  // 공백만 있는 줄은 띄어쓰기 칸이다(렌더러 vertical_units와 같이 " " 하나로 남긴다).
+  return raw.split("\n")
+    .map((line) => (line && !line.trim() ? " " : line.replace(/\s+/g, "")))
+    .filter(Boolean)
+    .join("")
+    .replace(/ {2,}/g, " ")
+    .trim();
 }
 
 export function pinAutoLayoutOnFirstEdit(previous, next, image) {

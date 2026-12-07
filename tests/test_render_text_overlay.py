@@ -3367,9 +3367,22 @@ class VerticalColumnsTest(unittest.TestCase):
 
         self.assertIsNone(vertical_text_columns("납\n득\n이\n안\n가\n.\n.\n."))
         self.assertIsNone(vertical_text_columns("할 수 있을 거야!"))
-        self.assertEqual(vertical_text_columns("할 수\n있을 거야!"), [["할", "수"], ["있", "을", "거", "야", "!"]])
+        # 띄어쓰기는 " " 칸으로 남는다(반 칸 간격).
+        self.assertEqual(vertical_text_columns("할 수\n있을 거야!"), [["할", " ", "수"], ["있", "을", " ", "거", "야", "!"]])
         # 점·종결부호만 있는 줄은 앞 열에 붙는다(사망플래그 2권 00127).
         self.assertEqual(vertical_text_columns("죽어도\n싫어\n.\n.\n.\n!"), [["죽", "어", "도"], ["싫", "어", ".", ".", ".", "!"]])
+
+    def test_vertical_space_is_half_step_gap(self) -> None:
+        from pipeline.render_text_overlay import VERTICAL_SPACE_RATIO, vertical_line_offsets, vertical_units
+
+        self.assertEqual(vertical_units(" 응원해  줘 "), ["응", "원", "해", " ", "줘"])
+        # 예전 저장 형식(글자마다 한 줄)의 공백 줄도 띄어쓰기 칸이다.
+        self.assertEqual(vertical_units("응\n원\n해\n \n줘"), ["응", "원", "해", " ", "줘"])
+        self.assertEqual(vertical_units("응\n원"), ["응", "원"])
+        plain = vertical_line_offsets(["가", "나"], 30, 28)
+        spaced = vertical_line_offsets(["가", " ", "나"], 30, 28)
+        self.assertEqual(spaced[1], spaced[0])
+        self.assertAlmostEqual(spaced[2] - plain[1], 30 * VERTICAL_SPACE_RATIO)
 
     def test_first_column_is_drawn_rightmost(self) -> None:
         from pipeline.render_text_overlay import draw_text_block_pil, vertical_columns_layout, vertical_text_columns
