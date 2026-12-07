@@ -2,6 +2,7 @@
 #!/usr/bin/env python3
 
 import argparse
+from collections import Counter
 import json
 import logging
 import math
@@ -29,6 +30,7 @@ try:
         annotate_regions,
         format_overlay_key,
         normalize_overlay_guidance,
+        piece_texts_by_ref,
         reconcile_overlay_guidance,
         resolve_cluster_refs,
         segment_index_by_ref,
@@ -45,6 +47,7 @@ except ImportError:
         annotate_regions,
         format_overlay_key,
         normalize_overlay_guidance,
+        piece_texts_by_ref,
         reconcile_overlay_guidance,
         resolve_cluster_refs,
         segment_index_by_ref,
@@ -209,8 +212,20 @@ def load_overlay_guidance(path: Path | None) -> dict:
     if not isinstance(data, dict):
         return {}
     from pipeline.project_paths import runtime_json
+    from pipeline.region_refs import legacy_digest
 
-    return runtime_json(path, data)
+    result = runtime_json(path, data)
+    # 구형 번호 키(regions)의 지문(legacy_digest)은 저장된 모양으로 계산돼 있다. 경로 값(font_path의 `@repo/…`)을
+    # 절대 경로로 바꾸면 지문이 어긋나 "롤백 뒤 구형이 이김"으로 판정되고, 번역 없는 영역의 번호 키(현재 R 번호)가
+    # 번역 번호로 읽혀 다른 영역에 붙는다(2권 00097 시뮬레이션). 저장 시점에 맞았던 지문은 바꾼 뒤에도 맞게 둔다.
+    if (
+        isinstance(result, dict)
+        and isinstance(data.get("regions"), dict)
+        and data.get("legacy_digest") == legacy_digest(data["regions"])
+        and isinstance(result.get("regions"), dict)
+    ):
+        result["legacy_digest"] = legacy_digest(result["regions"])
+    return result
 
 
 def overlay_region_overrides(overlay_guidance: dict) -> dict[str, dict]:
@@ -285,7 +300,9 @@ def build_ref_context(
         overlay_newer_than_integrated,
         overlay_newer_than_regions,
     )
-    v1, _report = reconcile_overlay_guidance(v1, regions, digest, segments=segment_index_by_ref(integrated, regions, digest))
+    v1, _report = reconcile_overlay_guidance(
+        v1, regions, digest, segments=segment_index_by_ref(integrated, regions, digest), piece_texts=piece_texts_by_ref(integrated, regions),
+    )
     return {
         "clusters": annotated,
         "overlay_guidance": v1,
@@ -4446,14 +4463,27 @@ def merge_unseparated_shared_segments(
         except (TypeError, ValueError):
             return False
 
-    by_region: dict[int, list[dict]] = {}
+    by_region: dict[object, list[dict]] = {}
     passthrough: list[dict] = []
+    # 영역 참조 방식에서 조각 번호 없이 같은 영역 참조를 가진 조각들. 편집기는 영역 참조 하나에 박스 하나만 다루므로
+    # (같은 키의 두 번째 박스는 보이지 않고, 수동 글은 두 박스에 똑같이 그려진다) 나눠 둘 수 없다. 늘 합친다.
+    ref_counts = Counter(
+        str(cluster["overlay_ref"]) for cluster in clusters
+        if cluster.get("overlay_ref_mode") and cluster.get("overlay_ref") and cluster.get("source_segment_index") is None
+    )
     for cluster in clusters:
         matched = [int(v) for v in cluster.get("matched_cluster", [])]
         detail_rect = cluster_detail_bbox(cluster)
         if detail_rect and len(matched) == 1:
             anchor_id = int(matched[0])
             flood_info_by_anchor.setdefault(anchor_id, {})["anchor_bbox"] = detail_rect
+        ref = str(cluster.get("overlay_ref") or "")
+        if cluster.get("overlay_ref_mode") and cluster.get("source_segment_index") is None and ref_counts.get(ref, 0) > 1:
+            if overlay_segment_mode_for_cluster(cluster, None, overlay_overrides) == "split":
+                passthrough.append(cluster)
+            else:
+                by_region.setdefault(ref, []).append(cluster)
+            continue
         if len(matched) != 1:
             passthrough.append(cluster)
             continue
@@ -4461,10 +4491,13 @@ def merge_unseparated_shared_segments(
         group = shared_groups.get(anchor_id)
         info = flood_info_by_anchor.get(anchor_id, {})
         region_id = info.get("region_id") or cluster.get("source_region_id")
-        if not group or len(group) < 2 or region_id is None:
+        # 영역 참조 방식은 현재 영역 참조로 묶는다. 텍스트 기반 영역은 flood_info에 region_id가 없어 옛 번역 번호로
+        # 묶이면, 다시 분석해 한 영역이 된 조각들이 서로 다른 영역으로 보여 박스 두 개(같은 키)가 된다.
+        group_key: object = cluster.get("overlay_ref") if cluster.get("overlay_ref_mode") and cluster.get("overlay_ref") else region_id
+        if not group or len(group) < 2 or group_key is None:
             passthrough.append(cluster)
             continue
-        segment_mode = overlay_segment_mode_for_cluster(cluster, int(region_id), overlay_overrides)
+        segment_mode = overlay_segment_mode_for_cluster(cluster, int(region_id) if region_id is not None else None, overlay_overrides)
         if segment_mode == "split":
             passthrough.append(cluster)
             continue
@@ -4476,7 +4509,7 @@ def merge_unseparated_shared_segments(
         if segment_mode != "merge" and shared_group_is_spatially_separated(group, flood_info_by_anchor, detail_rects):
             passthrough.append(cluster)
             continue
-        by_region.setdefault(int(region_id), []).append(cluster)
+        by_region.setdefault(group_key, []).append(cluster)
 
     merged: list[dict] = list(passthrough)
     for region_clusters in by_region.values():
@@ -4895,6 +4928,10 @@ def prepare_page_layouts(
             font_size_override = int(override.get("font_size", 0) or 0)
         except (TypeError, ValueError):
             font_size_override = 0
+        if font_size_override:
+            # 고정 크기가 있으면 예전 상대 조절(delta)은 이미 그 크기에 들어 있다(첫 편집 고정이 렌더 크기를 저장).
+            # 다시 더하면 두 번 줄거나 커진다(2권 00008 tg:2,5: 39 → 25).
+            font_size_delta = 0
         if has_manual_layout_override:
             cap_text = default_text or text
             cap_is_safe_rect = "safe_text_rect" in auto_bbox_source

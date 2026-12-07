@@ -881,17 +881,49 @@ def segment_index_by_ref(integrated: Any, current_regions: list[dict], current_t
     return result
 
 
+def piece_texts_by_ref(integrated: Any, current_regions: list[dict] | None = None) -> dict[str, dict]:
+    """번역 묶음 참조(번역 시점) → {text: 번역문, rect}. 영역을 합칠 때 고정 글이 없는 조각의 글로 쓴다."""
+    clusters = integrated.get("clusters", []) if isinstance(integrated, dict) else []
+    result: dict[str, dict] = {}
+    for group in integrated_groups(integrated, current_regions):
+        parts = []
+        for index in group["indexes"]:
+            cluster = clusters[index] if index < len(clusters) else None
+            text = str((cluster or {}).get("text_translated") or "").strip() if isinstance(cluster, dict) else ""
+            if text:
+                parts.append(text)
+        if group["ref"] and parts:
+            result[group["ref"]] = {"text": "\n".join(parts), "rect": group.get("rect")}
+    return result
+
+
+def _reading_order_key(rect: list[int] | None) -> tuple[float, float]:
+    """세로 만화 읽기 순서(오른쪽 위부터). 렌더러의 조각 합치기 순서와 같다."""
+    if not rect:
+        return (0.0, 0.0)
+    return (-(rect[0] + rect[2] / 2), rect[1] + rect[3] / 2)
+
+
+# 고정 글을 합친 값에서 빼는 키: 글이 길어졌으니 크기·박스는 다시 맞춘다.
+_COMBINED_DROP_KEYS = {"text_override", "font_size", "font_size_delta", "safe_text_rect", ANCHOR_FIELD, "_migrated"}
+
+
 def reconcile_overlay_guidance(
     guidance_v1: dict,
     current_regions: list[dict],
     current_tg_digest: str | None = None,
     segments: dict[str, set[int]] | None = None,
+    piece_texts: dict[str, dict] | None = None,
 ) -> tuple[dict, dict]:
     """regions_by_ref의 참조를 현재 영역에 맞춘다. (guidance_v1, 보고)
 
     옮길 수 없는 값은 지우지 않고 unmatched_regions로 보낸다. 번호는 보지 않는다.
     segments(segment_index_by_ref)를 주면 번역 조각이 있는 영역에서 사라진 세그먼트(`#k`)의 값만 보관한다.
     보관함 값 중 원래 참조가 현재 영역과 정확히 일치하게 돌아왔고 자리가 비어 있으면 다시 붙인다.
+
+    영역 합침: 합쳐진 조각 중 하나라도 고정 글(text_override)이 있으면, 조각마다 고정 글(없으면 piece_texts의
+    번역문)을 읽기 순서로 이어 붙여 합친 영역의 고정 글로 둔다(사용자 결정 2026-12-07: 있는 글은 살리고 재번역은
+    하지 않는다). 스타일은 읽기 순서 첫 조각의 값을 쓰고 글자 크기·박스는 다시 맞춘다. 원래 값은 보관함에 남긴다.
     """
     report: dict[str, Any] = {"moved": {}, "stashed": {}, "kept": 0}
     entries = guidance_v1.get("regions_by_ref") if isinstance(guidance_v1, dict) else None
@@ -918,6 +950,31 @@ def reconcile_overlay_guidance(
     for base, res in base_info.items():
         if res["kind"] in {EXACT, SHRINK, MERGE, GEO}:
             sources_per_target.setdefault(res["target_refs"][0], set()).add(base)
+
+    # 합친 영역에 고정 글을 이어 붙일 대상: 영역 → 읽기 순서 조각 [(옛 참조, 수동값 또는 None, 번역문, 사각형)]
+    combine: dict[str, list[tuple[str, dict | None, str, list[int] | None]]] = {}
+    base_entries = {key: value for key, value in entries.items() if isinstance(value, dict) and _split_entry_key(key)[1] is None}
+    pieces_by_target: dict[str, dict[str, tuple[dict | None, str, list[int] | None]]] = {}
+    for key, value in base_entries.items():
+        res = base_info[key]
+        if res["kind"] == MERGE:
+            anchor = value.get(ANCHOR_FIELD) if isinstance(value.get(ANCHOR_FIELD), dict) else {}
+            text = str(((piece_texts or {}).get(key) or {}).get("text") or "")
+            pieces_by_target.setdefault(res["target_refs"][0], {})[key] = (value, text, _rect4(anchor.get("rect")))
+    for ref, info in (piece_texts or {}).items():
+        res = resolve(ref, {}, regions, None)
+        if res["kind"] == MERGE and res["target_refs"][0] in pieces_by_target:
+            pieces_by_target[res["target_refs"][0]].setdefault(ref, (None, str(info.get("text") or ""), _rect4(info.get("rect"))))
+    for target, pieces in pieces_by_target.items():
+        has_text = any(isinstance(v, dict) and isinstance(v.get("text_override"), str) for v, _t, _r in pieces.values())
+        segmented = any(_split_entry_key(k)[0] in pieces and _split_entry_key(k)[1] is not None for k in entries)
+        if len(pieces) < 2 or not has_text or segmented or target in entries:
+            continue
+        combine[target] = sorted(
+            ((ref, value, text, rect) for ref, (value, text, rect) in pieces.items()),
+            key=lambda item: _reading_order_key(item[3]),
+        )
+    combined_sources = {ref for pieces in combine.values() for ref, value, _t, _r in pieces if value is not None}
 
     result = copy.deepcopy(guidance_v1)
     new_entries: dict[str, dict] = {}
@@ -949,6 +1006,10 @@ def reconcile_overlay_guidance(
         action = POLICY[(res["kind"], "overlay")]
         if not isinstance(value, dict):
             continue
+        if key in combined_sources:
+            _stash(stash, key, value, "merge_combined", res["target_refs"][0])
+            report["stashed"][key] = "merge_combined"
+            continue
         if action in {"keep", "move"} and segment_gone(res["target_refs"][0], segment):
             _stash(stash, key, value, "segment_missing", res["target_refs"][0])
             report["stashed"][key] = "segment_missing"
@@ -968,6 +1029,20 @@ def reconcile_overlay_guidance(
             reason = "split" if res["kind"] == SPLIT else res["reason"]
             _stash(stash, key, value, reason, base)
             report["stashed"][key] = reason
+
+    for target, pieces in combine.items():
+        parts: list[str] = []
+        for _ref, value, text, _rect in pieces:
+            override = value.get("text_override") if isinstance(value, dict) else None
+            # 빈 고정 글은 사용자가 그 조각 글을 지운 것이다.
+            part = override if isinstance(override, str) else text
+            if part.strip():
+                parts.append(part.strip())
+        style_source = next((value for _r, value, _t, _rect in pieces if isinstance(value, dict)), {})
+        item = {k: copy.deepcopy(v) for k, v in style_source.items() if k not in _COMBINED_DROP_KEYS}
+        item["text_override"] = "\n".join(parts)
+        place(f"merge:{target}", target, item, target, "merge_combined")
+        report.setdefault("combined", {})[target] = [ref for ref, *_ in pieces]
 
     # 보관함 값 되돌리기: 원래 참조가 지금 현재 영역과 정확히 일치하고 자리가 비어 있을 때만 다시 붙인다.
     for stash_key in list(stash):
@@ -1249,7 +1324,9 @@ def project_page(
         overlay_newer_than_integrated,
         overlay_newer_than_regions,
     )
-    v1, reconcile_report = reconcile_overlay_guidance(v1, annotated, digest, segment_index_by_ref(groups_source, annotated, digest))
+    v1, reconcile_report = reconcile_overlay_guidance(
+        v1, annotated, digest, segment_index_by_ref(groups_source, annotated, digest), piece_texts_by_ref(groups_source, annotated),
+    )
     return {
         "regions": out_regions,
         "integrated": out_integrated,

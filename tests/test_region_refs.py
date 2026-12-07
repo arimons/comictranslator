@@ -290,6 +290,34 @@ class ReconcileOverlayTest(unittest.TestCase):
         self.assertEqual(result["regions_by_ref"], {})
         self.assertEqual(set(report["stashed"].values()), {"merge_conflict"})
 
+    def test_t4b_merge_combines_pinned_text_with_other_piece_translation(self) -> None:
+        # 사용자 결정(2026-12-07): 합친 영역은 조각마다 고정 글(없으면 번역문)을 읽기 순서로 이어 붙인다.
+        merged = [region(1, [10, 13], [10, 10, 290, 80])]
+        texts = {
+            "tg:10": {"text": "번역 열", "rect": [200, 10, 100, 80]},   # 오른쪽 → 먼저 읽는다
+            "tg:13": {"text": "번역 열셋", "rect": [10, 10, 100, 80]},
+        }
+        guidance = {"regions_by_ref": {
+            "tg:13": {"text_override": "고친 열셋", "font_size": 22, "font_style": "handwritten",
+                      "_anchor": {"rect": [10, 10, 100, 80]}},
+        }}
+        result, report = rr.reconcile_overlay_guidance(guidance, merged, piece_texts=texts)
+        value = result["regions_by_ref"]["tg:10,13"]
+        self.assertEqual(value["text_override"], "번역 열\n고친 열셋")
+        self.assertEqual(value["font_style"], "handwritten")
+        self.assertNotIn("font_size", value)
+        self.assertEqual(report["stashed"], {"tg:13": "merge_combined"})
+        self.assertIn("tg:13", result["unmatched_regions"])
+
+        # 다시 맞춰도 그대로다(합친 값은 이제 정확히 일치하는 값).
+        again, _ = rr.reconcile_overlay_guidance(result, merged, piece_texts=texts)
+        self.assertEqual(again["regions_by_ref"]["tg:10,13"]["text_override"], "번역 열\n고친 열셋")
+
+        # 고정 글이 없으면 예전처럼(혼자 오는 값은 옮기고, 글은 렌더가 번역문을 합친다).
+        style_only, _ = rr.reconcile_overlay_guidance(self.entry("tg:10", font_size=20), merged, piece_texts=texts)
+        self.assertEqual(style_only["regions_by_ref"]["tg:10,13"], {**style_only["regions_by_ref"]["tg:10,13"], "font_size": 20})
+        self.assertNotIn("text_override", style_only["regions_by_ref"]["tg:10,13"])
+
     def test_t5_split_stashes_whole_value(self) -> None:
         split = [region(1, [10], R_A), region(2, [13], R_B)]
         result, report = rr.reconcile_overlay_guidance(self.entry("tg:10,13", font_size=20), split)

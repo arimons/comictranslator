@@ -685,6 +685,42 @@ class RenderTextOverlayTest(unittest.TestCase):
         )
         self.assertEqual(len(split), 2)
 
+    def test_load_overlay_guidance_keeps_legacy_digest_after_path_expansion(self) -> None:
+        # 2권 00097 시뮬레이션: font_path `@repo/…`를 절대 경로로 바꾸면 구형 지문이 어긋나 번호 키가 이겼다.
+        import tempfile
+
+        from pipeline.region_refs import legacy_digest
+        from pipeline.render_text_overlay import load_overlay_guidance
+
+        legacy = {"2": {"font_path": "@repo/Fonts/KCC-Ahnjunggeun.otf"}, "1": {"text_override": "가"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.json").write_text("{}", encoding="utf-8")
+            path = root / "work" / "json" / "00001_overlay_guidance.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({
+                "key_scheme": "region_ref_v1", "regions_by_ref": {"guide:a": {"text_override": "가"}},
+                "regions": legacy, "legacy_digest": legacy_digest(legacy),
+            }), encoding="utf-8")
+            loaded = load_overlay_guidance(path)
+        self.assertNotEqual(loaded["regions"]["2"]["font_path"], "@repo/Fonts/KCC-Ahnjunggeun.otf")
+        self.assertEqual(loaded["legacy_digest"], legacy_digest(loaded["regions"]))
+
+    def test_region_ref_pieces_merge_even_when_text_based_or_multi_tg(self) -> None:
+        # 3권 시뮬레이션: 텍스트 기반 영역(flood_info에 region_id 없음)이나 TG 여러 개짜리 조각도
+        # 같은 영역 참조면 한 박스로 합친다. 편집기는 영역 참조 하나에 박스 하나만 다룬다.
+        from pipeline.render_text_overlay import merge_unseparated_shared_segments
+
+        def piece(anchors: list[int], number: int, text: str, rect: list[int]) -> dict:
+            return {"matched_cluster": anchors, "source_region_id": number, "overlay_ref_mode": True,
+                    "overlay_ref": "tg:2,3,4", "source_segment_index": None, "location": "unboxed",
+                    "text_translated": text, "unboxed_rect": rect, "bounding_rect": rect}
+
+        clusters = [piece([2], 2, "가", [400, 400, 60, 180]), piece([3, 4], 3, "나", [320, 500, 140, 280])]
+        merged = merge_unseparated_shared_segments(clusters, {2: [2, 3, 4], 3: [2, 3, 4], 4: [2, 3, 4]}, {})
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["text_translated"], "가\n나")
+
     def test_empty_segment_overrides_suppress_split_siblings_after_merge_gate(self) -> None:
         if not Path(FONT_PATH).exists():
             self.skipTest(f"font not found: {FONT_PATH}")

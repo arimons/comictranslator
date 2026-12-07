@@ -825,7 +825,11 @@ export function pinAutoLayoutOnFirstEdit(previous, next, image) {
     const patch = {};
     // 사용자가 이번에 크기를 직접 바꾼 경우에는 그 값을 쓴다.
     const sizeEdited = diff.includes("font_size") || diff.includes("font_size_delta");
-    if (!hasSize && !sizeEdited && Number(entry.font_size) > 0) patch.font_size = Math.round(Number(entry.font_size));
+    if (!hasSize && !sizeEdited && Number(entry.font_size) > 0) {
+      patch.font_size = Math.round(Number(entry.font_size));
+      // 렌더 크기에는 예전 상대 조절(font_size_delta)이 이미 들어 있다. 남기면 렌더가 한 번 더 적용한다.
+      patch.font_size_delta = 0;
+    }
     if (!hasText && typeof entry.text_layout === "string" && entry.text_layout.trim()) patch.text_override = entry.text_layout.trim();
     if (!Object.keys(patch).length) return;
     regions[key] = { ...regions[key], ...patch };

@@ -46,6 +46,7 @@ from pipeline.region_refs import (
     segment_index_by_ref,
     normalize_overlay_guidance,
     project_page,
+    piece_texts_by_ref,
     reconcile_overlay_guidance,
     reconcile_speakers,
     tg_digest,
@@ -2731,7 +2732,9 @@ def store_overlay_guidance(record: dict[str, Any], incoming: dict[str, Any] | No
         result["regions_by_ref"] = merged_refs
         result["unmatched_regions"] = {**(existing_v1.get("unmatched_regions") or {}), **(incoming_v1.get("unmatched_regions") or {})}
     digest = _current_tg_digest(record)
-    result, _report = reconcile_overlay_guidance(result, regions, digest, segments=segment_index_by_ref(integrated, regions, digest))
+    result, _report = reconcile_overlay_guidance(
+        result, regions, digest, segments=segment_index_by_ref(integrated, regions, digest), piece_texts=piece_texts_by_ref(integrated, regions),
+    )
     saved = dual_write_guidance(result, integrated, regions)
     write_json(path, saved)
     return saved
@@ -2760,7 +2763,9 @@ def sync_overlay_guidance_for_record(record: dict[str, Any], log_callback=None) 
         stored_newer = path.stat().st_mtime >= Path(record["integrated_json"]).stat().st_mtime
     v1, normalize_report = normalize_overlay_guidance(stored, integrated, regions, stored_newer, _file_is_newer(path, Path(record["regions_json"])))
     digest = _current_tg_digest(record)
-    v1, report = reconcile_overlay_guidance(v1, regions, digest, segments=segment_index_by_ref(integrated, regions, digest))
+    v1, report = reconcile_overlay_guidance(
+        v1, regions, digest, segments=segment_index_by_ref(integrated, regions, digest), piece_texts=piece_texts_by_ref(integrated, regions),
+    )
     saved = dual_write_guidance(v1, integrated, regions)
     if saved != stored:
         write_json(path, saved)

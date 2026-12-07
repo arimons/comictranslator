@@ -8,6 +8,7 @@ OCR·번역은 다시 돌리지 않는다(사용자가 영역만 고치고 재�
 판정 기준(변형 전 렌더를 정답으로 삼는다):
   untouched_changed   편집과 무관한 영역의 글·글자 크기·방향·박스가 바뀌었다
   untouched_missing   편집과 무관한 영역이 사라졌다(배치 기록 없음)
+  untouched_size_drift (정보) 고정 전 영역의 글자 크기가 ±2 이내로 바뀌었다(쪽 중앙값 기준 원문 크기 보정)
   duplicate_box       한 영역에 조각 번호 없는 박스가 둘 이상
   merged_not_single   두 영역을 합친 영역이 박스 하나가 아니다
   merged_box_partial  합친 박스가 원래 두 박스 중 하나를 거의 덮지 못한다
@@ -29,6 +30,7 @@ import copy
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -45,6 +47,10 @@ from pipeline.render_text_overlay import _rect_contained_ratio, apply_text_overl
 DATA_HOME = Path.home() / "ComicTranslator" / "projects"
 SIM_SEED = "manual_seed_sim"
 SIM_TEXT = "시뮬레이션입력"
+# 무관한 영역 글자 크기 변화 중 정보로만 볼 폭(px)
+SIZE_DRIFT_PX = 2
+# 병합 시뮬레이션 대상 두 영역 사이 최대 간격(px)
+MERGE_MAX_GAP = 40
 PAGE_FILES = ("regions", "integrated", "overlay_guidance", "manual_guidance", "text_groups", "text_groups_effective", "ai_draw")
 
 
@@ -56,7 +62,9 @@ def _load(path: Path):
 
 
 def _norm(text) -> str:
-    return "".join(str(text or "").split())
+    """비교용: 공백을 빼고, 세로쓰기 렌더가 바꿔 적는 말줄임표·대시를 같은 모양으로 맞춘다."""
+    text = "".join(str(text or "").split()).replace("…", "...").replace("‥", "..")
+    return re.sub(r"[｜—―ーｰ\-]+", "-", text)
 
 
 def _rect(region: dict) -> list[int] | None:
@@ -198,7 +206,8 @@ def mutations(regions: list[dict], baseline_refs: list[str], drawn: set[str]) ->
             return (dx * dx + dy * dy) ** 0.5
         usable = [i for i in drawn_indexes if regions[i].get("anchor_ids") and _rect(regions[i])]
         pairs = sorted(((_gap(i, j), i, j) for n, i in enumerate(usable) for j in usable[n + 1:]))
-        if pairs:
+        # 멀리 떨어진 두 말풍선을 합치는 편집은 실제로 하지 않는다(합친 영역 모양도 가짜가 된다). 가까운 쌍만 본다.
+        if pairs and pairs[0][0] <= MERGE_MAX_GAP:
             _, a, b = pairs[0]
             merged = copy.deepcopy(regions[a])
             merged["anchor_ids"] = sorted(set(regions[a]["anchor_ids"]) | set(regions[b]["anchor_ids"]))
@@ -252,7 +261,9 @@ def check(name: str, info: dict, base: dict[str, list[dict]], after: dict[str, l
         if len(entries) == 1 and len(now) == 1 and _signature(entries[0]) != _signature(now[0]):
             a, b = _signature(entries[0]), _signature(now[0])
             diffs = [label for label, x, y in zip(("글", "크기", "방향", "박스"), a, b) if x != y]
-            add("untouched_changed", f"{key} {'/'.join(diffs)}: {a[1]}→{b[1]} {list(a[3])}→{list(b[3])}")
+            # 고정 전 영역의 글자 크기 ±2 이내 변화는 쪽 중앙값 기준 원문 크기 보정(source_font_size) 때문이다(정보).
+            drift = diffs == ["크기"] and abs(int(a[1] or 0) - int(b[1] or 0)) <= SIZE_DRIFT_PX
+            add("untouched_size_drift" if drift else "untouched_changed", f"{key} {'/'.join(diffs)}: {a[1]}→{b[1]} {list(a[3])}→{list(b[3])}")
 
     added = info.get("added")
     if added:
