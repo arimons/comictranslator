@@ -760,6 +760,14 @@ def overlay_layout_summary(
             continue
         key = overlay_key_for_cluster(cluster, flood_info_by_anchor) or str(region_id)
         ref_mode = bool(cluster.get("overlay_ref_mode"))
+        if ref_mode and key in regions and regions[key].get("overlay_ref_key") != overlay_ref_key_for_cluster(cluster):
+            # 키는 번역 번호인데, 번역 없이 직접 입력한 영역(합성 cluster)은 현재 R 번호를 쓴다. 두 번호 공간이 겹치면
+            # 앞 항목을 덮어써 그 영역의 배치·글자 크기가 화면에서 사라진다(3권 00107: 새 R1 직접 입력이 번역 1번 = R2를 덮음).
+            # 편집기는 region_ref로 영역을 찾으므로 겹친 쪽에만 꼬리표를 붙인다.
+            base_key, suffix = key, 2
+            while key in regions:
+                key = f"{base_key}~{suffix}"
+                suffix += 1
         current_region_id = cluster.get("current_region_id") if ref_mode else None
         regions[key] = {
             # 참조 방식 cluster의 region_id는 현재 regions.json 번호(표시용)다. dict 키는 이중 기록 기간 동안 번역 번호 키를 유지한다.

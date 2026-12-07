@@ -84,6 +84,21 @@ class RenderTextOverlayTest(unittest.TestCase):
 
         self.assertEqual(explode_long_tokens(tokens), ["나는", " 평범한", " 대학생", "이고"])
 
+    def test_overlay_layout_summary_keeps_both_when_translation_and_manual_keys_collide(self) -> None:
+        # 3권 00107: 번역 1번(현재 R2, tg:3)과 번역 없이 직접 입력한 새 R1이 둘 다 키 "1"이 되어 R2 항목이 사라졌다.
+        layout = Layout(font_size=20, lines=["가"], inner_rect=(0, 0, 10, 10), line_height=22,
+                        measured_width=10, measured_height=10, target_lines=1)
+        translated = {"matched_cluster": [3], "source_region_id": 1, "overlay_ref_mode": True,
+                      "overlay_ref": "tg:3", "current_region_id": 2}
+        manual = {"matched_cluster": [], "source_region_id": 1, "overlay_ref_mode": True,
+                  "overlay_ref": "guide:seed_1", "current_region_id": 1}
+        prepared = [(c, "가", [0, 0, 10, 10], "x", layout, 1, FONT_PATH) for c in (translated, manual)]
+
+        regions = overlay_layout_summary(prepared, {3: {"region_id": 2}})["regions"]
+
+        self.assertEqual(sorted(v["overlay_ref_key"] for v in regions.values()), ["guide:seed_1", "tg:3"])
+        self.assertEqual(regions["1"]["overlay_ref_key"], "tg:3")
+
     def test_overlay_layout_summary_uses_rendered_lines_by_region(self) -> None:
         layout = Layout(
             font_size=24,
