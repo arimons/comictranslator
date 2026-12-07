@@ -4394,7 +4394,11 @@ def merge_unseparated_shared_segments(
 
     def _has_segment_override(cluster: dict) -> bool:
         if cluster.get("overlay_ref_mode"):
-            return overlay_ref_key_for_cluster(cluster) in overlay_overrides
+            # 조각 수동값은 `tg:8,9#1`처럼 조각 번호가 붙은 키다. 조각 번호 없는 키(`tg:8,9`)는 영역 전체 수동값이라
+            # 조각을 나눌 이유가 아니다. 영역을 다시 분석해 따로 번역된 두 조각이 한 영역으로 합쳐졌을 때 이 키로
+            # 나누면 두 박스가 같은 text_override를 하나씩 그린다(3권 00107 R4 「응 응」).
+            key = overlay_ref_key_for_cluster(cluster)
+            return bool(key) and "#" in key and key in overlay_overrides
         key = overlay_key_for_cluster(cluster, flood_info_by_anchor)
         if key and (key in overlay_overrides or key.replace(":", "-") in overlay_overrides):
             return True
@@ -4470,6 +4474,12 @@ def merge_unseparated_shared_segments(
                 source_parts.append(source)
         base["matched_cluster"] = merged_ids
         base["matched_cluster_details"] = merged_details
+        # 위치는 첫 조각 것만 남기지 않고 모든 조각을 감싼다. 텍스트 기반 조각은 이 사각형에 그대로 그려진다.
+        for key in ("unboxed_rect", "bounding_rect", "union_bbox", "source_region_rect"):
+            if base.get(key):
+                union = _union_rect([cluster.get(key) for cluster in ordered])
+                if union is not None:
+                    base[key] = union
         base["text_translated"] = "\n".join(translated_parts)
         base["text"] = "\n".join(source_parts)
         base["source_segment_index"] = None

@@ -632,6 +632,44 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertEqual(len(split), 2)
         self.assertEqual([cluster["source_segment_index"] for cluster in split], [1, 2])
 
+    def test_region_ref_override_merges_pieces_reanalyzed_into_one_region(self) -> None:
+        # 3권 00107: 따로 번역된 텍스트 기반 「응」 두 개를 Edge 박스 하나(tg:8,9)로 다시 잡았다.
+        # 영역 전체 수동값(tg:8,9)이 있어도 한 박스로 합치고, 위치는 두 조각을 감싼다.
+        from pipeline.render_text_overlay import merge_unseparated_shared_segments
+
+        def piece(anchor: int, rect: list[int]) -> dict:
+            return {
+                "matched_cluster": [anchor],
+                "overlay_ref_mode": True,
+                "overlay_ref": "tg:8,9",
+                "source_segment_index": None,
+                "location": "unboxed",
+                "text_translated": "응",
+                "unboxed_rect": rect,
+                "bounding_rect": rect,
+            }
+
+        clusters = [piece(8, [402, 608, 52, 68]), piece(9, [393, 548, 53, 72])]
+        info = {"region_id": 4, "safe_text_rect": [401, 555, 40, 114], "bubble_rect": [401, 555, 40, 114]}
+        merged = merge_unseparated_shared_segments(
+            clusters,
+            {8: [8, 9], 9: [8, 9]},
+            {8: dict(info), 9: dict(info)},
+            {"tg:8,9": {"text_override": "응\n응"}},
+        )
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(sorted(merged[0]["matched_cluster"]), [8, 9])
+        self.assertEqual(merged[0]["unboxed_rect"], [393, 548, 61, 128])
+
+        split = merge_unseparated_shared_segments(
+            [dict(c, source_segment_index=i) for i, c in enumerate(clusters, 1)],
+            {8: [8, 9], 9: [8, 9]},
+            {8: dict(info), 9: dict(info)},
+            {"tg:8,9#1": {"text_override": "응"}},
+        )
+        self.assertEqual(len(split), 2)
+
     def test_empty_segment_overrides_suppress_split_siblings_after_merge_gate(self) -> None:
         if not Path(FONT_PATH).exists():
             self.skipTest(f"font not found: {FONT_PATH}")
