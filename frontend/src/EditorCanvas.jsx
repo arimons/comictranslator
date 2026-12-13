@@ -12,6 +12,8 @@ const SELECTED_REGION_COLOR = "#e11d48";
 const EDGE_WALL_COLOR = "#16a34a";
 // 지우기 보정 색. R에 붙인 기록은 자홍, R 지정 없이 칠한 기록(가장 많이 겹치는 영역에 자동 배정)은 주황이다.
 const CUSTOM_MASK_COLOR = "#d946ef";
+// 주변 채우기 도장 모드: 원본 자리 표시 색
+const CLONE_SOURCE_COLOR = "#0284c7";
 const CUSTOM_MASK_PAGE_COLOR = "#f97316";
 // 다각형 칠하기: 첫 점에서 이 거리(화면 px) 안을 누르면 닫는다. 이보다 덜 움직인 누름은 클릭(꼭짓점)으로 본다.
 const MASK_POLYGON_CLOSE_PX = 10;
@@ -101,6 +103,15 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   const [maskPolygon, setMaskPolygon] = useState(null);
   const maskPolygonRef = useRef(null);
   maskPolygonRef.current = maskPolygon;
+  // 주변 채우기 도장 모드(maskSink가 있을 때만): Alt+클릭으로 지정한 원본 자리(source)와, 지정 뒤 첫 칠에서 정한
+  // 칠한 자리 → 원본 자리 거리(offset). 포토샵 도장의 "정렬" 방식처럼 offset은 다시 지정할 때까지 유지한다.
+  const [cloneSource, setCloneSource] = useState(null);
+  const cloneSourceRef = useRef(null);
+  cloneSourceRef.current = cloneSource;
+  function updateCloneSource(next) {
+    cloneSourceRef.current = next;
+    setCloneSource(next);
+  }
   const [contextMenu, setContextMenu] = useState(null);
   const menuRef = useRef(null);
   useEffect(() => { setContextMenu(null); }, [image?.id, image?.input_url, guidance, tool]);
@@ -161,8 +172,10 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     setStatus(`삭제한 ${parts.join(", ")} 정리 · 변경사항 적용 시 반영`);
   }, [image?.id, guidance]);
 
-  // 페이지가 바뀌면 찍던 다각형을 버린다.
-  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); }, [image?.id]);
+  // 페이지가 바뀌면 찍던 다각형과 도장 원본을 버린다.
+  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); updateCloneSource(null); }, [image?.id]);
+  // 주변 채우기 모드를 끄면 도장 원본도 푼다.
+  useEffect(() => { if (!maskSink) updateCloneSource(null); }, [Boolean(maskSink)]);
 
   // 지우기 보정 도구를 끄면 붓 미리보기 원을 지운다.
   useEffect(() => {
@@ -547,6 +560,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     closeMaskPolygon,
     cancelMaskPolygon,
     hasMaskPolygon: () => Boolean(maskPolygonRef.current),
+    clearCloneSource: () => { if (!cloneSourceRef.current) return false; updateCloneSource(null); return true; },
     regionScreenRect: region => {
       const rect = regionDisplayRect(region);
       const container = stageRef.current?.container();
@@ -732,13 +746,15 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   function addCustomMaskShape(drag, end) {
     const sink = maskSinkRef.current;
     if (sink) {
-      if (drag.polygon) sink({ polygons: [drag.polygon] });
+      const offset = cloneSourceRef.current?.offset;
+      const clone = offset ? { clone_offset: offset } : {};
+      if (drag.polygon) sink({ polygons: [drag.polygon], ...clone });
       else if (drag.rect) {
         const x1 = Math.min(drag.start.x, end.x), y1 = Math.min(drag.start.y, end.y);
         const w = Math.abs(end.x - drag.start.x), h = Math.abs(end.y - drag.start.y);
         if (w < 2 || h < 2) return false;
-        sink({ rects: [[x1, y1, w, h]] });
-      } else sink({ strokes: [{ points: drag.points, width: drag.width }] });
+        sink({ rects: [[x1, y1, w, h]], ...clone });
+      } else sink({ strokes: [{ points: drag.points, width: drag.width }], ...clone });
       return true;
     }
     const latest = guidanceRef.current || defaultGuidance(null);
@@ -1015,6 +1031,18 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const [cx, cy] = toStagePoint([currentDragPreview.end.x, currentDragPreview.end.y]);
         overlay.add(new Konva.Circle({ x: cx, y: cy, radius: Math.max(1, maskBrushRef.current * view.scale / 2), stroke: CUSTOM_MASK_COLOR, strokeWidth: 1, listening: false }));
       }
+      // 도장 원본 표시: 첫 칠 전에는 지정한 자리, 그 뒤에는 붓을 따라 같은 거리만큼 떨어진 자리(지금 가져올 곳)
+      const clone = cloneSourceRef.current;
+      if (maskSinkRef.current && clone) {
+        const cursor = currentDragPreview?.end;
+        const at = clone.offset && cursor ? [cursor.x + clone.offset[0], cursor.y + clone.offset[1]] : clone.source;
+        const [sx, sy] = toStagePoint(at);
+        const r = Math.max(4, maskBrushRef.current * view.scale / 2);
+        overlay.add(new Konva.Circle({ x: sx, y: sy, radius: r, stroke: "#ffffff", strokeWidth: 3, listening: false }));
+        overlay.add(new Konva.Circle({ x: sx, y: sy, radius: r, stroke: CLONE_SOURCE_COLOR, strokeWidth: 1.5, listening: false }));
+        overlay.add(new Konva.Line({ points: [sx - r - 5, sy, sx + r + 5, sy], stroke: CLONE_SOURCE_COLOR, strokeWidth: 1.5, listening: false }));
+        overlay.add(new Konva.Line({ points: [sx, sy - r - 5, sx, sy + r + 5], stroke: CLONE_SOURCE_COLOR, strokeWidth: 1.5, listening: false }));
+      }
     }
 
     if (currentDragPreview?.tool === "mask") {
@@ -1282,6 +1310,18 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       const currentTool = toolRef.current;
       if (currentTool === "mask" && !imageRef.current?.processing_excluded) {
         const point = pointerToImage(stage);
+        if (maskSinkRef.current && evt.evt?.altKey) {
+          // 도장 원본 지정. 다음에 칠하는 자리와의 거리를 그때 정한다.
+          evt.evt.preventDefault();
+          updateCloneSource({ source: [Math.round(point.x), Math.round(point.y)], offset: null });
+          setStatus("도장 원본 지정: 이제 칠하는 곳에 이 자리를 그대로 복사합니다 (첫 칠 위치 기준으로 거리 고정, Alt+클릭으로 다시 지정)");
+          setDragPreview({ tool: "mask-cursor", end: point });
+          return;
+        }
+        const clone = cloneSourceRef.current;
+        if (maskSinkRef.current && clone && !clone.offset) {
+          updateCloneSource({ ...clone, offset: [Math.round(clone.source[0] - point.x), Math.round(clone.source[1] - point.y)] });
+        }
         dragRef.current = { mode: "mask", rect: Boolean(evt.evt?.shiftKey) && !maskPolygonRef.current, polygonOnly: Boolean(maskPolygonRef.current),
           start: point, startStage: stage.getPointerPosition(), points: [[point.x, point.y]], width: maskBrushRef.current };
         setDragPreview({ tool: "mask", ...dragRef.current, end: point });
@@ -1407,7 +1447,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
   useEffect(() => {
     redraw();
-  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale]);
+  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource]);
 
   const menuAction = action => { setContextMenu(null); action(); };
   const automaticRegion = contextMenu?.region;

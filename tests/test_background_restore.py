@@ -202,3 +202,23 @@ def test_restore_api_run_accept_and_failure_keeps_patches(tmp_path, monkeypatch)
     assert len(info["patches"]) == 1
     bad_accept = client.post("/api/restore/accept", json={"session_id": "s1", "image_id": "p1", "job_id": failed["job_id"]})
     assert bad_accept.status_code == 400
+
+
+def test_clone_from_offset_copies_source_pixels_at_fixed_distance():
+    """도장 모드: 칠한 곳을 (dx, dy)만큼 떨어진 자리 픽셀로 채우고, 원본이 이미지 밖이면 그 픽셀은 그대로 둔다."""
+    import numpy as np
+
+    from pipeline.background_restore import clone_from_offset
+
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    image[:, :20] = (10, 20, 30)
+    image[:, 20:] = (200, 200, 200)
+    mask = np.zeros((40, 40), dtype=np.uint8)
+    mask[5:10, 25:30] = 255
+    assert clone_from_offset(image, mask, (-20, 0)) == 25
+    assert image[7, 27].tolist() == [10, 20, 30]
+    assert image[7, 31].tolist() == [200, 200, 200]
+
+    edge = np.zeros((40, 40), dtype=np.uint8)
+    edge[0:2, 0:2] = 255
+    assert clone_from_offset(image, edge, (-5, -5)) == 0

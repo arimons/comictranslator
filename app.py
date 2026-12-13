@@ -643,6 +643,8 @@ class RestoreDotFillRequest(BaseModel):
     strokes: list[dict[str, Any]] = []
     rects: list[list[float]] = []
     polygons: list[list[list[float]]] = []
+    # 도장 모드: 칠한 곳을 이만큼(dx, dy) 떨어진 자리에서 그대로 복사한다. 없으면 주변에서 비슷한 도트를 찾는다.
+    clone_offset: list[float] | None = None
 
 
 class RestorePatchRemoveRequest(BaseModel):
@@ -3848,7 +3850,7 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
     import cv2
     import numpy as np
 
-    from pipeline.background_restore import fill_dots_from_surroundings
+    from pipeline.background_restore import clone_from_offset, fill_dots_from_surroundings
     from pipeline.dialogue_extractor import _custom_mask_shapes
 
     record = _restore_record(req.session_id, req.image_id)
@@ -3860,9 +3862,15 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
     if xs.size == 0:
         raise HTTPException(status_code=400, detail="칠한 곳이 없습니다")
     result = image.copy()
-    tiles = fill_dots_from_surroundings(result, mask)
-    if tiles == 0:
-        raise HTTPException(status_code=400, detail="주변에서 맞출 도트 조각을 찾지 못했습니다. 칠한 곳 둘레에 지워지지 않은 배경이 더 필요합니다")
+    clone = req.clone_offset if req.clone_offset and len(req.clone_offset) >= 2 else None
+    if clone:
+        tiles = clone_from_offset(result, mask, (clone[0], clone[1]))
+        if tiles == 0:
+            raise HTTPException(status_code=400, detail="도장 원본 자리가 이미지 밖입니다. Alt+클릭으로 원본을 다시 지정하세요")
+    else:
+        tiles = fill_dots_from_surroundings(result, mask)
+        if tiles == 0:
+            raise HTTPException(status_code=400, detail="주변에서 맞출 도트 조각을 찾지 못했습니다. 칠한 곳 둘레에 지워지지 않은 배경이 더 필요합니다")
     x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
     patch_id = f"dots_{uuid.uuid4().hex[:10]}"
     patches_dir = Path(record["restore_dir"]) / "patches"
@@ -3875,7 +3883,7 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
         "rect": [x1, y1, x2 - x1, y2 - y1],
         "patch_png": f"patches/{patch_id}_patch.png",
         "mask_png": f"patches/{patch_id}_mask.png",
-        "params": {"tiles": tiles},
+        "params": {"tiles": tiles, **({"clone_offset": [int(round(clone[0])), int(round(clone[1]))]} if clone else {})},
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
     }
     with _RESTORE_STATE_LOCK:

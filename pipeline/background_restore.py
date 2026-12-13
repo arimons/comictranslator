@@ -599,3 +599,21 @@ def fill_dots_from_surroundings(image: np.ndarray, mask: np.ndarray) -> int:
                 known[ty:ty + h, tx:tx + w][tile] = 1.0
                 filled += 1
     return filled
+
+
+def clone_from_offset(image: np.ndarray, mask: np.ndarray, offset: tuple[int, int]) -> int:
+    """도장(클론 스탬프): 칠한 곳(mask)을 offset(dx, dy)만큼 떨어진 자리의 픽셀로 채운다(in-place). 채운 픽셀 수를 돌려준다.
+
+    원본 자리는 칠하기 전 이미지에서 읽는다. 원본이 이미지 밖으로 나가는 픽셀은 그대로 둔다.
+    """
+    dx, dy = int(round(offset[0])), int(round(offset[1]))
+    img_h, img_w = mask.shape[:2]
+    ys, xs = np.nonzero(mask > 0)
+    sy, sx = ys + dy, xs + dx
+    ok = (sy >= 0) & (sy < img_h) & (sx >= 0) & (sx < img_w)
+    if not ok.any():
+        return 0
+    source = image.copy()
+    image[ys[ok], xs[ok]] = source[sy[ok], sx[ok]]
+    return int(ok.sum())
+

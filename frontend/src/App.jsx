@@ -118,7 +118,7 @@ const TOOL_HINTS = {
   bubble: "말풍선 안쪽 빈 곳을 클릭하세요",
   "region-split": "나눌 경계를 따라 선을 그으세요",
   ubox: "글자를 감싸도록 상자를 드래그하세요",
-  dots: "지워진 배경에서 어색한 곳을 칠하면 주변 도트로 바로 채웁니다 · 클릭은 점, 드래그는 붓, Shift+클릭은 다각형(첫 점·Enter로 닫기), Shift+드래그는 사각형",
+  dots: "칠한 곳을 주변 도트로 바로 채웁니다 · Alt+클릭으로 원본을 지정하면 도장처럼 그 자리를 복사 · 클릭은 점, 드래그는 붓, Shift+클릭은 다각형, Shift+드래그는 사각형",
   mask: "놓친 곳을 칠하세요(흰칠 + OCR 반영) · 클릭은 점, 드래그는 붓, Shift+클릭은 다각형(첫 점·Enter로 닫기), Shift+드래그는 사각형",
 };
 // 지우기 보정 붓 굵기(원본 px) 단계. [ ]로 한 단계씩 바꾼다.
@@ -3638,10 +3638,11 @@ export default function App() {
                       onDoubleClick={(event) => { if (!event.target.closest("button")) moveDotsBanner({ x: 0, y: 0 }); }}
                     >
                       <strong>주변 채우기 모드</strong>
-                      <span>즉시 저장 · 페이지 이동 시 실행 취소 초기화 · AI 지우기 뒤 사용 권장</span>
+                      <span>Alt(Option)+클릭: 도장 원본 지정 → 칠하면 그 자리를 그대로 복사 · 지정 없으면 주변에서 자동으로 찾음 · 즉시 저장</span>
                       <div className="dots-mode-actions">
                         <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title={`방금 채운 곳 되돌리기 (${shortcutById("edit.undo")})`}>되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button>
                         <button type="button" onClick={redoDotFill} disabled={dotsBusy || dotsUndoneCount === 0} title={`다시 실행 (${shortcutById("edit.redo")})`}>다시 실행</button>
+                        <button type="button" onClick={() => { if (editorCanvasRef.current?.clearCloneSource()) setStatus("도장 원본 해제: 주변에서 자동으로 찾아 채웁니다"); }} title="도장 원본을 풀고 자동 채우기로 돌아갑니다">자동으로</button>
                         <button type="button" onClick={() => setTool("select")} title="선택 도구로 돌아가기 (Esc)">끝내기</button>
                       </div>
                     </div>
