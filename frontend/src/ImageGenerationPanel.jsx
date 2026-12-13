@@ -12,15 +12,30 @@ export default function ImageGenerationPanel({ sessionId, image, onStatus }) {
     if (!sessionId || !image?.id || image.processing_excluded) return;
     let alive = true;
     let timer;
+    let lastText = "";
+    let reading = false;
     async function read() {
+      timer = undefined;
+      // 탭이 안 보이면 조회를 멈추고, 다시 보일 때(visibilitychange) 바로 한 번 읽는다
+      if (document.hidden || reading) return;
+      reading = true;
       try {
         const next = await api(`/api/image-generation/${encodeURIComponent(sessionId)}/${encodeURIComponent(image.id)}`);
-        if (alive) { setData(next); onStatus?.(next); setError(""); }
+        // 내용이 같으면 상태를 바꾸지 않는다. 새 객체로 바꾸면 5초마다 편집기 전체가 다시 그려진다.
+        const text = JSON.stringify(next);
+        if (alive && text !== lastText) { lastText = text; setData(next); onStatus?.(next); }
+        if (alive) setError("");
       } catch (err) { if (alive) setError(err.message); }
-      if (alive) timer = window.setTimeout(read, 5000);
+      reading = false;
+      if (alive && !document.hidden) timer = window.setTimeout(read, 5000);
     }
+    function onVisibility() {
+      if (!alive || document.hidden || reading || timer !== undefined) return;
+      read();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
     read();
-    return () => { alive = false; window.clearTimeout(timer); };
+    return () => { alive = false; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, [sessionId, image?.id, image?.processing_excluded, onStatus]);
   useEffect(() => {
     if (!open) return;
