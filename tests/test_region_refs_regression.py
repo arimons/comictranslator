@@ -186,6 +186,26 @@ class FreeTextBoxTest(unittest.TestCase):
         # 번역 영역은 그대로 그려진다.
         self.assertIsNotNone(_layout_entry_for_rect(layout, "A"))
 
+    def test_free_box_default_font_size_follows_page_dialogue(self) -> None:
+        """큰 박스를 그려도 기본 글자 크기는 이 쪽 대사를 그린 크기(중앙값)를 넘지 않는다. 직접 정한 크기는 그대로다."""
+        clusters = [_cluster(1, 1, "A", "가나"), _cluster(2, 2, "B", "다라")]
+        regions = [_region(1, 1, "A"), _region(2, 2, "B")]
+        big = [130, 110, 220, 125]
+        overlay = {"key_scheme": rr.SCHEME, "regions": {"free:1": {"text_override": "자유", "safe_text_rect": big}}}
+        _final, layout = _render(clusters, regions, overlay)
+        dialogue = sorted(_layout_entry_for_rect(layout, key)["font_size"] for key in ("A", "B"))
+        free_size = layout["regions"]["free:1"]["font_size"]
+        self.assertLessEqual(free_size, max(dialogue))
+        self.assertGreaterEqual(free_size, min(dialogue) - 1)
+
+        # 비교: 대사가 없는 쪽에서는 상한 없이 박스를 채워 훨씬 크다(이 테스트 페이지에는 원본 글자 크기 정보가 없다).
+        _final, alone = _render([], [_region(1, 1, "A")], overlay)
+        self.assertGreater(alone["regions"]["free:1"]["font_size"], free_size)
+
+        overlay["regions"]["free:1"]["font_size"] = 60
+        _final, manual = _render(clusters, regions, overlay)
+        self.assertEqual(manual["regions"]["free:1"]["font_size"], 60)
+
     def test_free_box_without_text_is_not_drawn(self) -> None:
         overlay = {"key_scheme": rr.SCHEME, "regions": {"free:1": {"text_override": "", "safe_text_rect": RECTS["D"]}}}
         _final, layout = _render([_cluster(1, 1, "A")], [_region(1, 1, "A")], overlay)

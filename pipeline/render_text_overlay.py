@@ -4843,6 +4843,8 @@ def prepare_page_layouts(
         })
         represented_region_ids.add(region_id)
     if synthetic_clusters:
+        # 자유 텍스트 박스는 맨 뒤에 둔다. 기본 글자 크기를 앞서 배치한 대사 크기로 정하기 때문이다.
+        synthetic_clusters.sort(key=lambda c: bool(c.get("overlay_free_box")))
         clusters = [*clusters, *synthetic_clusters]
     represented_anchor_ids = {
         int(anchor_id)
@@ -4852,6 +4854,25 @@ def prepare_page_layouts(
     # (cluster, text, bbox, bbox_source, layout, src_lc, font_path, is_split_rect, split_order, mask_centroid)
     prepared: list[tuple[dict, str, list[int], str, Layout, int, Path, bool, int, list | None]] = []
     deferred_cap_args: dict[int, dict] = {}
+    free_box_cap_cache: list[int | None] = []
+
+    def free_box_font_cap() -> int | None:
+        """자유 텍스트 박스의 기본 글자 크기 상한: 이 쪽 대사를 프리셋대로 그린 크기의 중앙값.
+
+        대사가 하나도 없으면 원본 글자 크기 상한(프리셋 배수)의 중앙값을 쓰고, 그것도 없으면 상한 없이 박스를 채운다.
+        """
+        if free_box_cap_cache:
+            return free_box_cap_cache[0]
+        sizes = [
+            int(item[4].font_size) for item in prepared
+            if item[4] is not None and not item[0].get("overlay_free_box") and item[0].get("location") != "unboxed"
+        ] or [int(item[4].font_size) for item in prepared if item[4] is not None and not item[0].get("overlay_free_box")]
+        if not sizes:
+            sizes = [int(info.get("source_font_cap") or 0) for info in flood_info_by_anchor.values()]
+            sizes = [size for size in sizes if size > 0]
+        cap = int(round(float(np.median(sizes)))) if sizes else None
+        free_box_cap_cache.append(cap)
+        return cap
 
     for cluster in clusters:
         override = overlay_override_for_cluster(cluster, flood_info_by_anchor, overlay_overrides)
@@ -4973,6 +4994,8 @@ def prepare_page_layouts(
                     for aid in cluster.get("matched_cluster", [])
                 ]
                 caps = [cap for cap in caps if cap > 0]
+                if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
+                    caps = [free_box_font_cap()]
                 raw = vertical_columns_layout(
                     draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=max(caps) if caps else None,
                 )
@@ -5045,6 +5068,8 @@ def prepare_page_layouts(
                 for aid in cluster.get("matched_cluster", [])
             ]
             caps = [cap for cap in caps if cap > 0]
+            if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
+                caps = [free_box_font_cap()]
             source_cap = max(caps) if caps else None
             if source_cap is not None and raw.font_size > source_cap:
                 capped = choose_layout(
