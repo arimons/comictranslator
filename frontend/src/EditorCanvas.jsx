@@ -215,8 +215,11 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     };
   }
 
+  // 보기(확대·위치)를 유지할 페이지 key. 표시 이미지 주소(baseUrl)는 넣지 않는다: 주변 채우기·분석 뒤 미리보기 파일의
+  // 버전 꼬리(&v=수정시각)가 바뀌거나 보기 모드에 따라 다른 이미지로 바뀌어도 같은 페이지면 확대를 유지한다.
+  // 원본(input_url)이 바뀌면(페이지 자르기 등) 크기가 달라질 수 있어 맞춤으로 되돌린다.
   function imageKey() {
-    return `${imageRef.current?.id || ""}:${baseUrlRef.current || imageRef.current?.final_url || imageRef.current?.input_url || ""}`;
+    return `${imageRef.current?.id || ""}:${imageRef.current?.input_url || ""}`;
   }
 
   function findTgAt(point) {

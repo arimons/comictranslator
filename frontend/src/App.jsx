@@ -110,6 +110,8 @@ const ERASE_OPTIONS = [
   { value: "ai", label: "AI", hint: "위 방식으로 안 될 때(점 톤, 그라데이션 위의 선, 인물 위에 얹힌 글자) 이 영역만 이미지 모델로 지웁니다. 확인 후 실행되며 영역당 약 2센트가 듭니다." },
 ];
 // 그리기 도구를 고르면 캔버스 아래에 띄우는 안내. 도구를 한 번 쓰면 선택 도구로 돌아가며 함께 사라진다.
+const DOTS_BANNER_OFFSET_KEY = "comic-translator-dots-banner-offset";
+
 const TOOL_HINTS = {
   "tg-split": "나눌 TG 위로 선을 그으세요",
   wall: "글자 영역이 번지는 곳을 상자로 드래그해 막으세요",
@@ -158,6 +160,13 @@ export default function App() {
   const dotsBusyRef = useRef(false);
   const dotsHistoryRef = useRef({ done: [], undone: [] });
   const [dotsDoneCount, setDotsDoneCount] = useState(0);
+  // 주변 채우기 안내바 위치(기본 자리에서 옮긴 거리 px). 캔버스를 가리면 끌어서 옮기고, 브라우저에 기억한다.
+  const [dotsBannerOffset, setDotsBannerOffset] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(DOTS_BANNER_OFFSET_KEY) || "null");
+      return saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? saved : { x: 0, y: 0 };
+    } catch { return { x: 0, y: 0 }; }
+  });
   const [dotsUndoneCount, setDotsUndoneCount] = useState(0);
   const [sfxApplyPrompt, setSfxApplyPrompt] = useState(null);
   // 페이지를 넘기면 영역 편집 도구는 무조건 선택(V)으로 돌린다. 주변 채우기(P)·지우기 보정이 켜진 채 다음 페이지로 가지 않게 한다.
@@ -2915,6 +2924,43 @@ export default function App() {
     }
   }
 
+  function moveDotsBanner(next) {
+    setDotsBannerOffset(next);
+    try { window.localStorage.setItem(DOTS_BANNER_OFFSET_KEY, JSON.stringify(next)); } catch { /* 저장 실패는 무시 */ }
+  }
+
+  // 안내바의 버튼이 아닌 곳을 누르고 끌면 옮긴다. 캔버스 영역 밖으로 완전히 나가지 않게 자른다.
+  function startDotsBannerDrag(event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    const banner = event.currentTarget;
+    const area = banner.closest(".guidance-canvas-banners")?.parentElement;
+    const start = { x: event.clientX, y: event.clientY, offset: dotsBannerOffset };
+    const base = banner.getBoundingClientRect();
+    const bounds = area?.getBoundingClientRect();
+    event.preventDefault();
+    banner.setPointerCapture?.(event.pointerId);
+    let latest = start.offset;
+    const onMove = (moveEvent) => {
+      let dx = moveEvent.clientX - start.x;
+      let dy = moveEvent.clientY - start.y;
+      if (bounds) {
+        dx = Math.min(Math.max(dx, bounds.left - base.left), bounds.right - base.right);
+        dy = Math.min(Math.max(dy, bounds.top - base.top), bounds.bottom - base.bottom);
+      }
+      latest = { x: Math.round(start.offset.x + dx), y: Math.round(start.offset.y + dy) };
+      setDotsBannerOffset(latest);
+    };
+    const onUp = () => {
+      banner.removeEventListener("pointermove", onMove);
+      banner.removeEventListener("pointerup", onUp);
+      banner.removeEventListener("pointercancel", onUp);
+      moveDotsBanner(latest);
+    };
+    banner.addEventListener("pointermove", onMove);
+    banner.addEventListener("pointerup", onUp);
+    banner.addEventListener("pointercancel", onUp);
+  }
+
   async function postDotFill(shape) {
     const info = await api("/api/restore/dot-fill", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id, ...shape }) });
     const dots = (info.patches || []).filter((p) => p.engine === "dot-fill");
@@ -3583,7 +3629,14 @@ export default function App() {
               {(tool === "dots" && !selected?.processing_excluded) || (sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded) ? (
                 <div className="guidance-canvas-banners">
                   {tool === "dots" && !selected?.processing_excluded ? (
-                    <div className="dots-mode-banner" role="status">
+                    <div
+                      className="dots-mode-banner"
+                      role="status"
+                      style={{ transform: `translate(${dotsBannerOffset.x}px, ${dotsBannerOffset.y}px)` }}
+                      title="빈 곳을 끌어 옮길 수 있습니다 (더블클릭하면 원래 자리)"
+                      onPointerDown={startDotsBannerDrag}
+                      onDoubleClick={(event) => { if (!event.target.closest("button")) moveDotsBanner({ x: 0, y: 0 }); }}
+                    >
                       <strong>주변 채우기 모드</strong>
                       <span>즉시 저장 · 페이지 이동 시 실행 취소 초기화 · AI 지우기 뒤 사용 권장</span>
                       <div className="dots-mode-actions">

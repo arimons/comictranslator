@@ -3841,7 +3841,8 @@ button:disabled .paid-tag { opacity: .55; }
 .guidance-canvas-banners { position: absolute; top: 52px; left: 68px; right: 12px; z-index: 6; display: grid; gap: 6px; pointer-events: none; }
 .dots-mode-banner,
 .sfx-apply-banner { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 9px; font-size: 12px; box-shadow: var(--shadow); }
-.dots-mode-banner { background: rgba(245, 243, 255, 0.96); border: 1px solid #c4b5fd; color: #4c1d95; }
+.dots-mode-banner { background: rgba(245, 243, 255, 0.96); border: 1px solid #c4b5fd; color: #4c1d95; cursor: move; touch-action: none; user-select: none; justify-self: start; max-width: 100%; }
+.dots-mode-banner button { cursor: pointer; }
 .dots-mode-banner strong { font-weight: 800; white-space: nowrap; }
 .dots-mode-banner span { font-size: 11px; color: #5b21b6; }
 .dots-mode-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
