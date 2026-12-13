@@ -1713,3 +1713,18 @@ def test_symbol_tg_bubble_with_missed_text_is_not_preserved():
     plain = np.full((300, 200), 255, dtype=np.uint8)
     cv2.putText(plain, "(", (90, 230), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
     assert _detect_preserve_original_bubble(plain, {"anchor_ids": [1]}, mask, groups) == (True, "symbol_only_text")
+
+
+def test_manual_region_skips_symbol_only_preserve():
+    """직접 지정한 영역(B 시작점 등)은 TG가 기호뿐이어도 원본 유지하지 않는다. 자동 영역은 예전처럼 원본 유지."""
+    from pipeline.dialogue_extractor import _detect_preserve_original_bubble
+
+    gray = np.full((300, 200), 255, dtype=np.uint8)
+    cv2.putText(gray, "(", (90, 230), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
+    mask = np.zeros((300, 200), dtype=np.uint8)
+    cv2.ellipse(mask, (100, 150), (80, 140), 0, 0, 360, 255, -1)
+    groups = {1: {"text": "…!?", "bounding_rect": [85, 205, 30, 35]}}
+    manual = {"anchor_ids": [1], "method": "manual_bubble_seed_rescue"}
+    assert _detect_preserve_original_bubble(gray, manual, mask, groups) == (False, None)
+    auto = {"anchor_ids": [1], "method": "flood"}
+    assert _detect_preserve_original_bubble(gray, auto, mask, groups) == (True, "symbol_only_text")

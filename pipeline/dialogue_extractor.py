@@ -3419,6 +3419,10 @@ def _detect_preserve_original_bubble(
     anchor_texts = [_tg_text(groups_by_id[aid]).strip() for aid in anchor_ids if aid in groups_by_id]
     joined = "".join(t for t in anchor_texts if t)
     if joined:
+        # 사용자가 B 시작점·Edge 박스 등으로 직접 지정한 영역은 기호뿐 판정을 하지 않는다(사용자 결정 2026-12-13).
+        # CV가 글자를 놓치고 기호만 잡았어도 사용자가 대사로 지정한 것이므로 OCR에 보낸다.
+        if str(region.get("method") or region.get("source_method") or "").startswith("manual_"):
+            return False, None
         if _is_symbol_only_text(joined):
             # CV가 글자를 놓치고 기호 하나만 잡았으면(「かしこまり…」→「(」) TG 밖에 글자 잉크가 남는다. 그때는 OCR에 보낸다.
             rects = [_group_rect(groups_by_id[aid]) for aid in anchor_ids if aid in groups_by_id]
