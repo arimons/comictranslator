@@ -3638,7 +3638,7 @@ export default function App() {
                       onDoubleClick={(event) => { if (!event.target.closest("button")) moveDotsBanner({ x: 0, y: 0 }); }}
                     >
                       <strong>주변 채우기 모드</strong>
-                      <span>Alt(Option)+클릭: 도장 원본 지정 → 칠하면 그 자리를 그대로 복사 · 지정 없으면 주변에서 자동으로 찾음 · 즉시 저장</span>
+                      <span>망점 위 얼룩은 Shift+드래그 사각형으로 넉넉히 감싸면 망점 간격에 맞춰 채움 · Alt(Option)+클릭: 도장 원본 지정 · 즉시 저장</span>
                       <div className="dots-mode-actions">
                         <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title={`방금 채운 곳 되돌리기 (${shortcutById("edit.undo")})`}>되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button>
                         <button type="button" onClick={redoDotFill} disabled={dotsBusy || dotsUndoneCount === 0} title={`다시 실행 (${shortcutById("edit.redo")})`}>다시 실행</button>

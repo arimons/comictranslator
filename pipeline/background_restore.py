@@ -617,3 +617,162 @@ def clone_from_offset(image: np.ndarray, mask: np.ndarray, offset: tuple[int, in
     image[ys[ok], xs[ok]] = source[sy[ok], sx[ok]]
     return int(ok.sum())
 
+
+
+# 톤 채우기: 둘레가 규칙적인 망점(스크린톤)이면 그 주기(격자 벡터)를 재서, 칠한 곳 픽셀마다 격자 간격만큼 건너뛰어
+# 칠하지 않은 둘레 픽셀을 가져온다. 망점 위상이 맞아 이음매가 생기지 않고, 큰 사각형도 안쪽까지 채운다.
+TONE_MAX_PERIOD = 24      # 찾는 망점 주기 최대(px)
+TONE_RING = 36            # 주기를 재는 둘레 띠 폭(px)
+TONE_MAX_REL_ERROR = 0.35  # 격자만큼 밀었을 때 차이(제곱평균)가 둘레 분산의 이 비율보다 작아야 규칙적인 톤으로 본다
+TONE_MIN_RING_PX = 400
+TONE_MIN_LOCAL_STD = 6.0         # 7x7 이웃 표준편차가 이보다 크면 망점 질감이 있는 픽셀
+TONE_MIN_TEXTURED_RATIO = 0.85   # 둘레에서 질감 있는 픽셀 비율 최소
+TONE_MIN_AGREE_RATIO = 0.7       # 격자만큼 밀었을 때 값이 맞는 둘레 픽셀 비율 최소
+TONE_MIN_MEDIAN_REL_ERROR = 0.8  # 격자가 아닌 이동들의 차이 중앙값이 둘레 분산의 이 비율 이상이어야 망점으로 본다
+
+
+def _tone_lattice(gray: np.ndarray, known: np.ndarray, ring: np.ndarray) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """둘레 띠에서 망점 격자 벡터 두 개(가로 쪽, 세로 쪽)를 찾는다. 규칙적이지 않으면 None.
+
+    gray는 밝기 흐름을 뺀 고주파 성분(detail)이다.
+    """
+    ys, xs = np.nonzero(ring)
+    if ys.size < TONE_MIN_RING_PX:
+        return None
+    if ys.size > 6000:  # 비교 픽셀은 고르게 줄여 속도를 맞춘다
+        pick = np.linspace(0, ys.size - 1, 6000).astype(int)
+        ys, xs = ys[pick], xs[pick]
+    values = gray[ys, xs]
+    variance = float(values.var())
+    if variance < 25.0:  # 거의 단색이면 격자가 필요 없다(자동 조각 채우기로 충분)
+        return None
+    img_h, img_w = gray.shape
+    scores: dict[tuple[int, int], float] = {}
+    P = TONE_MAX_PERIOD
+    for dy in range(-P, P + 1):
+        for dx in range(-P, P + 1):
+            if (dy < 0) or (dy == 0 and dx <= 0) or dx * dx + dy * dy < 4 or dx * dx + dy * dy > P * P:
+                continue
+            ty, tx = ys + dy, xs + dx
+            ok = (ty >= 0) & (ty < img_h) & (tx >= 0) & (tx < img_w)
+            ok[ok] &= known[ty[ok], tx[ok]]
+            if ok.sum() < TONE_MIN_RING_PX // 2:
+                continue
+            diff = values[ok] - gray[ty[ok], tx[ok]]
+            scores[(dx, dy)] = float(np.mean(diff * diff)) / variance
+    if not scores:
+        return None
+    # 단색 면(+가장자리 선)은 어느 방향으로 밀어도 차이가 작아 격자처럼 보인다. 망점이면 격자가 아닌 거리로 밀었을 때
+    # 크게 어긋나야 하므로, 전체 이동의 중앙값 차이가 충분히 커야 규칙적인 톤으로 인정한다.
+    if float(np.median(list(scores.values()))) < TONE_MIN_MEDIAN_REL_ERROR:
+        return None
+
+    def best(candidates: list[tuple[int, int]]) -> tuple[int, int] | None:
+        good = [v for v in candidates if scores[v] <= TONE_MAX_REL_ERROR]
+        if not good:
+            return None
+        low = min(scores[v] for v in good)
+        # 주기의 배수도 점수가 같으니, 가장 좋은 점수에 가까운 것 중 가장 짧은 벡터(기본 주기)를 고른다.
+        near = [v for v in good if scores[v] <= low * 1.5 + 0.02]
+        return min(near, key=lambda v: (v[0] * v[0] + v[1] * v[1], scores[v]))
+
+    horizontal = best([v for v in scores if abs(v[0]) >= abs(v[1])])
+    vertical = best([v for v in scores if abs(v[1]) > abs(v[0])])
+    if horizontal is None or vertical is None:
+        return None
+    # 둘레 거의 전부가 망점 질감이어야 한다. 글자·머리카락·단색 면이 섞여 있으면 격자로 이어 붙일 때 번져 보인다.
+    mean = cv2.boxFilter(gray, -1, (7, 7))
+    local_std = np.sqrt(np.maximum(cv2.boxFilter(gray * gray, -1, (7, 7)) - mean * mean, 0.0))
+    if float((local_std[ys, xs] > TONE_MIN_LOCAL_STD).mean()) < TONE_MIN_TEXTURED_RATIO:
+        return None
+    limit = 0.8 * float(np.sqrt(variance))
+    for dx, dy in (horizontal, vertical):
+        ty, tx = ys + dy, xs + dx
+        ok = (ty >= 0) & (ty < img_h) & (tx >= 0) & (tx < img_w)
+        ok[ok] &= known[ty[ok], tx[ok]]
+        if float((np.abs(values[ok] - gray[ty[ok], tx[ok]]) < limit).mean()) < TONE_MIN_AGREE_RATIO:
+            return None
+    if horizontal[0] < 0:
+        horizontal = (-horizontal[0], -horizontal[1])
+    return horizontal, vertical
+
+
+def tone_fill(image: np.ndarray, mask: np.ndarray) -> int:
+    """칠한 곳을 둘레 망점의 격자 간격으로 이어 채운다(in-place). 채운 픽셀 수, 둘레가 규칙적인 톤이 아니면 0."""
+    img_h, img_w = mask.shape[:2]
+    painted = mask > 0
+    if not painted.any():
+        return 0
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    grown = cv2.dilate(painted.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    known = ~grown
+    band = cv2.dilate(grown.astype(np.uint8), np.ones((TONE_RING * 2 + 1, TONE_RING * 2 + 1), np.uint8)) > 0
+    # 주기는 밝기 흐름(그러데이션)을 뺀 고주파 성분으로 잰다. 그러데이션이 분산을 차지하면 어느 방향으로 밀어도
+    # 차이가 작아 단색 면처럼 보인다(줄무늬로 지운 자리 스크린샷 사례).
+    size = TONE_MAX_PERIOD * 2 + 1
+    detail = gray - cv2.blur(gray, (size, size))
+    lattice = _tone_lattice(detail, known, band & known)
+    if lattice is None:
+        return 0
+    (hx, hy), (vx, vy) = lattice
+    # 망점 주기는 정수 px가 아니어서 격자 벡터를 n번 건너뛰면 오차가 쌓여 위상이 어긋난다(섞으면 흐려짐).
+    # 건너뛰는 횟수마다 n·v 근처(±2px)에서 둘레가 가장 잘 맞는 거리를 다시 고른다.
+    ring_ys, ring_xs = np.nonzero(band & known)
+    if ring_ys.size > 4000:
+        pick = np.linspace(0, ring_ys.size - 1, 4000).astype(int)
+        ring_ys, ring_xs = ring_ys[pick], ring_xs[pick]
+    ring_values = detail[ring_ys, ring_xs]
+    refined: dict[tuple[int, int], tuple[int, int]] = {}
+
+    def aligned(dx: int, dy: int) -> tuple[int, int]:
+        key = (dx, dy)
+        if key in refined:
+            return refined[key]
+        best, best_score = key, np.inf
+        for ey in range(-2, 3):
+            for ex in range(-2, 3):
+                ty, tx = ring_ys + dy + ey, ring_xs + dx + ex
+                ok = (ty >= 0) & (ty < img_h) & (tx >= 0) & (tx < img_w)
+                ok[ok] &= known[ty[ok], tx[ok]]
+                if ok.sum() < 50:
+                    continue
+                diff = ring_values[ok] - detail[ty[ok], tx[ok]]
+                score = float(np.mean(diff * diff))
+                if score < best_score:
+                    best, best_score = (dx + ex, dy + ey), score
+        refined[key] = best
+        return best
+
+    source = image.astype(np.float32)
+    ys, xs = np.nonzero(grown)
+    # 네 방향(격자 벡터 ±)으로 처음 만나는 둘레 픽셀과 그 거리. 같은 격자 위상이라 섞어도 망점 모양이 유지되고,
+    # 거리 가중 평균이라 그러데이션 톤도 방향이 바뀌는 자리에 경계가 생기지 않는다.
+    total = np.zeros((ys.size, source.shape[2]), dtype=np.float32)
+    weight = np.zeros(ys.size, dtype=np.float32)
+    max_steps = int(max(img_h, img_w) / max(1.0, min(np.hypot(hx, hy), np.hypot(vx, vy)))) + 1
+    for dx, dy in [(hx, hy), (-hx, -hy), (vx, vy), (-vx, -vy)]:
+        length = float(np.hypot(dx, dy))
+        todo = np.ones(ys.size, dtype=bool)
+        for step in range(1, max_steps + 1):
+            idx = np.nonzero(todo)[0]
+            if idx.size == 0:
+                break
+            sx, sy = aligned(dx * step, dy * step) if step > 1 else (dx, dy)
+            ty, tx = ys[idx] + sy, xs[idx] + sx
+            inside = (ty >= 0) & (ty < img_h) & (tx >= 0) & (tx < img_w)
+            # 이미지 밖으로 나간 픽셀은 이 방향에서 가져올 곳이 없다.
+            todo[idx[~inside]] = False
+            ok = inside.copy()
+            ok[inside] &= known[ty[inside], tx[inside]]
+            if not ok.any():
+                continue
+            hit = idx[ok]
+            w = 1.0 / (step * length) ** 2
+            total[hit] += w * source[ty[ok], tx[ok]]
+            weight[hit] += w
+            todo[hit] = False
+    filled = weight > 0
+    if not filled.any():
+        return 0
+    image[ys[filled], xs[filled]] = np.clip(total[filled] / weight[filled, None] + 0.5, 0, 255).astype(image.dtype)
+    return int(filled.sum())

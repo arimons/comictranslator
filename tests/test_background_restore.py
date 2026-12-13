@@ -222,3 +222,47 @@ def test_clone_from_offset_copies_source_pixels_at_fixed_distance():
     edge = np.zeros((40, 40), dtype=np.uint8)
     edge[0:2, 0:2] = 255
     assert clone_from_offset(image, edge, (-5, -5)) == 0
+
+
+def _halftone(h, w, period=6):
+    import numpy as np
+
+    yy, xx = np.mgrid[0:h, 0:w]
+    dots = ((yy % period) < period // 2) & ((xx % period) < period // 2)
+    # 위에서 아래로 진해지는 그러데이션 톤
+    light = (230 - yy * 0.25).astype(np.float32)
+    gray = np.where(dots, light - 120, light)
+    return np.clip(gray, 0, 255).astype(np.uint8)
+
+
+def test_tone_fill_continues_regular_halftone_across_large_rect():
+    """둘레가 규칙적인 망점이면 큰 사각형도 망점 위상·그러데이션에 맞춰 채운다(줄무늬로 망가진 자리)."""
+    import cv2
+    import numpy as np
+
+    from pipeline.background_restore import tone_fill
+
+    truth = cv2.cvtColor(_halftone(240, 240), cv2.COLOR_GRAY2BGR)
+    broken = truth.copy()
+    broken[60:180, 70:170] = 160  # 지운 자리
+    broken[60:180:3, 70:170] = 90   # 줄무늬
+    mask = np.zeros((240, 240), dtype=np.uint8)
+    mask[56:184, 66:174] = 255
+    assert tone_fill(broken, mask) > 0
+    error = np.abs(broken.astype(int) - truth.astype(int))[56:184, 66:174].mean()
+    assert error < 8
+
+
+def test_tone_fill_skips_irregular_background():
+    """규칙적인 망점이 아니면 0을 돌려줘 기존 조각 찾기로 넘긴다."""
+    import numpy as np
+
+    from pipeline.background_restore import tone_fill
+
+    rng = np.random.default_rng(1)
+    noise = rng.integers(0, 255, size=(200, 200, 3), dtype=np.uint8)
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    mask[70:130, 70:130] = 255
+    before = noise.copy()
+    assert tone_fill(noise, mask) == 0
+    assert np.array_equal(noise, before)

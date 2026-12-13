@@ -3850,7 +3850,7 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
     import cv2
     import numpy as np
 
-    from pipeline.background_restore import clone_from_offset, fill_dots_from_surroundings
+    from pipeline.background_restore import clone_from_offset, fill_dots_from_surroundings, tone_fill
     from pipeline.dialogue_extractor import _custom_mask_shapes
 
     record = _restore_record(req.session_id, req.image_id)
@@ -3868,7 +3868,12 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
         if tiles == 0:
             raise HTTPException(status_code=400, detail="도장 원본 자리가 이미지 밖입니다. Alt+클릭으로 원본을 다시 지정하세요")
     else:
-        tiles = fill_dots_from_surroundings(result, mask)
+        # 둘레가 규칙적인 망점이면 그 간격에 맞춰 이어 채운다(큰 사각형·그러데이션도 이음매 없이). 아니면 조각 찾기.
+        method = "tone"
+        tiles = tone_fill(result, mask)
+        if tiles == 0:
+            method = "tiles"
+            tiles = fill_dots_from_surroundings(result, mask)
         if tiles == 0:
             raise HTTPException(status_code=400, detail="주변에서 맞출 도트 조각을 찾지 못했습니다. 칠한 곳 둘레에 지워지지 않은 배경이 더 필요합니다")
     x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
@@ -3883,7 +3888,7 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
         "rect": [x1, y1, x2 - x1, y2 - y1],
         "patch_png": f"patches/{patch_id}_patch.png",
         "mask_png": f"patches/{patch_id}_mask.png",
-        "params": {"tiles": tiles, **({"clone_offset": [int(round(clone[0])), int(round(clone[1]))]} if clone else {})},
+        "params": {"tiles": tiles, **({"clone_offset": [int(round(clone[0])), int(round(clone[1]))]} if clone else {"method": method})},
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
     }
     with _RESTORE_STATE_LOCK:
