@@ -7,10 +7,12 @@ import { placeCanvasLabels, promotedTgIds } from "./canvasLabels.js";
 import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
 
-const SELECTED_REGION_COLOR = "#e11d48";
-// TG(원본 글자 묶음) 상자: 영역 색(파랑·초록·주황·보라·빨강)과 겹치지 않는 회색 점선. 영역은 실선 윤곽, TG는 보조선으로 읽힌다.
-const TG_COLOR = "#64748b";
-const TG_SELECTED_COLOR = "#0f172a";
+// 선택한 영역 표시: TG가 빨간 점선이라 겹치지 않게 검정 굵은 선으로 그린다.
+const SELECTED_REGION_COLOR = "#111827";
+// TG(원본 글자 묶음) 상자: 영역 색(파랑·초록·주황·보라)과 다른 계열인 빨간 점선. 영역은 실선 윤곽, TG는 보조선으로 읽힌다.
+// (회색 점선은 파랑과 같은 계열로 보여 구분이 약했다. 사용자 선택 2026-12-13)
+const TG_COLOR = "#dc2626";
+const TG_SELECTED_COLOR = "#991b1b";
 // Edge는 검출 결과(초록)와 같은 계열로 벽선도 초록으로 그린다. 선택 강조색(빨강)과 겹치지 않게 한다.
 const EDGE_WALL_COLOR = "#16a34a";
 // 지우기 보정 색. R에 붙인 기록은 자홍, R 지정 없이 칠한 기록(가장 많이 겹치는 영역에 자동 배정)은 주황이다.
@@ -917,7 +919,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const rect = new Konva.Rect({
           ...r,
           stroke: selected ? TG_SELECTED_COLOR : TG_COLOR,
-          strokeWidth: selected ? 2.5 : 1.2,
+          strokeWidth: selected ? 2.5 : 1.6,
           dash: selected ? [] : [4, 3],
           opacity: selected ? 1 : promoted.has(id) ? .45 : .8,
           fill: "rgba(100,116,139,0.02)",
@@ -1107,9 +1109,10 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         overlay.add(new Konva.Circle({x:boxX, y:boxY, radius:2.5, fill:label.color, opacity:lineOpacity, listening:false}));
         if (label.kind === "region") {
           // 상자 위의 R 번호도 누르면 그 영역을 고른다. 상자 경계가 TG와 겹쳐 클릭이 빗나갈 때 쓴다.
-          const inline = new Konva.Text({text:label.text,
-            x:label.rect.x, y:Math.max(2,label.rect.y-16), fontSize:11, fontStyle:"bold", padding:2,
-            fill:label.color, opacity:.7, listening:true, hitStrokeWidth:10});
+          // R 번호는 색 바탕에 흰 글씨(반전 배지)로 그려 그림·TG 위에서도 잘 보이게 한다.
+          const inline = new Konva.Label({x:label.rect.x, y:Math.max(2,label.rect.y-17), opacity:.92, listening:true});
+          inline.add(new Konva.Tag({fill:label.color, cornerRadius:3}));
+          inline.add(new Konva.Text({text:label.text, fontSize:11, fontStyle:"bold", padding:2, fill:"#ffffff"}));
           inline.on("click tap", evt => selectFromLabel(evt, label));
           inline.on("mouseenter", () => { stage.container().style.cursor = "pointer"; });
           inline.on("mouseleave", () => { vpRef.current.refreshCursor(); });
@@ -1119,9 +1122,12 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       const text = label.outside ? label.gutterText || label.text : label.text;
       const node = new Konva.Label({x:label.x, y:label.y, listening:true, name:"annotation-label",
         opacity:label.outside || label.selected || label.kind === "region" ? .95 : .46});
-      node.add(new Konva.Tag({fill:label.outside ? "#f8fafc" : "#ffffff", opacity:label.outside ? .95 : label.kind === "region" ? .6 : .35, cornerRadius:3}));
-      node.add(new Konva.Text({text, fontSize:label.kind === "region" ? 12 : 11, fontStyle:label.kind === "region" ? "bold" : "normal",
-        fill:label.color, padding:3, width:label.width, height:label.height, ellipsis:true, wrap:"none"}));
+      // R 라벨은 색 바탕에 흰 글씨(반전 배지), TG 라벨은 흰 바탕에 색 글씨로 둬 서로 구분한다.
+      const badge = label.kind === "region";
+      node.add(new Konva.Tag({fill:badge ? label.color : label.outside ? "#f8fafc" : "#ffffff",
+        opacity:badge ? .95 : label.outside ? .95 : .35, cornerRadius:3}));
+      node.add(new Konva.Text({text, fontSize:badge ? 12 : 11, fontStyle:badge ? "bold" : "normal",
+        fill:badge ? "#ffffff" : label.color, padding:3, width:label.width, height:label.height, ellipsis:true, wrap:"none"}));
       node.on("click tap", evt => selectFromLabel(evt, label));
       overlay.add(node);
     });
