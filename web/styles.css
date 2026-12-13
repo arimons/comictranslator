@@ -2226,6 +2226,7 @@ button.wide {
 .region-type-badge.text_based { color: #92400e; background: #fffbeb; }
 .region-type-badge.preserve_original { color: #6d28d9; background: #f5f3ff; }
 .region-type-badge.unknown { color: var(--muted); background: var(--panel-2); }
+.region-type-badge.free_box { color: #be185d; background: #fdf2f8; }
 
 .export-workspace {
   height: 100%;

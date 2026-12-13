@@ -29,6 +29,7 @@ try:
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
         format_overlay_key,
+        is_free_box_key,
         normalize_overlay_guidance,
         piece_texts_by_ref,
         reconcile_overlay_guidance,
@@ -46,6 +47,7 @@ except ImportError:
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
         format_overlay_key,
+        is_free_box_key,
         normalize_overlay_guidance,
         piece_texts_by_ref,
         reconcile_overlay_guidance,
@@ -772,10 +774,12 @@ def overlay_layout_summary(
     regions: dict[str, dict] = {}
     for item in prepared:
         cluster, text, bbox, bbox_source, layout, _src_lc, cluster_font_path, *_ = item
-        region_id = region_id_for_cluster(cluster, flood_info_by_anchor)
-        if region_id is None or layout is None:
+        free_box = bool(cluster.get("overlay_free_box"))
+        region_id = None if free_box else region_id_for_cluster(cluster, flood_info_by_anchor)
+        if (region_id is None and not free_box) or layout is None:
             continue
-        key = overlay_key_for_cluster(cluster, flood_info_by_anchor) or str(region_id)
+        # 자유 텍스트 박스는 영역 번호가 없으니 자기 키("free:1")를 그대로 쓴다.
+        key = str(cluster["overlay_ref"]) if free_box else (overlay_key_for_cluster(cluster, flood_info_by_anchor) or str(region_id))
         ref_mode = bool(cluster.get("overlay_ref_mode"))
         if ref_mode and key in regions and regions[key].get("overlay_ref_key") != overlay_ref_key_for_cluster(cluster):
             # 키는 번역 번호인데, 번역 없이 직접 입력한 영역(합성 cluster)은 현재 R 번호를 쓴다. 두 번호 공간이 겹치면
@@ -4771,9 +4775,11 @@ def prepare_page_layouts(
         # 영역 참조 방식: 번역 조각이 없는 현재 영역에 사용자가 직접 입력한 글자를 그린다.
         if "#" in key or key in represented_refs:
             continue
-        region_info = region_info_by_ref.get(key)
+        free_box = is_free_box_key(key)
+        # 자유 텍스트 박스: 영역 없이 사용자가 그린 박스(safe_text_rect)에 글자를 그린다.
+        region_info = {} if free_box else region_info_by_ref.get(key)
         text_override = override.get("text_override")
-        if not region_info or not isinstance(text_override, str) or not text_override.strip():
+        if (not free_box and not region_info) or not isinstance(text_override, str) or not text_override.strip():
             continue
         rect = (
             override.get("safe_text_rect")
@@ -4793,7 +4799,8 @@ def prepare_page_layouts(
             "overlay_ref": key,
             "current_region_id": region_info.get("region_id"),
             "location": "unboxed" if region_type == "unboxed" else "bubble",
-            "source_method": "manual_overlay_text_override",
+            "source_method": "manual_overlay_free_box" if free_box else "manual_overlay_text_override",
+            "overlay_free_box": free_box,
             "text_translated": text_override.strip(),
             "overlay_rect": rect,
             "bounding_rect": rect,

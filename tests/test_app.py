@@ -2028,6 +2028,30 @@ def test_store_overlay_guidance_converts_legacy_number_keys_and_keeps_refs_on_re
     assert saved["regions_by_ref"]["tg:1"]["font_size"] == 20
 
 
+def test_store_and_sync_keep_free_text_box(tmp_path, monkeypatch):
+    """글자 입히기에서 직접 추가한 텍스트 박스(free:N)는 저장·동기화를 거쳐도 보관함으로 가지 않는다."""
+    rect_a, rect_free = [10, 10, 100, 80], [200, 200, 80, 40]
+    record = _overlay_record(
+        tmp_path, monkeypatch,
+        {"clusters": [_cluster_row(1, [1], rect_a)]},
+        [_rect_region(1, [1], rect_a)],
+    )
+    box = {"text_override": "추가", "safe_text_rect": rect_free}
+    saved = app.store_overlay_guidance(record, {"key_scheme": "region_ref_v1", "regions": {"free:1": box, "tg:1": {"font_size": 20}}}, replace=True)
+    assert saved["regions_by_ref"]["free:1"] == box
+    assert "free:1" not in (saved.get("unmatched_regions") or {})
+    # 구형 번호 키로는 표현하지 않는다.
+    assert saved["regions"] == {"1": {"font_size": 20}}
+
+    app.sync_overlay_guidance_for_record(record)
+    on_disk = json.loads(Path(record["overlay_guidance_json"]).read_text(encoding="utf-8"))
+    assert on_disk["regions_by_ref"]["free:1"] == box
+
+    # 지우면(replace에 키가 없으면) 사라진다.
+    saved = app.store_overlay_guidance(record, {"key_scheme": "region_ref_v1", "regions": {"tg:1": {"font_size": 20}}}, replace=True)
+    assert "free:1" not in saved["regions_by_ref"]
+
+
 def test_sync_overlay_guidance_follows_dialogue_across_retranslation_and_stashes_vanished(tmp_path, monkeypatch):
     """OCR이 번호를 새로 매기고 TG2가 사라져도 수동값은 대사(TG)를 따라가고, 사라진 대사의 값은 보관된다(00011 구조)."""
     import json

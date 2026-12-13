@@ -32,6 +32,8 @@ import {
   overlayLayoutEntry,
   defaultOverlayGuidance,
   FONT_STYLES,
+  nextFreeBoxKey,
+  FREE_BOX_COLOR,
 } from "./lib.js";
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
@@ -305,6 +307,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   toolRef.current = tool;
   const eraserActiveRef = useRef(eraserActive);
   eraserActiveRef.current = eraserActive;
+  // 텍스트 박스 도구: 드래그한 자리에 번역·영역과 무관한 자유 텍스트 박스를 만든다.
+  const textBoxActive = tool === "textbox";
+  const textBoxActiveRef = useRef(textBoxActive);
+  textBoxActiveRef.current = textBoxActive;
+  // 새로 만든 박스는 수동값이 반영된 다음 렌더에서 편집기를 연다.
+  const pendingEditKeyRef = useRef(null);
   // 지우개 도구에서 클릭으로 고른 eraser rect 번호. Delete로 지운다.
   const [selectedEraser, setSelectedEraser] = useState(null);
   const selectedEraserRef = useRef(null);
@@ -337,6 +345,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     imageRef.current = image;
     overlayRef.current = overlayGuidance;
     selectedRegionRef.current = selectedRegionId;
+    const pendingKey = pendingEditKeyRef.current;
+    if (pendingKey && overlayGuidance?.regions?.[pendingKey]) {
+      pendingEditKeyRef.current = null;
+      openFloatingEditor(pendingKey, true);
+    }
   }, [image, overlayGuidance, selectedRegionId]);
 
   // 페이지 단위 key. final_url의 ?v= 버전이 바뀌어도 같은 페이지면 zoom/pan을 유지한다.
@@ -415,6 +428,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   function toggleEraserTool() {
     setTool?.(eraserActiveRef.current ? "select" : "eraser");
+  }
+
+  function toggleTextBoxTool() {
+    setTool?.(textBoxActiveRef.current ? "select" : "textbox");
   }
 
   function resizeCursorForHandle(handle) {
@@ -635,6 +652,27 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       ],
     }));
     setStatus(`지우개 ${clamped[2]}×${clamped[3]} 적용`);
+  }
+
+  // 자유 텍스트 박스를 만들고 바로 글 편집을 연다. 글을 비워 두면 렌더에는 아무것도 그리지 않는다.
+  function addFreeTextBox(rect) {
+    const img = imageObjRef.current;
+    const clamped = img ? clampRect(rect, img) : rect;
+    if (!clamped || clamped[2] < OVERLAY_MIN_RECT_SIZE || clamped[3] < OVERLAY_MIN_RECT_SIZE) {
+      setStatus("텍스트 박스가 너무 작습니다. 조금 더 크게 드래그하세요.");
+      return;
+    }
+    const key = nextFreeBoxKey(overlayRef.current);
+    setOverlayGuidance((current) => ({
+      ...(current || { regions: {} }),
+      regions: {
+        ...((current || {}).regions || {}),
+        [key]: { text_override: "", safe_text_rect: clamped.map((value) => Math.round(Number(value) || 0)) },
+      },
+    }));
+    pendingEditKeyRef.current = key;
+    setTool?.("select");
+    setStatus(`텍스트 박스 T${key.slice(key.indexOf(":") + 1)} 추가: 글을 입력하세요 (Delete로 삭제)`);
   }
 
   function eraserIndexAt(point) {
@@ -1153,6 +1191,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       return rect ? vpRef.current.ensureVisible(rect) : false;
     },
     isEditorOpen: () => Boolean(floatingEditor),
+    // 박스를 지우기 전에 부른다. 모아 둔 입력을 반영하지 않고 닫아, 지운 키가 글만 가진 채 되살아나지 않게 한다.
+    discardEditor: () => closeFloatingEditor({ discard: true }),
     openEditorFor: (key) => { if (key == null) return false; openFloatingEditor(String(key), true); return true; },
     openEditorForSelected: () => {
       const key = selectedRegionRef.current;
@@ -1195,6 +1235,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!previewRect || previewRect[2] < 1 || previewRect[3] < 1) return;
     const isEraserPreview = !Array.isArray(preview) && preview.tool === "eraser";
     const isMarqueePreview = !Array.isArray(preview) && preview.tool === "marquee";
+    const isTextBoxPreview = !Array.isArray(preview) && preview.tool === "textbox";
     if (!previewNodeRef.current || previewNodeRef.current.isDestroyed?.()) {
       previewNodeRef.current = new Konva.Rect({ listening: false });
       layer.add(previewNodeRef.current);
@@ -1203,7 +1244,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       ...toStageRect(previewRect),
       fill: isEraserPreview ? "white" : (isMarqueePreview ? "#2563eb" : undefined),
       opacity: isEraserPreview ? 0.55 : (isMarqueePreview ? 0.15 : 1),
-      stroke: isEraserPreview ? "#06b6d4" : (isMarqueePreview ? "#2563eb" : "#ef4444"),
+      stroke: isEraserPreview ? "#06b6d4" : (isMarqueePreview ? "#2563eb" : (isTextBoxPreview ? FREE_BOX_COLOR : "#ef4444")),
       strokeWidth: 2,
       dash: [4, 3],
     });
@@ -1521,6 +1562,18 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         setPreviewRect({ tool: "eraser", rect: [point.x, point.y, 1, 1] });
         return;
       }
+      if (textBoxActiveRef.current) {
+        closeFloatingEditor();
+        dragRef.current = {
+          startClient: eventClientPoint(event),
+          start: point,
+          active: true,
+          mode: "textbox",
+          imageSize: img ? { width: img.width, height: img.height } : null,
+        };
+        setPreviewRect({ tool: "textbox", rect: [point.x, point.y, 1, 1] });
+        return;
+      }
       const hit = findRegionAt(point);
       const hitKey = hit ? overlayItemKey(hit) : null;
       const domEvent = event?.evt || event;
@@ -1590,7 +1643,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (!dragRef.current?.active) return;
       const drag = dragRef.current;
       let rect = null;
-      if (drag.mode === "eraser") {
+      if (drag.mode === "eraser" || drag.mode === "textbox") {
         rect = rectFromPoints(drag.start, point);
       } else if (drag.mode === "rotate") {
         return null;
@@ -1615,14 +1668,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (Date.now() < suppressStagePointerUntilRef.current) return;
       const drag = dragRef.current;
       // move/resize/rotate는 화면 기준 3px 이상 움직인 뒤부터 반영한다.
-      if (drag?.active && drag.mode !== "eraser" && !drag.moved) {
+      if (drag?.active && drag.mode !== "eraser" && drag.mode !== "textbox" && !drag.moved) {
         if (!dragMovedEnough(drag, event)) return;
         drag.moved = true;
       }
       const point = eventToImage(event) || pointerToImage(stage);
       const rect = dragRectAt(point);
       if (rect && rect[2] >= 4 && rect[3] >= 4) {
-        setPreviewRect(drag?.mode === "eraser" || drag?.mode === "marquee" ? { tool: drag.mode, rect } : rect);
+        setPreviewRect(drag?.mode === "eraser" || drag?.mode === "marquee" || drag?.mode === "textbox" ? { tool: drag.mode, rect } : rect);
       } else if (drag?.mode === "rotate" && drag.startRect && selectedRegionRef.current) {
         const angle = rotationAngleForPoint(point, drag.startRect, Boolean((event?.evt || event)?.shiftKey));
         // window/stage mousemove가 같은 이벤트로 두 번 들어오므로 같은 각도는 다시 커밋하지 않는다.
@@ -1655,6 +1708,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           selectEraserIndex(index);
           if (index != null) setStatus(`지우개 영역 ${index + 1} 선택 (Delete로 삭제)`);
         }
+      } else if (drag?.mode === "textbox") {
+        if (moved && rect) addFreeTextBox(rect);
+        else setStatus("드래그해서 텍스트 박스를 그리세요");
       } else if (drag?.mode === "marquee") {
         if (moved && rect && rect[2] >= 4 && rect[3] >= 4) {
           const keys = overlayControlItems(imageRef.current, overlayRef.current)
@@ -1813,6 +1869,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   return (
     <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}`}>
       <div className="overlay-local-toolbar" aria-label="Overlay tools">
+        <button
+          type="button"
+          className={textBoxActive ? "active" : ""}
+          onClick={(event) => {
+            event.preventDefault();
+            toggleTextBoxTool();
+          }}
+          title={`텍스트 박스 추가 (${shortcutFor("overlay", "tool", "textbox")}). 번역문이 없는 자리에 드래그해 박스를 그리고 글을 입력합니다. 선택 후 Delete로 삭제`}
+        >
+          T
+        </button>
         <button
           type="button"
           className={eraserActive ? "active" : ""}

@@ -89,7 +89,13 @@ POLICY: dict[tuple[str, str], str] = {
 
 _LEGACY_KEY_RE = re.compile(r"^(\d+)(?:[:\-](\d+))?$")
 _SENTENCE_KEY_RE = re.compile(r"^s:(\d+)$")
-_REF_PREFIXES = ("tg:", "guide:", "geo:")
+# free: 영역과 무관하게 글자 입히기에서 직접 그린 자유 텍스트 박스("free:1"). 영역을 다시 분석해도 그대로 둔다.
+FREE_BOX_PREFIX = "free:"
+_REF_PREFIXES = ("tg:", "guide:", "geo:", FREE_BOX_PREFIX)
+
+
+def is_free_box_key(key: Any) -> bool:
+    return str(key or "").startswith(FREE_BOX_PREFIX)
 
 
 # ---------------------------------------------------------------- 형식 -----
@@ -937,6 +943,9 @@ def reconcile_overlay_guidance(
         return guidance_v1, report
     by_ref_regions = {r["region_ref"]: r for r in regions}
 
+    # 자유 텍스트 박스는 영역에 붙지 않으니 옮기거나 보관하지 않고 그대로 둔다.
+    free_entries = {key: copy.deepcopy(value) for key, value in entries.items() if is_free_box_key(key)}
+    entries = {key: value for key, value in entries.items() if not is_free_box_key(key)}
     base_info: dict[str, dict] = {}
     for key, value in entries.items():
         base, _segment = _split_entry_key(key)
@@ -977,7 +986,7 @@ def reconcile_overlay_guidance(
     combined_sources = {ref for pieces in combine.values() for ref, value, _t, _r in pieces if value is not None}
 
     result = copy.deepcopy(guidance_v1)
-    new_entries: dict[str, dict] = {}
+    new_entries: dict[str, dict] = dict(free_entries)
     stash = dict(result.get(UNMATCHED_FIELD) or {})
 
     def place(old_key: str, new_key: str, value: dict, target_ref: str, migrated: str | None) -> None:

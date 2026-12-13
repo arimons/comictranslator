@@ -100,3 +100,22 @@ console.log('F4: 번역 없는 영역은 같은 번호의 다른 번역을 가�
 assert.equal(overlayGuidancePayload({regions:{}}).key_scheme,'region_ref_v1');
 assert.deepEqual(overlayGuidancePayload({regions:{'tg:1':{font_size:1}}}).regions,{'tg:1':{font_size:1}});
 console.log('F5: 저장 요청에 key_scheme 표시');
+
+// F6: 자유 텍스트 박스(free:N)는 영역·번역 없이 수동값 사각형으로 박스가 되고, 영역 뒤에 놓인다.
+{
+  const {nextFreeBoxKey,isFreeBoxKey}=lib;
+  const guidance={regions:{'free:2':{text_override:'',safe_text_rect:rectD},'free:1':{text_override:'추가',safe_text_rect:rectA},'tg:9':{font_size:20}}};
+  const page={...untranslated,overlay_layout:{regions:{'free:1':{region_ref:'free:1',overlay_ref_key:'free:1',bbox:rectA,bbox_source:'manual_overlay_safe_text_rect',text_layout:'추가',font_size:30}}}};
+  const items=overlayControlItems(page,guidance);
+  assert.deepEqual(items.map(overlayItemKey),['tg:9','free:1','free:2']);
+  assert.deepEqual(items.map(overlayItemLabel),['R1','T1','T2']);
+  assert.deepEqual(items[2].safe_text_rect,rectD);
+  assert.equal(baseRegionText(page,items[1]),'추가');
+  assert.equal(regionCluster(page,items[2]),null);
+  assert.equal(nextFreeBoxKey(guidance),'free:3');
+  assert.equal(nextFreeBoxKey({regions:{}}),'free:1');
+  assert.ok(isFreeBoxKey('free:1') && !isFreeBoxKey('tg:1'));
+  // 사각형이 없는 자유 박스 값은 박스로 보이지 않는다.
+  assert.equal(overlayControlItems(page,{regions:{'free:5':{text_override:'x'}}}).some((item)=>item.free_box),false);
+  console.log('F6: 자유 텍스트 박스 항목');
+}

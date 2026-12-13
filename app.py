@@ -2699,7 +2699,7 @@ def store_overlay_guidance(record: dict[str, Any], incoming: dict[str, Any] | No
     incoming_keys = list(((incoming or {}).get("regions") or {}).keys()) if isinstance(incoming, dict) else []
     # 새 번들은 key_scheme을 달아 보낸다. 빈 regions로 replace해도 구 번들과 구별된다.
     incoming_has_refs = bool(isinstance(incoming, dict) and (incoming.get("regions_by_ref") or incoming.get("key_scheme") == REGION_REF_SCHEME)) or any(
-        str(key).startswith(("tg:", "guide:", "geo:")) for key in incoming_keys
+        str(key).startswith(("tg:", "guide:", "geo:", "free:")) for key in incoming_keys
     )
     if not (isinstance(integrated, dict) and integrated.get("clusters")) and not incoming_has_refs and incoming_keys:
         # 번역이 아직 없으면 번호 키가 어느 영역을 가리키는지 알 수 없다. 이 경우만 예전처럼 번호 키 그대로 저장한다.

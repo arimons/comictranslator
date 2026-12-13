@@ -203,6 +203,23 @@ export function overlayGuidancePayload(guidance) {
   return guidance ? { ...guidance, key_scheme: "region_ref_v1" } : guidance;
 }
 
+// 자유 텍스트 박스: 번역·영역과 무관하게 글자 입히기에서 직접 그린 박스. 수동값 키가 "free:1"처럼 시작한다.
+// 서버(region_refs.py)는 영역을 다시 분석해도 이 키를 옮기거나 보관하지 않고, 렌더는 safe_text_rect에 text_override를 그린다.
+export const FREE_BOX_PREFIX = "free:";
+export const FREE_BOX_COLOR = "#db2777";
+
+export function isFreeBoxKey(key) {
+  return String(key ?? "").startsWith(FREE_BOX_PREFIX);
+}
+
+export function nextFreeBoxKey(overlayGuidance) {
+  const used = Object.keys(overlayGuidance?.regions || {})
+    .filter(isFreeBoxKey)
+    .map((key) => Number(key.slice(FREE_BOX_PREFIX.length)))
+    .filter(Number.isFinite);
+  return `${FREE_BOX_PREFIX}${used.length ? Math.max(...used) + 1 : 1}`;
+}
+
 export function overlayRefKey(ref, segment = null) {
   if (!ref) return null;
   return segment != null && Number.isFinite(Number(segment)) ? `${ref}#${Number(segment)}` : String(ref);
@@ -222,6 +239,7 @@ export function overlayItemKey(item) {
 }
 
 export function overlayItemLabel(item) {
+  if (item?.free_box) return `T${String(item.overlay_key).slice(FREE_BOX_PREFIX.length)}`;
   const rid = Number(item?.region_id ?? -1);
   // display_segment는 지금 영역 안에서의 조각 순번이다(조각이 하나뿐이면 null).
   // 번역 당시 조각 번호(source_segment_index)는 영역을 나눈 뒤에는 맞지 않아 "R7-2"처럼 보였다.
@@ -444,6 +462,7 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
   if (layoutRegions && typeof layoutRegions === "object" && Object.keys(layoutRegions).length) {
     Object.entries(layoutRegions).forEach(([key, layout]) => {
       const ref = layoutRef(key, layout);
+      if (isFreeBoxKey(ref)) return;
       if (!String(key).includes(":") && ref && segmentedRefs.has(ref)) return;
       pushItem(key, layout, bySegmentKey.get(String(key)) || null);
     });
@@ -461,9 +480,40 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     if (region?.region_ref && !segmentedRefs.has(region.region_ref)) pushItem(String(regionId(region)), null, null, region);
   });
 
+  // 자유 텍스트 박스: 수동값에 있는 것만 보인다(지우면 키가 사라진다). 위치는 수동값 사각형이다.
+  const freeLayouts = new Map(Object.values(layoutRegions && typeof layoutRegions === "object" ? layoutRegions : {})
+    .filter((layout) => isFreeBoxKey(layout?.region_ref))
+    .map((layout) => [String(layout.region_ref), layout]));
+  Object.entries(guidanceRegions).forEach(([key, value]) => {
+    if (!isFreeBoxKey(key) || seen.has(key)) return;
+    const rect = value?.safe_text_rect;
+    if (!Array.isArray(rect) || rect.length < 4) return;
+    const layout = freeLayouts.get(key) || null;
+    items.push({
+      overlay_key: key,
+      overlay_base_key: key,
+      overlay_legacy_key: null,
+      free_box: true,
+      region_ref: key,
+      region_id: null,
+      source_segment_index: null,
+      sentence_id: null,
+      matched_cluster: [],
+      anchor_ids: [],
+      safe_text_rect: rect,
+      align_reference_rect: rect,
+      region_outline_rect: rect,
+      bubble_rect: rect,
+      source_rect: rect,
+      overlay_layout: layout || { text_source: "", text_layout: "", bbox: rect },
+    });
+    seen.add(key);
+  });
+
   // 라벨용 조각 순번: 지금 같은 영역에 조각이 둘 이상일 때만 1, 2, …를 붙인다.
   const itemsByRegion = new Map();
   items.forEach((item) => {
+    if (item.free_box) return;
     const key = String(item.region_id);
     itemsByRegion.set(key, [...(itemsByRegion.get(key) || []), item]);
   });
@@ -472,6 +522,12 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     ordered.forEach((item, index) => { item.display_segment = ordered.length > 1 ? index + 1 : null; });
   });
   return items.sort((a, b) => {
+    // 자유 텍스트 박스는 영역 뒤에 만든 순서대로 둔다.
+    if (a.free_box || b.free_box) {
+      if (!a.free_box) return -1;
+      if (!b.free_box) return 1;
+      return Number(String(a.overlay_key).slice(FREE_BOX_PREFIX.length)) - Number(String(b.overlay_key).slice(FREE_BOX_PREFIX.length));
+    }
     const ra = Number(a.region_id ?? 0);
     const rb = Number(b.region_id ?? 0);
     if (ra !== rb) return ra - rb;
@@ -480,6 +536,7 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
 }
 
 export function overlayRegionColor(region) {
+  if (region?.free_box) return FREE_BOX_COLOR;
   if (isPreserveOriginal(region)) return OVERLAY_REGION_COLORS.preserve_original;
   const basis = regionProcessingBasis(region);
   return OVERLAY_REGION_COLORS[usesEdgeBarrier(region) ? "edge_barrier" : basis] || OVERLAY_REGION_COLORS[BOUNDARY_BASED];

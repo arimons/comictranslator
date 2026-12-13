@@ -74,6 +74,7 @@ import {
   sourceRatioText,
   fontInputPx,
   strokeInputPx,
+  isFreeBoxKey,
 } from "./lib.js";
 import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
@@ -898,6 +899,12 @@ export default function App() {
     const region = overlayRegions.find((item) => overlayItemKey(item) === String(rid));
     const override = overlayRegionValue(overlayGuidance, rid);
     const label = region ? overlayItemLabel(region) : overlayKeyLabel(rid);
+    if (isFreeBoxKey(rid)) {
+      // 직접 추가한 텍스트 박스는 자동 위치가 없어 회전만 되돌린다.
+      if (!override.rotation_deg) setStatus(`${label} 회전 없음`);
+      else { updateOverlayRegion(rid, { rotation_deg: 0 }); setStatus(`${label} 회전 초기화`); }
+      return true;
+    }
     if (!override.safe_text_rect && !override.rotation_deg) {
       setStatus(`${label} 수동 위치·크기·회전 없음`);
       return true;
@@ -909,11 +916,28 @@ export default function App() {
 
   // 박스 삭제: 고른 박스의 번역문을 그리지 않고 그 자리를 원본으로 되돌린다. 고친 글은 그대로 두므로 되살리면 돌아온다.
   // 고른 박스가 모두 삭제 상태면 되살린다.
+  // 직접 추가한 텍스트 박스(free:N)는 되살릴 원본이 없으니 수동값에서 지운다(실행 취소로 되돌릴 수 있다).
   function toggleOverlayItemsHidden() {
     if (!groupKeys.length) return false;
-    const hide = !groupKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
-    updateOverlayRegions(groupKeys, { restore_original: hide ? true : undefined });
-    const label = groupKeys.length > 1 ? `${groupKeys.length}개 박스` : overlayKeyLabel(groupKeys[0]);
+    const freeKeys = groupKeys.filter(isFreeBoxKey);
+    const boxKeys = groupKeys.filter((key) => !isFreeBoxKey(key));
+    if (freeKeys.length) {
+      overlayCanvasRef.current?.discardEditor?.();
+      setOverlayGuidanceTracked((current) => {
+        const regions = { ...((current || {}).regions || {}) };
+        freeKeys.forEach((key) => { delete regions[key]; });
+        return { ...(current || {}), regions };
+      });
+      if (!boxKeys.length) {
+        setSelectedRegionTracked(null);
+        setStatus(`텍스트 박스 ${freeKeys.length > 1 ? `${freeKeys.length}개` : overlayKeyLabel(freeKeys[0])} 삭제 (실행 취소로 되돌릴 수 있음)`);
+        return true;
+      }
+    }
+    const hide = !boxKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
+    updateOverlayRegions(boxKeys, { restore_original: hide ? true : undefined });
+    if (freeKeys.length) setSelectedRegionTracked(boxKeys[0]);
+    const label = boxKeys.length > 1 ? `${boxKeys.length}개 박스` : overlayKeyLabel(boxKeys[0]);
     setStatus(hide ? `${label} 삭제: 원본으로 되돌림 (다시 누르면 되살리기)` : `${label} 되살림`);
     return true;
   }
@@ -1508,7 +1532,11 @@ export default function App() {
       if (activeTab === "overlay") {
         const resolved = nextTool === "eraser" && overlayTool === "eraser" ? "select" : nextTool;
         setOverlayTool(resolved);
-        setStatus(`Tool ${resolved === "eraser" ? "Eraser" : resolved === "hand" ? "Hand" : "Select"}`);
+        const resolvedTool = nextTool === "textbox" && overlayTool === "textbox" ? "select" : resolved;
+        setOverlayTool(resolvedTool);
+        setStatus(resolvedTool === "textbox"
+          ? "텍스트 박스 추가: 번역문이 없는 자리에 드래그해 박스를 그리세요"
+          : `Tool ${resolvedTool === "eraser" ? "Eraser" : resolvedTool === "hand" ? "Hand" : "Select"}`);
         return;
       }
       if (nextTool === "mask") { startMaskTool(); return; }
@@ -1550,10 +1578,12 @@ export default function App() {
     delete: () => {
       if (activeTab === "guidance") return editorCanvasRef.current?.deleteSelection() ?? false;
       if (overlayCanvasRef.current?.hasSelectedEraser()) return overlayCanvasRef.current.deleteSelectedEraser();
+      return toggleOverlayItemsHidden();
+    },
+    "overlay.resetLayout": () => {
       const rid = selectedRegionRefValue();
       return rid ? resetOverlayRegionLayout(rid) : false;
     },
-    "overlay.hide": () => toggleOverlayItemsHidden(),
     "overlay.nudge": (event, step) => {
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.code];
       if (!dir) return false;
@@ -2717,8 +2747,8 @@ export default function App() {
         className="overlay-hide-button"
         onClick={toggleOverlayItemsHidden}
         title={allHidden
-          ? `삭제한 박스에 번역문을 다시 그립니다. 고쳐 둔 글도 그대로 돌아옵니다 (${shortcutById("overlay.hide")})`
-          : `중복으로 잡힌 박스처럼 필요 없는 박스의 번역문을 빼고 그 자리를 원본 그대로 되돌립니다. 박스는 흐린 점선으로 남아 다시 살릴 수 있습니다 (${shortcutById("overlay.hide")})`}
+          ? `삭제한 박스에 번역문을 다시 그립니다. 고쳐 둔 글도 그대로 돌아옵니다 (${shortcutById("overlay.delete")})`
+          : `중복으로 잡힌 박스처럼 필요 없는 박스의 번역문을 빼고 그 자리를 원본 그대로 되돌립니다. 박스는 흐린 점선으로 남아 다시 살릴 수 있습니다 (${shortcutById("overlay.delete")})`}
       >{allHidden ? "박스 되살리기" : "박스 삭제"}</button>
     );
   }

@@ -167,6 +167,47 @@ class CurrentBehaviorTest(unittest.TestCase):
         self.assertNotEqual(_layout_entry_for_rect(layout, "A")["font_size"], 30)
 
 
+class FreeTextBoxTest(unittest.TestCase):
+    """번역과 영역에 매칭되지 않아도 글자 입히기에서 직접 그린 자유 텍스트 박스("free:N")."""
+
+    def test_free_box_is_drawn_where_no_region_exists(self) -> None:
+        clusters = [_cluster(1, 1, "A")]
+        regions = [_region(1, 1, "A")]
+        overlay = {"key_scheme": rr.SCHEME, "regions": {"free:1": {"text_override": "자유", "safe_text_rect": RECTS["D"]}}}
+        final, layout = _render(clusters, regions, overlay)
+
+        entry = layout["regions"].get("free:1")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["overlay_ref_key"], "free:1")
+        self.assertEqual(entry["bbox"], RECTS["D"])
+        self.assertIsNone(entry["region_id"])
+        x, y, w, h = RECTS["D"]
+        self.assertLess(int(final[y:y + h, x:x + w].min()), MASKED_GRAY)
+        # 번역 영역은 그대로 그려진다.
+        self.assertIsNotNone(_layout_entry_for_rect(layout, "A"))
+
+    def test_free_box_without_text_is_not_drawn(self) -> None:
+        overlay = {"key_scheme": rr.SCHEME, "regions": {"free:1": {"text_override": "", "safe_text_rect": RECTS["D"]}}}
+        _final, layout = _render([_cluster(1, 1, "A")], [_region(1, 1, "A")], overlay)
+        self.assertNotIn("free:1", layout["regions"])
+
+    def test_reconcile_keeps_free_box_after_regions_change(self) -> None:
+        guidance = {"key_scheme": rr.SCHEME, "regions_by_ref": {
+            "free:1": {"text_override": "자유", "safe_text_rect": RECTS["D"]},
+            "tg:1": {"font_size": 30},
+        }}
+        # 영역이 바뀌어 tg:1이 사라져도 자유 박스는 보관함으로 가지 않는다.
+        result, report = rr.reconcile_overlay_guidance(guidance, [_region(1, 2, "B")])
+        self.assertEqual(result["regions_by_ref"]["free:1"], guidance["regions_by_ref"]["free:1"])
+        self.assertNotIn("free:1", report["stashed"])
+        self.assertNotIn("free:1", result.get(rr.UNMATCHED_FIELD) or {})
+
+    def test_normalize_treats_free_key_as_ref(self) -> None:
+        result, report = rr.normalize_overlay_guidance({"regions": {"free:3": {"text_override": "x"}}}, {"clusters": []}, [])
+        self.assertIn("free:3", result["regions_by_ref"])
+        self.assertEqual(report["stashed"], {})
+
+
 class NumberSpaceCollisionTest(unittest.TestCase):
     """번역 번호와 현재 regions 번호가 어긋난 사고. 설계안 단계 5 뒤에 통과해야 한다."""
 

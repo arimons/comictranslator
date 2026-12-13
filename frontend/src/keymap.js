@@ -70,6 +70,7 @@ export const KEYMAP = [
   { id: "overlay.tool.select", context: "overlay", group: "도구", label: "선택", kind: "key", keys: [["V"]], match: { code: "KeyV" }, action: "tool", arg: "select" },
   { id: "overlay.tool.hand", context: "overlay", group: "도구", label: "화면 이동", kind: "key", keys: [["H"]], match: { code: "KeyH" }, action: "tool", arg: "hand" },
   { id: "overlay.tool.eraser", context: "overlay", group: "도구", label: "지우개 (켜기/끄기)", kind: "key", keys: [["E"]], match: { code: "KeyE" }, action: "tool", arg: "eraser" },
+  { id: "overlay.tool.textbox", context: "overlay", group: "도구", label: "텍스트 박스 추가 (켜기/끄기): 번역문이 없는 자리에 드래그해 박스를 그리고 글 입력", kind: "key", keys: [["T"]], match: { code: "KeyT" }, action: "tool", arg: "textbox" },
 
   // 편집
   { id: "edit.escape.guidance", context: "guidance", group: "편집", label: "단계별 해제: 찍던 다각형 취소 → 선택 해제 → Select 도구", kind: "key", keys: [["Esc"]], match: { code: "Escape", shift: "any" }, action: "escape" },
@@ -99,8 +100,8 @@ export const KEYMAP = [
   { id: "overlay.dialogue.confirm", context: "overlay", group: "편집", label: "대사를 확인으로 표시하고 다음 대사로", kind: "key", when: ["regionSelected"], keys: [["Y"]], match: { code: "KeyY" }, action: "overlay.dialogue.confirm" },
   { id: "overlay.dialogue.ask", context: "overlay", group: "편집", label: "대사를 질문으로 표시 (다시 누르면 해제)", kind: "key", when: ["regionSelected"], keys: [["Q"]], match: { code: "KeyQ" }, action: "overlay.dialogue.ask" },
   { id: "overlay.openEditor", context: "overlay", group: "편집", label: "선택한 region의 글 편집 시작", kind: "key", when: ["regionSelected"], keys: [["Enter"]], match: { code: ["Enter", "NumpadEnter"] }, action: "overlay.openEditor" },
-  { id: "overlay.delete", context: "overlay", group: "편집", label: "선택한 지우개 영역 삭제. 없으면 선택 region의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)", kind: "key", keys: [["Delete"], ["Backspace"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
-  { id: "overlay.hide", context: "overlay", group: "편집", label: "선택한 박스 삭제: 번역문을 빼고 그 자리를 원본으로 되돌림 (중복 박스 정리용, 다시 누르면 되살림)", kind: "key", when: ["regionSelected"], keys: [["Shift", "Delete"], ["Shift", "Backspace"]], match: { code: ["Delete", "Backspace"], shift: true }, action: "overlay.hide" },
+  { id: "overlay.delete", context: "overlay", group: "편집", label: "선택한 지우개 영역 삭제. 없으면 선택한 박스 삭제: 직접 추가한 텍스트 박스는 지우고, 번역 박스는 번역문을 빼고 원본으로 되돌림 (다시 누르면 되살림)", kind: "key", keys: [["Delete"], ["Backspace"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
+  { id: "overlay.resetLayout", context: "overlay", group: "편집", label: "선택 region의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)", kind: "key", when: ["regionSelected"], keys: [["Shift", "Delete"], ["Shift", "Backspace"]], match: { code: ["Delete", "Backspace"], shift: true }, action: "overlay.resetLayout" },
   { id: "overlay.rotateSnap", context: "overlay", group: "편집", label: "회전 핸들 드래그 중 15° 단위로 맞춤", kind: "pointer", keys: [["Shift", "회전 드래그"]] },
   { id: "overlay.editor.dblclick", context: "overlay", group: "편집", label: "region 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)", kind: "pointer", keys: [["region 더블클릭"]] },
 
