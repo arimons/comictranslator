@@ -52,6 +52,7 @@ try:
     from pipeline.bubble_text_filters import (
         is_ellipsis_dots_only_bubble as _is_ellipsis_dots_only_bubble,
         is_symbol_only_text as _is_symbol_only_text,
+        uncovered_glyph_ink_px as _uncovered_glyph_ink_px,
         is_textless_detector_group as _is_textless_detector_group,
     )
     from pipeline.masking_layer import (
@@ -67,6 +68,7 @@ except ImportError:
     from bubble_text_filters import (
         is_ellipsis_dots_only_bubble as _is_ellipsis_dots_only_bubble,
         is_symbol_only_text as _is_symbol_only_text,
+        uncovered_glyph_ink_px as _uncovered_glyph_ink_px,
         is_textless_detector_group as _is_textless_detector_group,
     )
     from masking_layer import (
@@ -3399,6 +3401,11 @@ def _init_masking_state(
     return masked_image, forced_engines, reused_unboxed_inpaint, bubble_base_mask, protected_mask, split_parent_masks
 
 
+# 기호뿐인 TG의 말풍선이라도 TG 밖에 글자 크기 잉크가 이만큼 있으면 CV가 글자를 놓친 것으로 본다.
+# 기존 원본 유지 말풍선 4개 중 00041 R8(「かしこまり…」)은 841px, 나머지는 0px였다(2026-12-13).
+UNCOVERED_GLYPH_INK_MIN_PX = 200
+
+
 def _detect_preserve_original_bubble(
     gray: np.ndarray,
     region: Dict[str, Any],
@@ -3413,6 +3420,13 @@ def _detect_preserve_original_bubble(
     joined = "".join(t for t in anchor_texts if t)
     if joined:
         if _is_symbol_only_text(joined):
+            # CV가 글자를 놓치고 기호 하나만 잡았으면(「かしこまり…」→「(」) TG 밖에 글자 잉크가 남는다. 그때는 OCR에 보낸다.
+            rects = [_group_rect(groups_by_id[aid]) for aid in anchor_ids if aid in groups_by_id]
+            if region_mask is not None and _uncovered_glyph_ink_px(gray, region_mask, rects) >= UNCOVERED_GLYPH_INK_MIN_PX:
+                flags = region.setdefault("quality_flags", [])
+                if "symbol_tg_with_uncovered_text" not in flags:
+                    flags.append("symbol_tg_with_uncovered_text")
+                return False, None
             return True, "symbol_only_text"
         return False, None
     if region_mask is not None and _is_ellipsis_dots_only_bubble(gray, region_mask):

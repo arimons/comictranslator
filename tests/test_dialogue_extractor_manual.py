@@ -1692,3 +1692,24 @@ def test_toned_dark_bubble_is_not_solid_filled():
     masked = image.copy()
     assert not _fill_bright_text_on_solid_dark(image, masked, mask, [_tg([60, 60, 80, 80])])
     assert np.array_equal(masked, image)
+
+
+def test_symbol_tg_bubble_with_missed_text_is_not_preserved():
+    """CV가 「かしこまり…」를 「(」 하나로만 잡아도 TG 밖에 글자 잉크가 있으면 원본 유지하지 않는다(00041 R8)."""
+    from pipeline.dialogue_extractor import _detect_preserve_original_bubble
+
+    gray = np.full((300, 200), 255, dtype=np.uint8)
+    mask = np.zeros((300, 200), dtype=np.uint8)
+    cv2.ellipse(mask, (100, 150), (80, 140), 0, 0, 360, 255, -1)
+    for y in (50, 100, 150):  # TG가 못 잡은 글자
+        cv2.putText(gray, "K", (85, y), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 0, 3)
+    cv2.putText(gray, "(", (90, 230), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
+    groups = {1: {"text": "(", "bounding_rect": [85, 205, 30, 35]}}
+    region = {"anchor_ids": [1]}
+    assert _detect_preserve_original_bubble(gray, region, mask, groups) == (False, None)
+    assert "symbol_tg_with_uncovered_text" in region["quality_flags"]
+
+    # 기호 말고 다른 잉크가 없으면 예전처럼 원본 유지
+    plain = np.full((300, 200), 255, dtype=np.uint8)
+    cv2.putText(plain, "(", (90, 230), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
+    assert _detect_preserve_original_bubble(plain, {"anchor_ids": [1]}, mask, groups) == (True, "symbol_only_text")

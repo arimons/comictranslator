@@ -128,6 +128,44 @@ def is_ellipsis_dots_only_bubble(gray, mask) -> bool:
     return (x_spread <= tol and y_spread >= span) or (y_spread <= tol and x_spread >= span)
 
 
+def uncovered_glyph_ink_px(gray, mask, covered_rects, pad: int = 6) -> int:
+    """말풍선 안쪽에서 TG 사각형 밖에 있는 글자 크기 잉크의 픽셀 수.
+
+    Cloud Vision이 말풍선 글자를 거의 못 읽고 기호 하나(예: 「かしこまり…」를 「(」로)만 잡으면 그 영역이
+    기호뿐인 말풍선으로 판정돼 원본 유지가 된다(20261107_232046 00041). TG 밖에 글자 크기 잉크가 남아 있으면
+    CV가 글자를 놓친 것이다. 말줄임표 점처럼 작은 성분은 세지 않는다.
+    """
+    import cv2
+    import numpy as np
+
+    if gray is None or mask is None or mask.size == 0 or gray.shape[:2] != mask.shape[:2]:
+        return 0
+    ys, xs = np.nonzero(mask > 0)
+    if len(xs) == 0:
+        return 0
+    bw = int(xs.max() - xs.min() + 1)
+    bh = int(ys.max() - ys.min() + 1)
+    erode_r = max(5, min(11, int(round(min(bw, bh) * 0.08))))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_r * 2 + 1, erode_r * 2 + 1))
+    inside = cv2.erode((mask > 0).astype(np.uint8) * 255, kernel) > 0
+    img_h, img_w = gray.shape[:2]
+    for rect in covered_rects or []:
+        if not rect or len(rect) < 4:
+            continue
+        x, y, w, h = (int(v) for v in rect[:4])
+        inside[max(0, y - pad):min(img_h, y + h + pad), max(0, x - pad):min(img_w, x + w + pad)] = False
+    ink = ((gray < 160) & inside).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    max_dot_dim = max(12, int(round(min(img_h, img_w) * 0.008)))
+    total = 0
+    for i in range(1, count):
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if max(w, h) > max_dot_dim:
+            total += int(stats[i, cv2.CC_STAT_AREA])
+    return total
+
+
 def is_short_non_japanese_noise_text(text: str) -> bool:
     """일본어 없이 짧은 숫자/영문/기호만 있는 CV 노이즈인지 판단한다."""
     if is_forbidden_text(text):
