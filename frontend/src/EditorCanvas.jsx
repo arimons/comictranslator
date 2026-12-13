@@ -8,6 +8,9 @@ import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGu
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
 
 const SELECTED_REGION_COLOR = "#e11d48";
+// TG(원본 글자 묶음) 상자: 영역 색(파랑·초록·주황·보라·빨강)과 겹치지 않는 회색 점선. 영역은 실선 윤곽, TG는 보조선으로 읽힌다.
+const TG_COLOR = "#64748b";
+const TG_SELECTED_COLOR = "#0f172a";
 // Edge는 검출 결과(초록)와 같은 계열로 벽선도 초록으로 그린다. 선택 강조색(빨강)과 겹치지 않게 한다.
 const EDGE_WALL_COLOR = "#16a34a";
 // 지우기 보정 색. R에 붙인 기록은 자홍, R 지정 없이 칠한 기록(가장 많이 겹치는 영역에 자동 배정)은 주황이다.
@@ -902,17 +905,18 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const selected = Number(selectedTgRef.current) === id;
         const rect = new Konva.Rect({
           ...r,
-          stroke: selected ? "#111827" : "#2563eb",
-          strokeWidth: selected ? 2.5 : 1,
-          opacity: selected ? 1 : promoted.has(id) ? .35 : .6,
-          fill: "rgba(37,99,235,0.015)",
+          stroke: selected ? TG_SELECTED_COLOR : TG_COLOR,
+          strokeWidth: selected ? 2.5 : 1.2,
+          dash: selected ? [] : [4, 3],
+          opacity: selected ? 1 : promoted.has(id) ? .45 : .8,
+          fill: "rgba(100,116,139,0.02)",
           listening: true,
         });
         overlay.add(rect);
         obstacles.push(r);
         // Region에 연결된 TG 번호는 중복 표시하지 않고, 선택한 TG만 따로 확인한다.
         if (!promoted.has(id) || selected) labels.push({id:`TG${id}`, text:`TG${id}`, kind:"tg", rect:r,
-          color:"#2563eb", selected, width:labelWidth(`TG${id}`), height:18});
+          color:TG_COLOR, selected, width:labelWidth(`TG${id}`), height:18});
       });
     }
 
