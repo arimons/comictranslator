@@ -3420,6 +3420,72 @@ def _detect_preserve_original_bubble(
     return False, None
 
 
+# 마스크 안쪽 원본 밝기 중앙값이 이 값보다 어둡고, 어두운 픽셀 비율이 이 값 이상이면 검은 말풍선으로 본다.
+# 기존 프로젝트의 일반 말풍선 영역 11,155개 중 이 조건에 드는 것은 B 시작점으로 다시 잡은 검은 말풍선 하나뿐이었다(2026-12-13).
+DARK_BUBBLE_MEDIAN_LUMA = 80
+DARK_BUBBLE_MIN_DARK_RATIO = 0.6
+
+
+def _mask_interior_is_dark(gray: np.ndarray, region_mask: np.ndarray | None) -> bool:
+    """영역 마스크 안쪽이 검은 바탕인지(검은 말풍선을 B 시작점·Edge 박스로 잡은 경우)."""
+    if region_mask is None or region_mask.shape[:2] != gray.shape[:2]:
+        return False
+    values = gray[region_mask > 0]
+    if values.size < 500:
+        return False
+    return float(np.median(values)) < DARK_BUBBLE_MEDIAN_LUMA and float((values < DARK_BUBBLE_MEDIAN_LUMA).mean()) >= DARK_BUBBLE_MIN_DARK_RATIO
+
+
+# 검은 말풍선의 글자 줄 둘레(글자 묶음 사각형 + 여백) 바탕이 거의 모두 순수한 검정(이 값 미만)이나 흰 글자(이 값 초과)면
+# 스크린톤 없는 단색 바탕으로 보고, 흰 획을 LaMa 대신 그 검정으로 덮는다.
+SOLID_DARK_BLACK_LUMA = 60
+SOLID_DARK_WHITE_LUMA = 150
+SOLID_DARK_MIN_BINARY_RATIO = 0.93
+SOLID_DARK_LANE_PAD = 24
+SOLID_DARK_DILATE_PX = 3
+
+
+def _fill_bright_text_on_solid_dark(
+    image: np.ndarray,
+    masked_image: np.ndarray,
+    region_mask: np.ndarray | None,
+    anchor_groups: List[Dict[str, Any]],
+) -> bool:
+    """단색 검은 바탕의 흰 글자 획을 바탕색으로 덮는다. 바탕이 단색이 아니면 False(기존 LaMa 지우기를 쓴다).
+
+    LaMa로 지우면 획 자리에 회색 잔상이 남는다(00019 검은 말풍선). 영역 전체를 칠하면 검은 칸 안의 그림까지
+    지워지므로(초전자포 v14 00057), 글자 묶음 둘레에서 밝은 획만 덮는다.
+    """
+    if region_mask is None or region_mask.shape[:2] != image.shape[:2] or not anchor_groups:
+        return False
+    img_h, img_w = image.shape[:2]
+    inside = _fill_mask_holes(region_mask) > 0
+    lane = np.zeros((img_h, img_w), dtype=bool)
+    for group in anchor_groups:
+        gx, gy, gw, gh = _as_rect(group.get("fallback_rect") or group.get("tight_rect") or group.get("bounding_rect"))
+        x1, y1 = max(0, gx - SOLID_DARK_LANE_PAD), max(0, gy - SOLID_DARK_LANE_PAD)
+        x2, y2 = min(img_w, gx + gw + SOLID_DARK_LANE_PAD), min(img_h, gy + gh + SOLID_DARK_LANE_PAD)
+        if x2 > x1 and y2 > y1:
+            lane[y1:y2, x1:x2] = True
+    lane &= inside
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    values = gray[lane]
+    if values.size < 500:
+        return False
+    black = values < SOLID_DARK_BLACK_LUMA
+    bright = values > SOLID_DARK_WHITE_LUMA
+    if float((black | bright).mean()) < SOLID_DARK_MIN_BINARY_RATIO or float(black.mean()) < 0.5 or not bright.any():
+        return False
+    stroke = np.where(lane & (gray > SOLID_DARK_BLACK_LUMA), 255, 0).astype(np.uint8)
+    kernel = np.ones((SOLID_DARK_DILATE_PX * 2 + 1, SOLID_DARK_DILATE_PX * 2 + 1), dtype=np.uint8)
+    stroke = (cv2.dilate(stroke, kernel, iterations=1) > 0) & inside
+    # 앞 단계가 이미 손댄 픽셀(흰칠 등)은 덮지 않는다.
+    stroke &= np.all(masked_image == image, axis=-1) if image.ndim == 3 else masked_image == image
+    color = np.median(image[lane][black], axis=0).astype(image.dtype)
+    masked_image[stroke] = color
+    return True
+
+
 def _build_bubble_crops(
     image: np.ndarray,
     masked_image: np.ndarray,
@@ -3449,7 +3515,12 @@ def _build_bubble_crops(
         prepared_regions.append((region, m, preserve_original, preserve_reason))
 
     for region, m, preserve_original, preserve_reason in prepared_regions:
-        is_dark_flood_region = region.get("method") == "dark_flood"
+        # 검은 말풍선: 자동 dark_flood뿐 아니라 B 시작점·Edge 박스로 잡은 영역도 안쪽이 어두우면 흰칠하지 않고 흰 글자만 지운다.
+        is_dark_flood_region = region.get("method") == "dark_flood" or _mask_interior_is_dark(gray, m)
+        if is_dark_flood_region and region.get("method") != "dark_flood":
+            flags = region.setdefault("quality_flags", [])
+            if "dark_background" not in flags:
+                flags.append("dark_background")
         split_parent_rect = region.get("split_parent_rect")
         parent_key = tuple(_as_rect(split_parent_rect)) if split_parent_rect and len(split_parent_rect) == 4 else None
         # split 형제 중 일부가 Region 삭제(제외)되거나 원본 유지(preserve_original)라면 부모 전체 마스크를 칠하지 않고 살아남은 자식 마스크만 지운다.
@@ -3512,7 +3583,8 @@ def _build_bubble_crops(
                 group for idx, group in enumerate(groups, start=1)
                 if _tg_id(group, idx) in {int(aid) for aid in region.get("anchor_ids", [])}
             ]
-            _erase_bright_text_on_dark(image, masked_image, rect, anchor_groups)
+            if not _fill_bright_text_on_solid_dark(image, masked_image, m, anchor_groups):
+                _erase_bright_text_on_dark(image, masked_image, rect, anchor_groups)
 
         crop_item = {
             "region_id": region_id_counter,

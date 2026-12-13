@@ -1648,3 +1648,47 @@ def test_stripe_fill_follows_vertical_lines():
     expected = np.full((80, 60, 3), 255, np.uint8)
     expected[:, ::6] = 0
     assert np.array_equal(out[widened > 0], expected[widened > 0])
+
+
+
+def _tg(rect):
+    return {"bounding_rect": rect}
+
+
+def test_dark_bubble_from_manual_seed_erases_white_text_with_black():
+    """B 시작점·Edge 박스로 잡은 검은 말풍선도 검은 말풍선으로 처리한다(00019): 흰 글자 획을 바탕 검정으로 덮는다."""
+    from pipeline.dialogue_extractor import _fill_bright_text_on_solid_dark, _mask_interior_is_dark
+
+    image = np.zeros((240, 240, 3), dtype=np.uint8)
+    image[:, :] = 255
+    cv2.rectangle(image, (20, 20), (220, 220), (8, 8, 8), -1)
+    cv2.putText(image, "AB", (120, 80), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
+    # 글자와 떨어진 흰 선 그림(검은 칸 안의 인물 그림 대신)
+    cv2.circle(image, (60, 180), 25, (255, 255, 255), 2)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    mask = np.zeros((240, 240), dtype=np.uint8)
+    cv2.rectangle(mask, (22, 22), (218, 218), 255, -1)
+    assert _mask_interior_is_dark(gray, mask)
+
+    masked = image.copy()
+    assert _fill_bright_text_on_solid_dark(image, masked, mask, [_tg([118, 50, 70, 40])])
+    assert int(masked[45:95, 115:195].max()) <= 10  # 흰 글자가 남지 않는다
+    assert int(masked[155, 60].max()) == 255  # 글자 둘레 밖의 그림은 그대로
+    assert int(masked[5, 5].min()) == 255  # 영역 밖은 그대로
+
+    white = np.full((240, 240), 250, dtype=np.uint8)
+    assert not _mask_interior_is_dark(white, mask)
+
+
+def test_toned_dark_bubble_is_not_solid_filled():
+    """스크린톤이 섞인 어두운 바탕은 단색으로 덮지 않는다(기존 LaMa 지우기로 넘긴다)."""
+    from pipeline.dialogue_extractor import _fill_bright_text_on_solid_dark
+
+    rng = np.random.default_rng(0)
+    tone = rng.integers(40, 140, size=(200, 200), dtype=np.uint8)
+    image = cv2.cvtColor(tone, cv2.COLOR_GRAY2BGR)
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    cv2.circle(mask, (100, 100), 80, 255, -1)
+    masked = image.copy()
+    assert not _fill_bright_text_on_solid_dark(image, masked, mask, [_tg([60, 60, 80, 80])])
+    assert np.array_equal(masked, image)
