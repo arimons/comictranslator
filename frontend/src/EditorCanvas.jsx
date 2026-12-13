@@ -320,6 +320,17 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     if (id != null) setStatus(`TG${id} 선택`);
   }
 
+  // 라벨(R 번호·TG 번호)을 누르면 그 영역·TG를 고른다. 캔버스 클릭 처리(겹친 상자 순환)로 넘기지 않는다.
+  function selectFromLabel(evt, label) {
+    if (toolRef.current !== "select") return;
+    evt.cancelBubble = true;
+    skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0);
+    if (label.kind === "region") {
+      const region = imageRegions(imageRef.current).find(r => `R${regionId(r)}` === label.id);
+      if (region) chooseRegion(region);
+    } else chooseTg(Number(label.id.replace("TG", "")));
+  }
+
   function chooseRegion(region) {
     selectedTgRef.current = null; setSelectedTg(null);
     selectedRegionRef.current = region ? regionId(region) : null;
@@ -1094,9 +1105,16 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
           stroke:label.color, strokeWidth:label.selected ? 1.4 : 1, dash:[4, 3], opacity:lineOpacity,
           lineJoin:"round", listening:false}));
         overlay.add(new Konva.Circle({x:boxX, y:boxY, radius:2.5, fill:label.color, opacity:lineOpacity, listening:false}));
-        if (label.kind === "region") overlay.add(new Konva.Text({text:label.text,
-          x:label.rect.x, y:Math.max(2,label.rect.y-16), fontSize:11, fontStyle:"bold",
-          fill:label.color, opacity:.7, listening:false}));
+        if (label.kind === "region") {
+          // 상자 위의 R 번호도 누르면 그 영역을 고른다. 상자 경계가 TG와 겹쳐 클릭이 빗나갈 때 쓴다.
+          const inline = new Konva.Text({text:label.text,
+            x:label.rect.x, y:Math.max(2,label.rect.y-16), fontSize:11, fontStyle:"bold", padding:2,
+            fill:label.color, opacity:.7, listening:true, hitStrokeWidth:10});
+          inline.on("click tap", evt => selectFromLabel(evt, label));
+          inline.on("mouseenter", () => { stage.container().style.cursor = "pointer"; });
+          inline.on("mouseleave", () => { vpRef.current.refreshCursor(); });
+          overlay.add(inline);
+        }
       }
       const text = label.outside ? label.gutterText || label.text : label.text;
       const node = new Konva.Label({x:label.x, y:label.y, listening:true, name:"annotation-label",
@@ -1104,14 +1122,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       node.add(new Konva.Tag({fill:label.outside ? "#f8fafc" : "#ffffff", opacity:label.outside ? .95 : label.kind === "region" ? .6 : .35, cornerRadius:3}));
       node.add(new Konva.Text({text, fontSize:label.kind === "region" ? 12 : 11, fontStyle:label.kind === "region" ? "bold" : "normal",
         fill:label.color, padding:3, width:label.width, height:label.height, ellipsis:true, wrap:"none"}));
-      node.on("click tap", evt => {
-        if (toolRef.current !== "select") return;
-        evt.cancelBubble = true;
-        if (label.kind === "region") {
-          const region = imageRegions(imageRef.current).find(r => `R${regionId(r)}` === label.id);
-          if (region) chooseRegion(region);
-        } else chooseTg(Number(label.id.replace("TG", "")));
-      });
+      node.on("click tap", evt => selectFromLabel(evt, label));
       overlay.add(node);
     });
     addTextRegionResizer(overlay, visibleRegions, currentGuidance);
