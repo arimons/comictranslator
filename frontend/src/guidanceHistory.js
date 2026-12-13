@@ -4,7 +4,7 @@ import { TEXT_BASED, regionProcessingBasis, regionTypeLabel } from "./regionType
 import { recordTargetsRegion } from "./regionExclusion.js";
 import { cloneJson, defaultGuidance } from "./lib.js";
 
-export const ENGINE_NAMES = { lama: "LaMa", telea: "Telea", stripe: "줄무늬" };
+export const ENGINE_NAMES = { lama: "LaMa", telea: "Telea", stripe: "줄무늬", tone: "톤" };
 
 // 두 가이드가 같은지 JSON으로 비교한다(overlay 수동값 비교에도 쓴다).
 export function guidanceEquals(left, right) {

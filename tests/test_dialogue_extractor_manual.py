@@ -1728,3 +1728,25 @@ def test_manual_region_skips_symbol_only_preserve():
     assert _detect_preserve_original_bubble(gray, manual, mask, groups) == (False, None)
     auto = {"anchor_ids": [1], "method": "flood"}
     assert _detect_preserve_original_bubble(gray, auto, mask, groups) == (True, "symbol_only_text")
+
+
+def test_tone_engine_fills_text_on_regular_halftone_and_skips_irregular():
+    """지우기 엔진 "톤": 규칙적인 망점 위 글자는 망점 간격에 맞춰 채우고, 망점이 아니면 None(LaMa로 넘김)."""
+    from pipeline.dialogue_extractor import _tone_fill_roi
+
+    yy, xx = np.mgrid[0:200, 0:200]
+    dots = ((yy % 6) < 3) & ((xx % 6) < 3)
+    gray = np.where(dots, 90, 220).astype(np.uint8)
+    truth = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    roi = truth.copy()
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    cv2.putText(mask, "AB", (60, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.5, 255, 4)
+    roi[mask > 0] = 0
+    result = _tone_fill_roi(roi, mask)
+    assert result is not None
+    out, widened = result
+    assert widened.sum() > mask.sum()
+    assert np.abs(out.astype(int) - truth.astype(int))[widened > 0].mean() < 10
+
+    noise = np.random.default_rng(2).integers(0, 255, size=(200, 200, 3), dtype=np.uint8)
+    assert _tone_fill_roi(noise, mask) is None

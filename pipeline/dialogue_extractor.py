@@ -413,7 +413,7 @@ def _crop_binding_key(item: Dict[str, Any]) -> str:
     })
 
 
-FORCEABLE_INPAINT_ENGINES = ("lama", "telea", "stripe")
+FORCEABLE_INPAINT_ENGINES = ("lama", "telea", "stripe", "tone")
 DEFAULT_UNBOXED_INPAINT_ENGINE = "lama"
 
 
@@ -451,6 +451,24 @@ def _stripe_fill(roi: np.ndarray, mask: np.ndarray) -> Tuple[np.ndarray, np.ndar
         for c in range(3):
             work[y, ~known, c] = np.interp(xs[~known], xs[known], work[y, known, c].astype(np.float32)).astype(np.uint8)
     return (out if horizontal else np.ascontiguousarray(work.transpose(1, 0, 2))), mask
+
+
+_TONE_HALO_PX = 7
+
+
+def _tone_fill_roi(roi: np.ndarray, mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray] | None:
+    """규칙적인 망점(스크린톤) 배경을 망점 간격에 맞춰 이어 채운다. 망점이 아니면 None(호출한 쪽이 LaMa로 지운다).
+
+    LaMa·줄무늬는 그러데이션 망점 위 글자 자리에 얼룩이나 가로줄을 남긴다(사망플래그 4권 00052 R1).
+    글자 둘레 흰 테두리까지 덮도록 마스크를 넓혀 채우고, 넓힌 마스크를 함께 돌려준다.
+    """
+    from pipeline.background_restore import tone_fill
+
+    widened = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_TONE_HALO_PX * 2 + 1,) * 2))
+    out = roi.copy()
+    if tone_fill(out, widened) == 0:
+        return None
+    return out, widened
 
 
 def _forced_engine_by_key(overrides: List[Dict[str, Any]] | None) -> Dict[str, str]:
@@ -700,7 +718,11 @@ def _apply_manual_ubox_lama(
         inpaint_roi = cv2.inpaint(roi, context_mask, 5, cv2.INPAINT_TELEA)
     elif engine == "stripe":
         inpaint_roi, context_mask = _stripe_fill(roi, context_mask)
+    elif engine == "tone" and (toned := _tone_fill_roi(roi, context_mask)) is not None:
+        inpaint_roi, context_mask = toned
     else:
+        if engine == "tone":
+            engine = "lama"  # 둘레가 규칙적인 망점이 아니면 LaMa로 지운다
         lama = _get_lama()
         roi_pil = Image.fromarray(cv2.cvtColor(roi, cv2.COLOR_BGR2RGB))
         lama_out = lama(roi_pil, Image.fromarray(context_mask))
@@ -3833,7 +3855,13 @@ def _erase_unboxed_clusters(
                 )
             elif engine == "stripe":
                 inpaint_roi, safe_text_mask = _stripe_fill(cand["roi"], safe_text_mask)
+            elif engine == "tone" and (toned := _tone_fill_roi(cand["roi"], safe_text_mask)) is not None:
+                inpaint_roi, safe_text_mask = toned
             else:
+                if engine == "tone":
+                    engine = "lama"  # 둘레가 규칙적인 망점이 아니면 LaMa로 지운다
+                    unboxed_crop["inpaint_engine_used"] = "lama"
+                    unboxed_crop.setdefault("quality_flags", []).append("tone_engine_fallback_lama")
                 lama = _get_lama()
                 roi_pil = Image.fromarray(cv2.cvtColor(cand["roi"], cv2.COLOR_BGR2RGB))
                 lama_out = lama(roi_pil, Image.fromarray(safe_text_mask))
