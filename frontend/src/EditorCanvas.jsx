@@ -13,6 +13,8 @@ const SELECTED_REGION_COLOR = "#111827";
 // (회색 점선은 파랑과 같은 계열로 보여 구분이 약했다. 사용자 선택 2026-12-13)
 const TG_COLOR = "#dc2626";
 const TG_SELECTED_COLOR = "#991b1b";
+// 한 말풍선을 나눈 분할선: 파랑(경계 기반)·초록(Edge) 윤곽 위에서 구분되게 주황으로 덧그린다.
+const SPLIT_LINE_COLOR = "#f97316";
 // Edge는 검출 결과(초록)와 같은 계열로 벽선도 초록으로 그린다. 선택 강조색(빨강)과 겹치지 않게 한다.
 const EDGE_WALL_COLOR = "#16a34a";
 // 지우기 보정 색. R에 붙인 기록은 자홍, R 지정 없이 칠한 기록(가장 많이 겹치는 영역에 자동 배정)은 주황이다.
@@ -981,6 +983,20 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
           overlay.add(new Konva.Line({ points, closed: true, stroke: "#ffffff", strokeWidth: width + 2.5, opacity: .7, lineJoin: "round", listening: false }));
           overlay.add(new Konva.Line({ points, closed: true, stroke: color, strokeWidth: width, fill: tint, opacity: (regionSelected ? 1 : .9) * (staleRef.current ? .6 : 1), dash: isPreserved || staleRef.current ? [6, 4] : undefined, lineJoin: "round" }));
         }
+      });
+      // 분할선: 나뉜 형제 영역이 같은 선을 가지므로 한 번만 그린다. 윤곽 위에 올라오도록 영역을 다 그린 뒤 긋는다.
+      const drawnSplits = new Set();
+      visibleRegions.forEach((region) => {
+        const line = region.split_line;
+        if (regionProcessingBasis(region) === TEXT_BASED || !Array.isArray(line) || line.length < 2) return;
+        const [a, b] = line;
+        if (!Array.isArray(a) || !Array.isArray(b)) return;
+        const key = [a, b].map((pt) => pt.map(Math.round).join(",")).sort().join("|");
+        if (drawnSplits.has(key)) return;
+        drawnSplits.add(key);
+        const points = [...toStagePoint(a), ...toStagePoint(b)];
+        overlay.add(new Konva.Line({ points, stroke: "#ffffff", strokeWidth: 5.5, opacity: .8, lineCap: "round", listening: false }));
+        overlay.add(new Konva.Line({ points, stroke: SPLIT_LINE_COLOR, strokeWidth: 3, opacity: staleRef.current ? .6 : 1, lineCap: "round", listening: false }));
       });
     }
 
