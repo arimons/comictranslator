@@ -4063,6 +4063,13 @@ button:disabled .paid-tag { opacity: .55; }
   left: 0;
   pointer-events: none;
 }
+/* 적용 전 삭제 영역 자리를 원본으로 먼저 보여 주는 층 */
+.preview-restore-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
 
 /* 캔버스 위 터치는 브라우저 확대·스크롤 대신 viewportControls의 핀치·이동으로 받는다 */
 #stageHost, #overlayStageHost { touch-action: none; }

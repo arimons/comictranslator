@@ -4015,7 +4015,7 @@ def bundle_version() -> str:
 # 처리 중인 /api 요청 수. 스트리밍 응답은 마지막 body를 보낼 때까지 센다. 서버 재시작 전 확인용.
 _INFLIGHT = {"count": 0}
 _INFLIGHT_LOCK = threading.Lock()
-_UNCOUNTED_PATHS = {"/api/health", "/api/server/restart", "/api/lama/release", "/api/lama/status"}
+_UNCOUNTED_PATHS = {"/api/health", "/api/server/restart", "/api/lama/release", "/api/lama/status", "/api/lama/warm"}
 
 
 class InflightCounter:

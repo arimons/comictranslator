@@ -6,7 +6,9 @@ const withoutVersion = (url) => String(url || "").replace(/([?&])v=\d+&?/, "$1")
 // marks: 이미지 위에 겹쳐 표시할 영역 [{ id, rect: [x, y, w, h], maskUrl, kind, label }]. 좌표는 원본 픽셀 기준이다.
 // maskUrl(rect 크기 흑백 PNG, 흰색=표시할 곳)이 있으면 그 모양만 반투명 색으로, 없으면 rect 테두리만 그린다.
 // layerBaseSrc + layerOverlaySrc가 주어지면 마스크 레이어 투명도(0~100%)를 조절해 원본과 비파괴 비교할 수 있다.
-export default function ImagePreview({ src, marks = null, layerBaseSrc = null, layerOverlaySrc = null }) {
+// restoreShapes + restoreSrc: 아직 적용 전인 삭제 영역 자리에 원본(restoreSrc)을 먼저 덮어 보여 준다.
+// 도형은 원본 픽셀 좌표의 { points: [[x, y], ...] } 또는 { rect: [x, y, w, h] }. 적용이 끝나면 실제 결과로 바뀐다.
+export default function ImagePreview({ src, marks = null, layerBaseSrc = null, layerOverlaySrc = null, restoreShapes = null, restoreSrc = null }) {
   const host = useRef(null);
   const imageRef = useRef(null);
   const [size, setSize] = useState({ width: 1, height: 1 });
@@ -91,6 +93,19 @@ export default function ImagePreview({ src, marks = null, layerBaseSrc = null, l
             className="preview-cleaning-layer"
             style={{ width: image.width * scale, height: image.height * scale, opacity: layerOpacity / 100 }}
           />
+        ) : null}
+        {restoreSrc && restoreShapes?.length && image.width && !stale && !image.error ? (
+          <svg className="preview-restore-layer" width={image.width * scale} height={image.height * scale}
+            viewBox={`0 0 ${image.width} ${image.height}`} aria-hidden="true">
+            <defs>
+              <clipPath id="preview-restore-clip">
+                {restoreShapes.map((shape, index) => (Array.isArray(shape.points) && shape.points.length > 2
+                  ? <polygon key={index} points={shape.points.map((pt) => pt.join(",")).join(" ")} />
+                  : Array.isArray(shape.rect) ? <rect key={index} x={shape.rect[0]} y={shape.rect[1]} width={shape.rect[2]} height={shape.rect[3]} /> : null))}
+              </clipPath>
+            </defs>
+            <image href={restoreSrc} x="0" y="0" width={image.width} height={image.height} clipPath="url(#preview-restore-clip)" preserveAspectRatio="none" />
+          </svg>
         ) : null}
         {image.width && !stale && !image.error ? (marks || []).filter((mark) => Array.isArray(mark?.rect) && mark.rect.length === 4).map((mark) => {
           const [x, y, w, h] = mark.rect.map(Number);

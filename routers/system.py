@@ -28,6 +28,16 @@ def build_router(app_module) -> APIRouter:
         # 프로젝트 홈으로 나갈 때 화면이 부른다. 프로젝트 안에서는 모델을 살려 둔다.
         return app_module.release_lama_worker("프로젝트 홈으로 이동")
 
+    @router.post("/api/lama/warm")
+    def lama_warm() -> dict[str, Any]:
+        """영역 분석 탭에 들어오면 LaMa 작업 프로세스를 미리 띄운다. 이미 떠 있으면 아무것도 하지 않는다."""
+        from pipeline.lama_worker import shared_client, shared_status
+
+        status = shared_status()
+        if not status.get("running"):
+            threading.Thread(target=shared_client().warm, name="lama-warm", daemon=True).start()
+        return {**status, "warming": not status.get("running")}
+
     @router.get("/api/lama/status")
     def lama_status() -> dict[str, Any]:
         from pipeline.lama_worker import shared_status

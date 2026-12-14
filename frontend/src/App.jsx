@@ -441,6 +441,17 @@ export default function App() {
   const generatedCandidateUrl = pageExcluded ? null : latestGeneratedCandidate?.preview_url || null;
   const maskedShowsCandidate = Boolean(aiCandidateUrl) && (compareVariant.masked !== "current" || !maskedCurrentUrl);
   const finalShowsCandidate = Boolean(generatedCandidateUrl) && (compareVariant.final === "candidate" || !finalCurrentUrl || (compareVariant.final == null && generationRecommended && !pageAiTranslated));
+  // 지웠지만 아직 적용 전인 영역(제외 기록이 걸린 현재 영역). 마스크 미리보기에서 그 자리를 원본으로 먼저 보여 준다.
+  const pendingDeletedShapes = useMemo(() => {
+    if (!guidanceDirty || !selected) return null;
+    const shapes = imageRegions(selected)
+      .filter((region) => regionIsExcluded(region, guidance))
+      .map((region) => (Array.isArray(region.contour) && region.contour.length > 2
+        ? { points: region.contour }
+        : { rect: region.unboxed_rect || region.bubble_rect || region.erase_rect || region.source_rect }))
+      .filter((shape) => shape.points || (Array.isArray(shape.rect) && shape.rect.length === 4));
+    return shapes.length ? shapes : null;
+  }, [guidanceDirty, selected, guidance]);
   const guidanceCompareTabs = [
     ["masked", "마스크", maskedShowsCandidate ? aiCandidateUrl : maskedCurrentUrl || aiCandidateUrl],
     ["source", "원본", selected?.input_url],
@@ -2138,6 +2149,13 @@ export default function App() {
     return applied;
   }
 
+  // 영역 분석 탭에 들어오면 LaMa 작업 프로세스를 미리 깨운다(처음 적용 3초 → 1초대). 이미 떠 있으면 서버가 그냥 넘긴다.
+  // 1시간 동안 안 쓰거나 프로젝트 홈으로 나가면 서버가 다시 끈다(메모리 약 1.6GB).
+  useEffect(() => {
+    if (activeTab !== "guidance" || !sessionId) return;
+    api("/api/lama/warm", { method: "POST", body: "{}" }).catch(() => {});
+  }, [activeTab, sessionId]);
+
   // 영역 삭제는 바로 적용한다(쪽당 1-5초). 연달아 지우면 0.7초 안의 삭제를 한 번에 적용한다.
   // 적용하면 실행 취소 기록이 비워지므로, 지우기 전 가이드를 남겨 두었다가 Ctrl+Z로 되돌리고 다시 적용한다.
   const applyGuidanceRef = useRef(null);
@@ -3487,6 +3505,8 @@ export default function App() {
               <ImagePreview
                 src={guidanceCompareUrl}
                 marks={aiEraseMarks}
+                restoreSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
+                restoreShapes={pendingDeletedShapes}
                 layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
                 layerOverlaySrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.cleaning_layer_url : null}
               />

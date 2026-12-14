@@ -89,6 +89,16 @@ class LamaWorkerClient:
             raise RuntimeError(f"LaMa 실행 실패: {payload}")
         return Image.fromarray(payload)
 
+    def warm(self) -> None:
+        """작업 프로세스를 띄우고 작은 입력으로 한 번 돌려 모델을 올려 둔다. 실패해도 다음 실제 호출이 다시 띄운다."""
+        try:
+            image = Image.fromarray(np.full((64, 64, 3), 255, dtype=np.uint8))
+            mask = np.zeros((64, 64), dtype=np.uint8)
+            mask[24:40, 24:40] = 255
+            self(image, Image.fromarray(mask))
+        except Exception as exc:  # noqa: BLE001 - 미리 깨우기는 실패해도 괜찮다
+            logger.info(f"[lama] 미리 깨우기 실패: {exc}")
+
     # ── 수명 ─────────────────────────────────────────────
     def _ensure_started(self) -> subprocess.Popen:
         if self._proc is not None and self._proc.poll() is None:
