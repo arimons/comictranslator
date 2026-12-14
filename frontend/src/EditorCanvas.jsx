@@ -71,7 +71,7 @@ function pruneDeletedEdgeBoxes(guidance) {
   };
 }
 
-const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false }, ref) {
+const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -101,6 +101,9 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   // 주변 채우기 도구: 칠한 모양을 가이드에 쌓지 않고 바로 이 함수로 넘긴다.
   const maskSinkRef = useRef(maskSink);
   maskSinkRef.current = maskSink;
+  // 영역을 지우면(제외·수동 가이드 삭제) 지우기 전 가이드를 넘긴다. App이 바로 적용하고 실행 취소에 쓴다.
+  const onRegionDeletedRef = useRef(onRegionDeleted);
+  onRegionDeletedRef.current = onRegionDeleted;
   const dragPreviewRef = useRef(null);
   // stage 핸들러는 mount 시점 클로저라 baseUrl은 ref로 읽어야 현재 페이지 key가 나온다.
   const baseUrlRef = useRef(baseUrl);
@@ -394,6 +397,13 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   function suppressRegion(region) {
+    const before = guidanceRef.current || defaultGuidance(null);
+    const done = suppressRegionGuidance(region);
+    if (done) onRegionDeletedRef.current?.(before);
+    return done;
+  }
+
+  function suppressRegionGuidance(region) {
     const rect = regionDisplayRect(region);
     if (!region || !rect) {
       setStatus("삭제할 region 없음");

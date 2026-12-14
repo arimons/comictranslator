@@ -160,6 +160,10 @@ export default function App() {
   const [dotsBusy, setDotsBusy] = useState(false);
   const dotsBusyRef = useRef(false);
   const dotsHistoryRef = useRef({ done: [], undone: [] });
+  // 영역 삭제 바로 적용: 대기 타이머, 이번 삭제 묶음 전 가이드, 자동 적용 뒤 Ctrl+Z로 돌아갈 가이드
+  const autoApplyTimerRef = useRef(null);
+  const autoDeleteBeforeRef = useRef(null);
+  const autoDeleteUndoRef = useRef(null);
   const [dotsDoneCount, setDotsDoneCount] = useState(0);
   // 주변 채우기 안내바 위치(기본 자리에서 옮긴 거리 px). 캔버스를 가리면 끌어서 옮기고, 브라우저에 기억한다.
   const [dotsBannerOffset, setDotsBannerOffset] = useState(() => {
@@ -171,7 +175,13 @@ export default function App() {
   const [dotsUndoneCount, setDotsUndoneCount] = useState(0);
   const [sfxApplyPrompt, setSfxApplyPrompt] = useState(null);
   // 페이지를 넘기면 영역 편집 도구는 무조건 선택(V)으로 돌린다. 주변 채우기(P)·지우기 보정이 켜진 채 다음 페이지로 가지 않게 한다.
-  useEffect(() => { dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); setDotsUndoneCount(0); setSfxApplyPrompt(null); setTool("select"); }, [selectedId]);
+  useEffect(() => {
+    dotsHistoryRef.current = { done: [], undone: [] }; setDotsDoneCount(0); setDotsUndoneCount(0); setSfxApplyPrompt(null); setTool("select");
+    // 다른 페이지로 가면 영역 삭제 자동 적용 대기와 되돌리기 기록을 버린다.
+    clearTimeout(autoApplyTimerRef.current);
+    autoDeleteBeforeRef.current = null;
+    autoDeleteUndoRef.current = null;
+  }, [selectedId]);
   const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
   // 단일/선택 작업 실시간 진행 팝업(Schedule-Manager 회의록 진행 창 패턴). 닫아도 작업은 서버에서 계속된다.
   const [taskProgress, setTaskProgress] = useState(null);
@@ -736,6 +746,7 @@ export default function App() {
 
   function undoGuidance() {
     const previousItem = guidanceUndoStack[guidanceUndoStack.length - 1];
+    if (!previousItem && undoAutoAppliedDelete()) return;
     if (!previousItem) {
       if (removeLatestGuidanceHistoryItem()) return;
       setStatus("되돌릴 guidance 없음");
@@ -2090,19 +2101,28 @@ export default function App() {
     if ((event.key === "Enter" || event.code === "NumpadEnter") && !event.metaKey && !event.ctrlKey) event.preventDefault();
   }
 
-  async function applyGuidance() {
+  // options.auto: 영역 삭제 뒤 자동 적용. 끝나면 실행 취소용으로 지우기 전 가이드를 남긴다.
+  async function applyGuidance(options = {}) {
     if (!selected || selected.processing_excluded || !pageDetailReady()) return;
     const requestSid = sessionId;
     const requestImageId = selected.id;
-    await runTask("guidance", "변경사항 적용", async () => {
-      const result = await api("/api/guidance", { method: "POST", body: JSON.stringify({ session_id: requestSid, image_id: requestImageId, guidance }) });
+    const sentGuidance = currentGuidanceRef.current || guidance;
+    if (!options.auto) autoDeleteUndoRef.current = null;
+    let applied = false;
+    await runTask("guidance", options.auto ? "영역 삭제 적용" : "변경사항 적용", async () => {
+      const result = await api("/api/guidance", { method: "POST", body: JSON.stringify({ session_id: requestSid, image_id: requestImageId, guidance: sentGuidance }) });
       const refreshedImages = await refresh(requestSid);
       if (!refreshedImages || sessionIdRef.current !== requestSid) return { logs: "Step 3 재생성 완료 (다른 세션으로 이동해 화면 갱신 생략)" };
       // 목록은 요약만 담으므로 guidance 등 상세는 응답의 전체 레코드를 쓴다.
       const refreshedImage = result.image;
       applyImageRecord(refreshedImage);
       // 작업 중 다른 페이지로 이동했다면 선택을 되돌리지 않고, 보고 있는 페이지의 guidance도 건드리지 않는다.
-      if (selectedIdRef.current === requestImageId) {
+      // 적용하는 동안 가이드를 또 고쳤으면(영역을 연달아 삭제 등) 그 편집을 덮어쓰지 않고 남겨 다음 적용에 넘긴다.
+      const editedMeanwhile = !guidanceEquals(currentGuidanceRef.current || {}, sentGuidance || {});
+      applied = true;
+      if (selectedIdRef.current === requestImageId && editedMeanwhile) {
+        scheduleAutoApply();
+      } else if (selectedIdRef.current === requestImageId) {
         const next = defaultGuidance(refreshedImage);
         currentGuidanceRef.current = next;
         setGuidance(next);
@@ -2115,6 +2135,45 @@ export default function App() {
       if (notices.length) setGuidanceNotice({ title: "Edge Guidance", notices });
       return { logs: `Step 3 재생성 완료\nAnalysis: ${refreshedImage.bubble_vis_jpg}\nOCR Sheet: ${refreshedImage.indexed_sheet_jpg}\nMasked: ${refreshedImage.masked_jpg}` };
     });
+    return applied;
+  }
+
+  // 영역 삭제는 바로 적용한다(쪽당 1-5초). 연달아 지우면 0.7초 안의 삭제를 한 번에 적용한다.
+  // 적용하면 실행 취소 기록이 비워지므로, 지우기 전 가이드를 남겨 두었다가 Ctrl+Z로 되돌리고 다시 적용한다.
+  const applyGuidanceRef = useRef(null);
+  applyGuidanceRef.current = applyGuidance;
+  const autoApplyStateRef = useRef({});
+  autoApplyStateRef.current = { anyBusy, guidanceDirty, selectedId: selected?.id };
+
+  function scheduleAutoApply() {
+    clearTimeout(autoApplyTimerRef.current);
+    const imageId = selectedIdRef.current;
+    autoApplyTimerRef.current = setTimeout(async function run() {
+      const state = autoApplyStateRef.current;
+      if (selectedIdRef.current !== imageId) return;
+      if (state.anyBusy) { autoApplyTimerRef.current = setTimeout(run, 500); return; }
+      if (!state.guidanceDirty) return;
+      const before = autoDeleteBeforeRef.current;
+      autoDeleteBeforeRef.current = null;
+      const applied = await applyGuidanceRef.current({ auto: true });
+      if (applied && before && selectedIdRef.current === imageId) autoDeleteUndoRef.current = { imageId, guidance: before };
+    }, 700);
+  }
+
+  function onRegionDeleted(beforeGuidance) {
+    if (!autoDeleteBeforeRef.current) autoDeleteBeforeRef.current = cloneJson(beforeGuidance);
+    scheduleAutoApply();
+  }
+
+  // 자동 적용한 영역 삭제 되돌리기: 지우기 전 가이드로 돌려 다시 적용한다. 되돌릴 것이 없으면 false.
+  function undoAutoAppliedDelete() {
+    const saved = autoDeleteUndoRef.current;
+    if (!saved || saved.imageId !== selected?.id || guidanceDirty) return false;
+    autoDeleteUndoRef.current = null;
+    autoDeleteBeforeRef.current = null;
+    setGuidanceDirect(cloneJson(saved.guidance), "영역 삭제 되돌리기 · 다시 적용합니다");
+    scheduleAutoApply();
+    return true;
   }
 
   async function clearGuidanceOutputs() {
@@ -3624,6 +3683,7 @@ export default function App() {
                 selectedRegionId={selectedGuidanceRegionId}
                 setSelectedRegionId={setSelectedGuidanceRegionId}
                 onToolComplete={() => setTool("select")}
+                onRegionDeleted={onRegionDeleted}
                 setStatus={setStatus}
                 maskBrushWidth={maskBrushWidth}
               />
