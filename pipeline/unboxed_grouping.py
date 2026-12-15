@@ -82,6 +82,11 @@ def is_short_handwritten_label_like(group: dict[str, Any]) -> bool:
     return w * h <= 4500 and max(w, h) <= 120
 
 
+# 같은 줄 이어짐: 가로로 이 비율 이상 겹치고, 위아래 틈이 글자 폭의 이 배수 이하면 한 묶음으로 본다.
+CONTINUATION_MIN_X_OVERLAP = 0.5
+CONTINUATION_MAX_Y_GAP = 0.6
+
+
 def cluster_adjacent_text_groups(
     tg_list: list[tuple[int, dict[str, Any]]],
     x_gap_threshold: int = 30,
@@ -158,8 +163,27 @@ def cluster_adjacent_text_groups(
                 return True
         return False
 
+    def same_column_continuation(g1: dict[str, Any], g2: dict[str, Any], r1: list[int], r2: list[int]) -> bool:
+        """서로 겹치거나, 같은 줄에서 위아래로 거의 붙어 이어지는 조각(손글씨를 CV가 잘게 나눈 경우).
+
+        옆으로 나란한 세로줄만 보던 규칙으로는 「案外」「ウケ」「かもしれない」처럼 한 줄이 위아래로 끊긴 조각이
+        따로 남았다(사망플래그 4권 00095). 크기가 크게 다른 효과음·짧은 글자는 합치지 않는다.
+        """
+        if mismatched_short_effect_scale(g1, g2, r1, r2):
+            return False
+        ox = min(r1[0] + r1[2], r2[0] + r2[2]) - max(r1[0], r2[0])
+        oy = min(r1[1] + r1[3], r2[1] + r2[3]) - max(r1[1], r2[1])
+        if ox > 0 and oy > 0:
+            return True
+        min_w = max(1, min(r1[2], r2[2]))
+        y_gap = max(0, r1[1] - (r2[1] + r2[3]), r2[1] - (r1[1] + r1[3]))
+        char = (merge_width(g1) + merge_width(g2)) / 2
+        return ox >= min_w * CONTINUATION_MIN_X_OVERLAP and y_gap <= char * CONTINUATION_MAX_Y_GAP
+
     def adjacent(g1: dict[str, Any], g2: dict[str, Any]) -> bool:
         r1, r2 = rect(g1), rect(g2)
+        if same_column_continuation(g1, g2, r1, r2):
+            return True
         x_gap = max(0, r1[0] - (r2[0] + r2[2]), r2[0] - (r1[0] + r1[2]))
         pair_avg_width = (merge_width(g1) + merge_width(g2)) / 2
         dynamic_x_threshold = min(90, max(x_gap_threshold, page_avg_width * 0.9, pair_avg_width * 1.2))
