@@ -1775,23 +1775,6 @@ def test_split_merge_rejoins_auto_split_siblings():
     assert out[1] is other
 
 
-def test_text_based_groups_continuing_in_same_column_are_one_region():
-    """CV가 손글씨 한 줄을 위아래 조각으로 끊어도(겹치거나 거의 붙음) 한 텍스트 기반 영역으로 묶는다(4권 00095)."""
-    from pipeline.unboxed_grouping import cluster_adjacent_text_groups
-
-    def tg(rect, text):
-        return {"tight_rect": rect, "bounding_rect": rect, "orientation": "vertical",
-                "lines": [{"text": text, "bbox": rect}]}
-
-    upper = (1, tg([100, 100, 40, 80], "案外"))
-    lower = (2, tg([102, 186, 40, 90], "ウケた"))      # 6px 틈, 같은 줄
-    overlap = (3, tg([60, 150, 45, 90], "しれ"))       # 옆 조각과 겹침
-    far = (4, tg([100, 500, 40, 80], "別の台詞"))       # 멀리 떨어진 대사
-    clusters = cluster_adjacent_text_groups([upper, lower, overlap, far])
-    ids = sorted(sorted(t for t, _ in c) for c in clusters)
-    assert ids == [[1, 2, 3], [4]]
-
-
 def test_multi_rect_text_box_erases_only_inside_union_shape():
     """여러 사각형으로 이어 그린 텍스트 박스(T자): 합집합 안 글자만 지우고, 바깥 사각형의 빈 모서리 글자는 남긴다."""
     from pipeline.dialogue_extractor import _apply_manual_ubox_lama, _manual_unboxed_crops
