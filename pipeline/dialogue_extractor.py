@@ -2985,6 +2985,87 @@ def _is_manual_ubox_crop(item: Dict[str, Any]) -> bool:
     return "manual_ubox" in method or "manual_ubox" in flags or "manual_ubox" in tags
 
 
+def _rect_overlap_area(a: List[int] | None, b: List[int] | None) -> int:
+    if not a or not b:
+        return 0
+    ax, ay, aw, ah = _as_rect(a)
+    bx, by, bw, bh = _as_rect(b)
+    return max(0, min(ax + aw, bx + bw) - max(ax, bx)) * max(0, min(ay + ah, by + bh) - max(ay, by))
+
+
+def _merge_overlapping_auto_text_regions(
+    image: np.ndarray,
+    crops: List[Dict[str, Any]],
+    groups: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """자동 텍스트 기반 영역끼리 글자 사각형(erase_rect)이 실제로 겹치면 한 영역으로 합친다(사용자 결정 2026-12-15).
+
+    모양은 바깥 사각형이 아니라 각 영역 사각형(source_rect)의 합집합이다(수동 U 박스 이어 붙이기와 같은 shape_rects).
+    TG 묶음 규칙은 건드리지 않는다. 화면 사각형(여백 8px)만 겹치는 바로 옆 대사는 합치지 않는다.
+    """
+    auto = [
+        idx for idx, item in enumerate(crops)
+        if region_processing_basis(item) == TEXT_BASED and not _is_manual_ubox_crop(item)
+        and item.get("erase_rect") and item.get("source_rect")
+    ]
+    if len(auto) < 2:
+        return crops
+    parent = {idx: idx for idx in auto}
+
+    def find(idx: int) -> int:
+        while parent[idx] != idx:
+            parent[idx] = parent[parent[idx]]
+            idx = parent[idx]
+        return idx
+
+    for pos, a in enumerate(auto):
+        for b in auto[pos + 1:]:
+            if _rect_overlap_area(crops[a]["erase_rect"], crops[b]["erase_rect"]) > 0:
+                parent[find(a)] = find(b)
+    members_by_root: Dict[int, List[int]] = {}
+    for idx in auto:
+        members_by_root.setdefault(find(idx), []).append(idx)
+    groups_to_merge = [sorted(members) for members in members_by_root.values() if len(members) > 1]
+    if not groups_to_merge:
+        return crops
+    group_by_id = {_tg_id(group, idx): group for idx, group in enumerate(groups, start=1)}
+    replace: Dict[int, Dict[str, Any] | None] = {}
+    for members in groups_to_merge:
+        items = [crops[idx] for idx in members]
+        shape_rects = []
+        for item in items:
+            shape_rects.extend(item.get("shape_rects") or [_as_rect(item["source_rect"])])
+        bounds = _union_rect(shape_rects)
+        bx, by, bw, bh = bounds
+        crop_img = image[by:by + bh, bx:bx + bw].copy()
+        crop_img[_shape_mask(shape_rects, bounds) == 0] = 255
+        anchor_ids = sorted({int(aid) for item in items for aid in item.get("anchor_ids", [])})
+        cluster = [(aid, group_by_id[aid]) for aid in anchor_ids if aid in group_by_id]
+        merged = {
+            **items[0],
+            "anchor_ids": anchor_ids,
+            "source_rect": bounds,
+            "sort_rect": bounds,
+            "erase_rect": _union_rect([_as_rect(item["erase_rect"]) for item in items]),
+            "shape_rects": shape_rects,
+            "crop": crop_img,
+            "source_order": None,
+            "consolidated_text_group": _consolidated_unboxed_group(cluster) if cluster else items[0].get("consolidated_text_group"),
+            "inpaint_skipped": all(bool(item.get("inpaint_skipped")) for item in items),
+            "source_method": "unboxed_consolidated",
+            "source_region_type": "unboxed_consolidated",
+            "quality_flags": list(dict.fromkeys(
+                [flag for item in items for flag in item.get("quality_flags", [])]
+                + ["unboxed_consolidated_tg_cluster", "unboxed_overlap_merged"]
+            )),
+            "review_tags": list(dict.fromkeys(tag for item in items for tag in item.get("review_tags", []))),
+        }
+        replace[members[0]] = merged
+        for idx in members[1:]:
+            replace[idx] = None
+    return [replace.get(idx, item) for idx, item in enumerate(crops) if replace.get(idx, item) is not None]
+
+
 def _apply_manual_unboxed_overrides(
     image: np.ndarray,
     crops: List[Dict[str, Any]],
@@ -4304,6 +4385,7 @@ def build_dialogue_sheet(
     # ── 3. OCR Sheet 조립 ──
     crops = _apply_manual_unboxed_overrides(image, crops, img_w, img_h)
     crops = _dedupe_dialogue_crops(crops)
+    crops = _merge_overlapping_auto_text_regions(image, crops, groups)
 
     # 읽기 순서: 칸 사이 흰 여백으로 칸을 나눠 위→아래, 오른쪽→왼쪽 칸 순서로 보고,
     # 칸 안에서는 세로로 겹치는 말풍선을 한 줄로 묶어 줄은 위→아래, 줄 안은 오른쪽→왼쪽으로 번호를 붙인다.

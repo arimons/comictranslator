@@ -1799,3 +1799,29 @@ def test_multi_rect_text_box_erases_only_inside_union_shape():
     assert int(masked[25:42, 40:100].min()) > 150      # TOP 지움
     assert int(masked[100:122, 90:110].min()) > 150    # I 지움
     assert int(masked[132:152, 18:42].min()) < 80      # X는 그대로
+
+
+def test_overlapping_auto_text_regions_merge_into_union_shape():
+    """자동 텍스트 기반 영역끼리 글자 사각형(erase_rect)이 겹치면 사각형 합집합 모양의 한 영역으로 합친다(4권 00095).
+    화면 사각형(여백 포함)만 겹치는 바로 옆 영역과 수동 U 박스는 합치지 않는다."""
+    from pipeline.dialogue_extractor import _merge_overlapping_auto_text_regions
+
+    image = np.full((300, 300, 3), 255, dtype=np.uint8)
+
+    def crop(tg, source, erase, method="bbox_fallback"):
+        return {"type": "unboxed", "anchor_ids": [tg], "source_rect": source, "erase_rect": erase,
+                "sort_rect": source, "source_method": method, "quality_flags": [], "review_tags": [],
+                "crop": image[0:1, 0:1].copy(), "consolidated_text_group": {}}
+
+    upper = crop(10, [50, 40, 60, 90], [58, 48, 44, 74])
+    lower = crop(8, [40, 100, 100, 100], [48, 108, 84, 84])      # upper와 글자 사각형이 겹침
+    near = crop(5, [150, 100, 60, 100], [158, 108, 44, 84])      # 화면 사각형만 닿음(여백), 글자 사각형은 떨어짐
+    manual = crop(7, [45, 120, 50, 50], [50, 125, 40, 40], method="manual_ubox_guide")
+    out = _merge_overlapping_auto_text_regions(image, [upper, lower, near, manual], [])
+    assert len(out) == 3
+    merged = out[0]
+    assert merged["anchor_ids"] == [8, 10]
+    assert merged["shape_rects"] == [[50, 40, 60, 90], [40, 100, 100, 100]]
+    assert merged["source_rect"] == [40, 40, 100, 160]
+    assert "unboxed_overlap_merged" in merged["quality_flags"]
+    assert out[1] is near and out[2] is manual
