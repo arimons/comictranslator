@@ -13,6 +13,34 @@ const SELECTED_REGION_COLOR = "#111827";
 // (회색 점선은 파랑과 같은 계열로 보여 구분이 약했다. 사용자 선택 2026-12-13)
 const TG_COLOR = "#dc2626";
 const TG_SELECTED_COLOR = "#991b1b";
+// 여러 사각형으로 그린 텍스트 박스(T자 등)의 바깥 윤곽: 사각형 합집합의 경계선 [x1, y1, x2, y2] 목록(이미지 좌표).
+// 꼭짓점 좌표로 격자를 만들어 덮인 칸과 안 덮인 칸 사이 변만 남긴다.
+export function rectUnionOutline(rects) {
+  const list = (rects || []).filter((r) => Array.isArray(r) && r.length >= 4 && r[2] > 0 && r[3] > 0);
+  if (!list.length) return [];
+  const xs = [...new Set(list.flatMap((r) => [r[0], r[0] + r[2]]))].sort((a, b) => a - b);
+  const ys = [...new Set(list.flatMap((r) => [r[1], r[1] + r[3]]))].sort((a, b) => a - b);
+  const covered = (i, j) => {
+    if (i < 0 || j < 0 || i >= xs.length - 1 || j >= ys.length - 1) return false;
+    const cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2;
+    return list.some((r) => cx > r[0] && cx < r[0] + r[2] && cy > r[1] && cy < r[1] + r[3]);
+  };
+  const segments = [];
+  for (let i = 0; i < xs.length - 1; i += 1) {
+    for (let j = 0; j < ys.length - 1; j += 1) {
+      if (!covered(i, j)) continue;
+      if (!covered(i, j - 1)) segments.push([xs[i], ys[j], xs[i + 1], ys[j]]);
+      if (!covered(i, j + 1)) segments.push([xs[i], ys[j + 1], xs[i + 1], ys[j + 1]]);
+      if (!covered(i - 1, j)) segments.push([xs[i], ys[j], xs[i], ys[j + 1]]);
+      if (!covered(i + 1, j)) segments.push([xs[i + 1], ys[j], xs[i + 1], ys[j + 1]]);
+    }
+  }
+  return segments;
+}
+
+// 겹치거나 이 거리(px) 안으로 맞닿은 수동 텍스트 박스는 한 영역으로 이어 붙인다.
+const UBOX_JOIN_GAP = 4;
+
 // 한 말풍선을 나눈 분할선: 파랑(경계 기반)·초록(Edge) 윤곽 위에서 구분되게 주황으로 덧그린다.
 const SPLIT_LINE_COLOR = "#f97316";
 // Edge는 검출 결과(초록)와 같은 계열로 벽선도 초록으로 그린다. 선택 강조색(빨강)과 겹치지 않게 한다.
@@ -759,6 +787,27 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     const latest = guidanceRef.current || defaultGuidance(null);
     const rect = [x1, y1, x2 - x1, y2 - y1];
     const isTextBased = kind === "ubox";
+    if (isTextBased) {
+      // 이미 그린 수동 텍스트 박스와 겹치거나 맞닿으면 한 영역으로 이어 붙인다(T자·ㄱ자 같은 모양).
+      const touches = (a, b) => a[0] <= b[0] + b[2] + UBOX_JOIN_GAP && b[0] <= a[0] + a[2] + UBOX_JOIN_GAP
+        && a[1] <= b[1] + b[3] + UBOX_JOIN_GAP && b[1] <= a[1] + a[3] + UBOX_JOIN_GAP;
+      const partsOf = (item) => (Array.isArray(item.unboxed_rects) && item.unboxed_rects.length ? item.unboxed_rects : [item.unboxed_rect || item.rect]).filter(Boolean);
+      const joined = (latest.manual_regions || []).filter((item) => regionProcessingBasis(item) === TEXT_BASED && partsOf(item).some((part) => touches(part, rect)));
+      if (joined.length) {
+        const parts = [...joined.flatMap(partsOf), rect];
+        const bx1 = Math.min(...parts.map((r) => r[0])), by1 = Math.min(...parts.map((r) => r[1]));
+        const bx2 = Math.max(...parts.map((r) => r[0] + r[2])), by2 = Math.max(...parts.map((r) => r[1] + r[3]));
+        const merged = { ...joined[0], unboxed_rects: parts, unboxed_rect: [bx1, by1, bx2 - bx1, by2 - by1] };
+        const next = {
+          ...latest,
+          manual_regions: (latest.manual_regions || []).flatMap((item) => (item === joined[0] ? [merged] : joined.includes(item) ? [] : [item])),
+        };
+        guidanceRef.current = next;
+        setGuidance(next, "텍스트 기반 영역 이어 붙이기");
+        setStatus(`텍스트 기반 영역 이어 붙임 (사각형 ${parts.length}개, 겹치거나 맞닿은 박스는 한 영역)`);
+        return;
+      }
+    }
     const item = isTextBased
       ? { id: `manual_ubox_${Date.now()}`, type: "unboxed", unboxed_rect: rect, source_method: "manual_ubox_guide" }
       : { id: `manual_bubble_${Date.now()}`, type: "bubble", bubble_rect: rect, source_method: "manual_bubble_guide" };
@@ -993,7 +1042,16 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const color = regionSelected ? SELECTED_REGION_COLOR : overlayRegionColor(isPreserved ? { ...region, preserve_original: true } : region);
         const hasContour = Array.isArray(region.contour) && region.contour.length > 1;
         const tint = `${color}${regionSelected ? "2b" : "17"}`;
-        overlay.add(new Konva.Rect({
+        const shapeRects = Array.isArray(region.unboxed_rects) && region.unboxed_rects.length > 1 ? region.unboxed_rects : null;
+        if (shapeRects) {
+          // 여러 사각형으로 그린 텍스트 영역: 사각형마다 옅게 칠하고 합집합 윤곽만 선으로 그린다(클릭은 바깥 사각형으로).
+          shapeRects.forEach((part) => overlay.add(new Konva.Rect({ ...toStageRect(part), fill: tint, listening: false })));
+          rectUnionOutline(shapeRects).forEach(([ax, ay, bx, by]) => overlay.add(new Konva.Line({
+            points: [...toStagePoint([ax, ay]), ...toStagePoint([bx, by])], stroke: color, strokeWidth: regionSelected ? 3 : 1.8,
+            dash: [6, 4], opacity: (regionSelected ? 1 : .9) * (staleRef.current ? .6 : 1), listening: false,
+          })));
+        }
+        if (!shapeRects) overlay.add(new Konva.Rect({
           ...r,
           stroke: color,
           // 윤곽(폴리곤)이 있으면 실제 모양을 실선으로 그리고, 사각형은 클릭 영역용으로 옅게만 남긴다
@@ -1087,6 +1145,13 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const isTextBased = regionProcessingBasis(item) === TEXT_BASED;
         const rect = isTextBased ? item.unboxed_rect || item.rect : item.bubble_rect || item.rect;
         if (!rect) return;
+        if (isTextBased && Array.isArray(item.unboxed_rects) && item.unboxed_rects.length > 1) {
+          item.unboxed_rects.forEach((part) => overlay.add(new Konva.Rect({ ...toStageRect(part), fill: "rgba(180,83,9,0.08)", listening: false })));
+          rectUnionOutline(item.unboxed_rects).forEach(([ax, ay, bx, by]) => overlay.add(new Konva.Line({
+            points: [...toStagePoint([ax, ay]), ...toStagePoint([bx, by])], stroke: "#b45309", strokeWidth: 2, dash: [7, 4], listening: false,
+          })));
+          return;
+        }
         overlay.add(new Konva.Rect({
           ...toStageRect(rect),
           stroke: isTextBased ? "#b45309" : "#111827",
@@ -1302,6 +1367,8 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     } else {
       const index = manualResizeIndex(currentGuidance, region, key);
       const manual = index >= 0 ? currentGuidance.manual_regions[index] : null;
+      // 여러 사각형으로 그린 영역은 바깥 사각형 하나로 크기를 바꿀 수 없다(사각형을 더 그려 늘리고, 줄이려면 지우고 다시 그린다).
+      if ((manual && Array.isArray(manual.unboxed_rects) && manual.unboxed_rects.length > 1) || (Array.isArray(region.unboxed_rects) && region.unboxed_rects.length > 1)) return;
       rect = manual ? manual.unboxed_rect || manual.rect : region.unboxed_rect || region.erase_rect;
     }
     if (!rect) return;

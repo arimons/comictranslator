@@ -241,6 +241,34 @@ def _manual_bubble_regions(manual_regions: List[Dict[str, Any]], groups: List[Di
     return regions
 
 
+def _manual_shape_rects(item: Dict[str, Any], img_w: int, img_h: int) -> List[List[int]]:
+    """수동 텍스트 박스의 사각형 목록(이미지 안으로 자름). unboxed_rects가 없으면 unboxed_rect 하나."""
+    raw = item.get("unboxed_rects")
+    candidates = raw if isinstance(raw, list) and raw else [item.get("unboxed_rect") or item.get("rect")]
+    rects: List[List[int]] = []
+    for value in candidates:
+        if not isinstance(value, list) or len(value) < 4:
+            continue
+        rx, ry, rw, rh = _as_rect(value)
+        x1, y1 = max(0, rx), max(0, ry)
+        x2, y2 = min(img_w, rx + rw), min(img_h, ry + rh)
+        if x2 > x1 and y2 > y1:
+            rects.append([x1, y1, x2 - x1, y2 - y1])
+    return rects
+
+
+def _shape_mask(shape_rects: List[List[int]], bounds: List[int]) -> np.ndarray:
+    """bounds(x, y, w, h) 좌표계에서 사각형 합집합 안쪽이 255인 마스크."""
+    bx, by, bw, bh = _as_rect(bounds)
+    mask = np.zeros((max(0, bh), max(0, bw)), dtype=np.uint8)
+    for rx, ry, rw, rh in shape_rects:
+        x1, y1 = max(0, rx - bx), max(0, ry - by)
+        x2, y2 = min(bw, rx + rw - bx), min(bh, ry + rh - by)
+        if x2 > x1 and y2 > y1:
+            mask[y1:y2, x1:x2] = 255
+    return mask
+
+
 def _manual_unboxed_crops(
     image: np.ndarray,
     manual_regions: List[Dict[str, Any]],
@@ -253,19 +281,15 @@ def _manual_unboxed_crops(
     for index, item in enumerate(manual_regions, start=1):
         if region_processing_basis(item) != TEXT_BASED:
             continue
-        raw_rect = item.get("unboxed_rect") or item.get("rect")
-        if not isinstance(raw_rect, list) or len(raw_rect) < 4:
+        # 여러 사각형을 이어 그린 텍스트 박스(T자 등)는 unboxed_rects에 사각형 목록이 있고, 모양은 그 합집합이다.
+        shape_rects = _manual_shape_rects(item, img_w, img_h)
+        if not shape_rects:
             continue
-        rx, ry, rw, rh = _as_rect(raw_rect)
-        x1 = max(0, rx)
-        y1 = max(0, ry)
-        x2 = min(img_w, rx + rw)
-        y2 = min(img_h, ry + rh)
-        rect = [x1, y1, max(0, x2 - x1), max(0, y2 - y1)]
-        if rect[2] <= 0 or rect[3] <= 0:
-            continue
+        rect = _union_rect(shape_rects)
+        x1, y1 = rect[0], rect[1]
+        x2, y2 = rect[0] + rect[2], rect[1] + rect[3]
 
-        anchor_ids = _manual_region_anchor_ids(rect, groups)
+        anchor_ids = sorted({aid for part in shape_rects for aid in _manual_region_anchor_ids(part, groups)})
         cluster = [(tid, group_by_id[tid]) for tid in anchor_ids if tid in group_by_id]
         consolidated = _consolidated_unboxed_group(cluster) if cluster else {
             "text_group_ids": [],
@@ -274,12 +298,18 @@ def _manual_unboxed_crops(
             "bounding_rect": rect,
             "lines": [],
         }
+        crop_img = image[y1:y2, x1:x2].copy()
+        if len(shape_rects) > 1:
+            # OCR에는 모양 안쪽만 보낸다(사각형 합집합 밖은 흰색).
+            inside = _shape_mask(shape_rects, rect)
+            crop_img[inside == 0] = 255
         crops.append({
             "region_id": 0,
             "anchor_ids": anchor_ids,
             "source_rect": rect,
             "erase_rect": rect,
-            "crop": image[y1:y2, x1:x2].copy(),
+            **({"shape_rects": shape_rects} if len(shape_rects) > 1 else {}),
+            "crop": crop_img,
             "type": "unboxed",
             "sort_rect": rect,
             "split_order": 0,
@@ -692,6 +722,11 @@ def _apply_manual_ubox_lama(
             return False
         x, y, w, h = clipped
 
+    if item.get("shape_rects"):
+        # 여러 사각형으로 그린 모양: 합집합 밖(사각형들의 빈 모서리)의 글자는 지우지 않는다.
+        text_mask = np.where((text_mask > 0) & (_shape_mask(item["shape_rects"], [x, y, w, h]) > 0), 255, 0).astype(np.uint8)
+        if text_mask.max() == 0:
+            return False
     safe_text_mask = text_mask
     if protected_mask is not None:
         roi_protected = protected_mask[y:y + h, x:x + w]
@@ -4038,6 +4073,8 @@ def _build_output_regions(
         if item["type"] == "unboxed":
             region_data["erase_rect"] = item["erase_rect"]
             region_data["unboxed_rect"] = item["source_rect"]
+            if item.get("shape_rects"):
+                region_data["unboxed_rects"] = item["shape_rects"]
             region_data["consolidated_text_group"] = item.get("consolidated_text_group")
             region_data["inpaint_skipped"] = item.get("inpaint_skipped", False)
             if item.get("inpaint_engine_used"):

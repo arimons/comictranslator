@@ -1790,3 +1790,29 @@ def test_text_based_groups_continuing_in_same_column_are_one_region():
     clusters = cluster_adjacent_text_groups([upper, lower, overlap, far])
     ids = sorted(sorted(t for t, _ in c) for c in clusters)
     assert ids == [[1, 2, 3], [4]]
+
+
+def test_multi_rect_text_box_erases_only_inside_union_shape():
+    """여러 사각형으로 이어 그린 텍스트 박스(T자): 합집합 안 글자만 지우고, 바깥 사각형의 빈 모서리 글자는 남긴다."""
+    from pipeline.dialogue_extractor import _apply_manual_ubox_lama, _manual_unboxed_crops
+
+    image = np.full((200, 200, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "TOP", (40, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2)    # T의 가로 막대 안
+    cv2.putText(image, "I", (92, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2)     # T의 세로 막대 안
+    cv2.putText(image, "X", (20, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2)     # 바깥 사각형의 빈 모서리
+    item = {"id": "manual_ubox_1", "type": "unboxed", "source_method": "manual_ubox_guide",
+            "unboxed_rects": [[10, 10, 180, 45], [75, 55, 50, 120]], "unboxed_rect": [10, 10, 180, 165],
+            "inpaint_engine": "telea"}
+    crops = _manual_unboxed_crops(image, [item], [], 200, 200)
+    assert len(crops) == 1
+    crop = crops[0]
+    assert crop["source_rect"] == [10, 10, 180, 165]
+    assert crop["shape_rects"] == item["unboxed_rects"]
+    # OCR crop에서 모양 밖 모서리(X)는 흰색으로 가린다
+    assert int(crop["crop"][150 - 10 - 8:150 - 10, 20 - 10:40 - 10].min()) == 255
+
+    masked = image.copy()
+    assert _apply_manual_ubox_lama(image, masked, crop, {})
+    assert int(masked[25:42, 40:100].min()) > 150      # TOP 지움
+    assert int(masked[100:122, 90:110].min()) > 150    # I 지움
+    assert int(masked[132:152, 18:42].min()) < 80      # X는 그대로
