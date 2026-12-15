@@ -1592,6 +1592,7 @@ export default function App() {
       }
       // 찍던 다각형이 있으면 그것만 먼저 취소한다(선택은 유지)
       if (editorCanvasRef.current?.cancelMaskPolygon()) return true;
+      if (editorCanvasRef.current?.clearSplitSelection()) return true;
       if (selectedTg != null || selectedGuidanceRegionId != null) {
         setSelectedTg(null); setSelectedGuidanceRegionId(null);
         setStatus("선택 해제");

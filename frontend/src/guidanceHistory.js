@@ -45,6 +45,10 @@ export function guidanceHistoryItems(guidance, guidanceRegions) {
   (guidance.suppressed_regions || []).forEach((item, index) => {
     items.push({ key: `region-off-${index}`, kind: "suppressed_regions", index, label: `R${item.display_region_id || item.region_id || item.source_region_id || "?"} 제외 기록`, detail: "자동 처리 대상에서 제외" });
   });
+  (guidance.split_merges || []).forEach((item, index) => {
+    const ids = (item.display_region_ids || []).map((id) => `R${id}`).join("·") || "?";
+    items.push({ key: `split-merge-${index}`, kind: "split_merges", index, label: `${ids} 분할 합치기`, detail: "자동 분할을 지우고 한 영역으로 처리" });
+  });
   (guidance.inpaint_engine_overrides || []).forEach((item, index) => {
     items.push({ key: `engine-${index}`, kind: "inpaint_engine_overrides", index, label: `R${item.display_region_id || "?"} ${ENGINE_NAMES[item.engine] || item.engine} 고정`, detail: `지우기 엔진을 ${ENGINE_NAMES[item.engine] || item.engine}로 고정` });
   });

@@ -2426,6 +2426,7 @@ def guidance_has_edits(guidance: dict[str, Any]) -> bool:
         "suppressed_regions",
         "inpaint_engine_overrides",
         "custom_masks",
+        "split_merges",
     )
     return any(bool(guidance.get(key)) for key in keys)
 
@@ -2444,7 +2445,8 @@ def guidance_allows_unboxed_mask_reuse(previous: dict[str, Any], current: dict[s
     for key in stable_keys:
         if previous.get(key, []) != current.get(key, []):
             return False
-    additive_keys = ("manual_regions", "manual_seed_points", "virtual_walls", "split_guides")
+    # 분할 합치기(split_merges)는 말풍선 흰칠 범위만 넓히고 텍스트 기반 지우기에는 영향이 없어 덧붙임으로 본다.
+    additive_keys = ("manual_regions", "manual_seed_points", "virtual_walls", "split_guides", "split_merges")
     for key in additive_keys:
         old_items = _canonical_guidance_items(previous.get(key, []))
         new_items = _canonical_guidance_items(current.get(key, []))
@@ -2502,6 +2504,7 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
         manual_virtual_walls=guidance.get("virtual_walls", []),
         manual_split_guides=guidance.get("split_guides", []),
         suppressed_regions=guidance.get("suppressed_regions", []),
+        split_merges=guidance.get("split_merges", []),
         inpaint_engine_overrides=guidance.get("inpaint_engine_overrides", []),
         custom_masks=guidance.get("custom_masks", []),
         base_masked_path=record["masked_jpg"] if can_reuse_unboxed_mask else None,

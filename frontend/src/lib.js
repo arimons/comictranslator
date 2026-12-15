@@ -185,6 +185,7 @@ export function defaultGuidance(image) {
     suppressed_regions: image?.guidance?.suppressed_regions || [],
     inpaint_engine_overrides: image?.guidance?.inpaint_engine_overrides || [],
     custom_masks: image?.guidance?.custom_masks || [],
+    split_merges: image?.guidance?.split_merges || [],
   };
 }
 

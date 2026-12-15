@@ -113,6 +113,14 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   const [maskPolygon, setMaskPolygon] = useState(null);
   const maskPolygonRef = useRef(null);
   maskPolygonRef.current = maskPolygon;
+  // 고른 자동 분할선(주황). D·Delete로 "분할 합치기" 기록을 남긴다. { key, parent_rect, anchor_ids, region_ids }
+  const [selectedSplit, setSelectedSplit] = useState(null);
+  const selectedSplitRef = useRef(null);
+  selectedSplitRef.current = selectedSplit;
+  function selectSplit(next) {
+    selectedSplitRef.current = next;
+    setSelectedSplit(next);
+  }
   // 주변 채우기 도장 모드(maskSink가 있을 때만): Alt+클릭으로 지정한 원본 자리(source)와, 지정 뒤 첫 칠에서 정한
   // 칠한 자리 → 원본 자리 거리(offset). 포토샵 도장의 "정렬" 방식처럼 offset은 다시 지정할 때까지 유지한다.
   const [cloneSource, setCloneSource] = useState(null);
@@ -183,7 +191,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }, [image?.id, guidance]);
 
   // 페이지가 바뀌면 찍던 다각형과 도장 원본을 버린다.
-  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); updateCloneSource(null); }, [image?.id]);
+  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); updateCloneSource(null); selectSplit(null); }, [image?.id]);
   // 주변 채우기 모드를 끄면 도장 원본도 푼다.
   useEffect(() => { if (!maskSink) updateCloneSource(null); }, [Boolean(maskSink)]);
 
@@ -322,6 +330,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   function chooseTg(id) {
+    if (selectedSplitRef.current) selectSplit(null);
     selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
     selectedTgRef.current = id; setSelectedTg(id);
     if (id != null) setStatus(`TG${id} 선택`);
@@ -339,6 +348,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   function chooseRegion(region) {
+    if (selectedSplitRef.current) selectSplit(null);
     selectedTgRef.current = null; setSelectedTg(null);
     selectedRegionRef.current = region ? regionId(region) : null;
     selectRegionCallbackRef.current(selectedRegionRef.current);
@@ -530,8 +540,27 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   // D와 Delete는 선택한 TG/R에 적용하며 선택이 없으면 D는 아무것도 지우지 않는다.
+  // 고른 분할선을 지운다: 나뉜 조각을 다시 한 영역으로 합치는 기록을 남기고 바로 적용한다(영역 삭제와 같은 흐름).
+  function mergeSelectedSplit() {
+    const split = selectedSplitRef.current;
+    if (!split) return false;
+    const before = guidanceRef.current || defaultGuidance(null);
+    const label = `${split.region_ids.map((id) => `R${id}`).join("·")} 분할 합치기`;
+    const next = { ...before, split_merges: [...(before.split_merges || []), {
+      id: `split_merge_${Date.now()}`,
+      parent_rect: split.parent_rect,
+      anchor_ids: split.anchor_ids,
+      display_region_ids: split.region_ids,
+    }] };
+    selectSplit(null);
+    setGuidanceWithRightClickUndo(next, label);
+    onRegionDeletedRef.current?.(before);
+    return true;
+  }
+
   function excludeSelection() {
     if (imageRef.current?.processing_excluded) return false;
+    if (selectedSplitRef.current) return mergeSelectedSplit();
     if (selectedRegionRef.current != null) {
       const region = imageRegions(imageRef.current).find(r => regionId(r) === Number(selectedRegionRef.current));
       return region ? suppressRegion(region) : false;
@@ -544,7 +573,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   // Delete/Backspace: 선택한 TG/R을 제외하고, 없으면 포인터 아래 항목을 지운다.
   function deleteSelection() {
     if (imageRef.current?.processing_excluded) return false;
-    if (selectedRegionRef.current != null || selectedTgRef.current != null) return excludeSelection();
+    if (selectedRegionRef.current != null || selectedTgRef.current != null || selectedSplitRef.current) return excludeSelection();
     const stage = stageRef.current;
     if (!stage || !pointerInsideRef.current || !stage.getPointerPosition()) {
       setStatus("삭제할 선택 없음 (TG를 선택하거나 지울 항목 위에 포인터를 두세요)");
@@ -588,6 +617,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     closeMaskPolygon,
     cancelMaskPolygon,
     hasMaskPolygon: () => Boolean(maskPolygonRef.current),
+    clearSplitSelection: () => { if (!selectedSplitRef.current) return false; selectSplit(null); setStatus("분할선 선택 해제"); return true; },
     clearCloneSource: () => { if (!cloneSourceRef.current) return false; updateCloneSource(null); return true; },
     regionScreenRect: region => {
       const rect = regionDisplayRect(region);
@@ -995,6 +1025,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         }
       });
       // 분할선: 나뉜 형제 영역이 같은 선을 가지므로 한 번만 그린다. 윤곽 위에 올라오도록 영역을 다 그린 뒤 긋는다.
+      // 선을 누르면 고르고, D·Delete로 그 분할을 지운다(조각을 다시 합침).
       const drawnSplits = new Set();
       visibleRegions.forEach((region) => {
         const line = region.split_line;
@@ -1004,9 +1035,31 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const key = [a, b].map((pt) => pt.map(Math.round).join(",")).sort().join("|");
         if (drawnSplits.has(key)) return;
         drawnSplits.add(key);
+        const parentRect = region.split_parent_rect;
+        const siblings = parentRect
+          ? visibleRegions.filter((item) => JSON.stringify(item.split_parent_rect) === JSON.stringify(parentRect))
+          : [region];
+        const chosen = selectedSplitRef.current?.key === key;
         const points = [...toStagePoint(a), ...toStagePoint(b)];
-        overlay.add(new Konva.Line({ points, stroke: "#ffffff", strokeWidth: 5.5, opacity: .8, lineCap: "round", listening: false }));
-        overlay.add(new Konva.Line({ points, stroke: SPLIT_LINE_COLOR, strokeWidth: 3, opacity: staleRef.current ? .6 : 1, lineCap: "round", listening: false }));
+        overlay.add(new Konva.Line({ points, stroke: "#ffffff", strokeWidth: chosen ? 8 : 5.5, opacity: .8, lineCap: "round", listening: false }));
+        const hit = new Konva.Line({ points, stroke: chosen ? "#111827" : SPLIT_LINE_COLOR, strokeWidth: chosen ? 4.5 : 3, dash: chosen ? [8, 4] : undefined,
+          opacity: staleRef.current ? .6 : 1, lineCap: "round", listening: Boolean(parentRect), hitStrokeWidth: 14 });
+        if (parentRect) {
+          hit.on("click tap", (evt) => {
+            if (toolRef.current !== "select") return;
+            evt.cancelBubble = true;
+            skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0);
+            selectedTgRef.current = null; setSelectedTg(null);
+            selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
+            const regionIds = siblings.map((item) => regionId(item)).sort((x, y) => x - y);
+            selectSplit({ key, parent_rect: parentRect, region_ids: regionIds,
+              anchor_ids: [...new Set(siblings.flatMap((item) => (item.anchor_ids || []).map(Number)))].sort((x, y) => x - y) });
+            setStatus(`${regionIds.map((id) => `R${id}`).join("·")} 분할선 선택 · D 또는 Delete로 분할을 지우고 한 영역으로 합칩니다`);
+          });
+          hit.on("mouseenter", () => { stage.container().style.cursor = "pointer"; });
+          hit.on("mouseleave", () => { vpRef.current.refreshCursor(); });
+        }
+        overlay.add(hit);
       });
     }
 
@@ -1494,7 +1547,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
   useEffect(() => {
     redraw();
-  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource]);
+  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit]);
 
   const menuAction = action => { setContextMenu(null); action(); };
   const automaticRegion = contextMenu?.region;

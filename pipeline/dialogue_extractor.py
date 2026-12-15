@@ -1712,6 +1712,7 @@ def _split_region_variants(
     groups_by_id: Dict[int, Dict[str, Any]],
     split_guides: List[Dict[str, Any]],
     image_shape: Tuple[int, int] | None = None,
+    split_merges: List[Dict[str, Any]] | None = None,
 ) -> List[Dict[str, Any]]:
     if not region.get("is_valid"):
         return [region]
@@ -1786,7 +1787,8 @@ def _split_region_variants(
             split_source = "manual_split_rect_fallback"
             break
 
-    if split_result is None and mask is not None and region.get("method") == "manual_bubble_seed_rescue":
+    # B 시작점 영역의 자동 분할도 사용자가 합치기로 지웠으면 하지 않는다(그은 분할선은 그대로 따른다).
+    if split_result is None and mask is not None and region.get("method") == "manual_bubble_seed_rescue" and not _split_merge_matches(parent_rect, split_merges):
         if len(anchor_ids) >= 2:
             split_result = split_mask_by_inflection_line(mask, anchor_ids, anchor_centers, anchor_rects=anchor_rects)
             split_source = "manual_seed_auto_inflection_split" if split_result is not None else None
@@ -1829,17 +1831,91 @@ def _split_region_variants(
     return variants or [region]
 
 
+# 사용자가 "이 분할 합치기"로 지운 자동 분할. 기록의 parent_rect(나뉘기 전 말풍선)와 이만큼 겹치면 같은 말풍선으로 본다.
+SPLIT_MERGE_MIN_IOU = 0.8
+
+
+def _rect_iou(a: List[int] | None, b: List[int] | None) -> float:
+    if not a or not b:
+        return 0.0
+    ax, ay, aw, ah = _as_rect(a)
+    bx, by, bw, bh = _as_rect(b)
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _split_merge_matches(rect: List[int] | None, split_merges: List[Dict[str, Any]] | None) -> bool:
+    return any(_rect_iou(rect, item.get("parent_rect")) >= SPLIT_MERGE_MIN_IOU for item in split_merges or [] if isinstance(item, dict))
+
+
+def _merge_split_siblings(
+    regions: List[Dict[str, Any]],
+    split_merges: List[Dict[str, Any]] | None,
+    image_shape: Tuple[int, int],
+) -> List[Dict[str, Any]]:
+    """자동 분할을 사용자가 지운 말풍선은 분할 조각(같은 split_parent_rect)을 다시 하나로 합친다.
+
+    자동 검출은 수동 가이드와 무관하게 캐시되므로, 분할을 막지 않고 검출 뒤에 조각 마스크를 합친다.
+    """
+    if not split_merges:
+        return regions
+    groups: Dict[Tuple[int, ...], List[Dict[str, Any]]] = {}
+    for region in regions:
+        parent = region.get("split_parent_rect")
+        if region.get("is_valid") and parent and _split_merge_matches(parent, split_merges):
+            groups.setdefault(tuple(_as_rect(parent)), []).append(region)
+    if not groups:
+        return regions
+    merged_ids = {id(region) for members in groups.values() for region in members if len(members) > 1}
+    output: List[Dict[str, Any]] = []
+    done: set[Tuple[int, ...]] = set()
+    for region in regions:
+        if id(region) not in merged_ids:
+            output.append(region)
+            continue
+        key = tuple(_as_rect(region["split_parent_rect"]))
+        if key in done:
+            continue
+        done.add(key)
+        members = sorted(groups[key], key=lambda item: int(item.get("split_order", 0)))
+        mask = np.zeros(image_shape, dtype=np.uint8)
+        for member in members:
+            part = member.get("mask") if isinstance(member.get("mask"), np.ndarray) else _polygon_to_mask(member.get("polygon"), tuple(image_shape))
+            if part is not None:
+                mask[part > 0] = 255
+        # 조각 사이 분할선 자리(몇 px 틈)를 메운다.
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        rect = _mask_bounding_rect(mask) or list(key)
+        merged = {k: v for k, v in members[0].items() if k not in {
+            "split_parent_rect", "split_order", "split_line", "split_parent_mask", "split_parent_anchor_ids",
+            "ocr_rect", "ocr_text_rects", "polygon", "sheet_rect", "is_orphan_split",
+        }}
+        merged.update({
+            "anchor_ids": sorted({int(aid) for member in members for aid in member.get("anchor_ids", [])}),
+            "bubble_rect": rect,
+            "mask": mask,
+            "polygon": _mask_polygon(mask),
+            "quality_flags": list(dict.fromkeys([*members[0].get("quality_flags", []), "manual_split_merged"])),
+        })
+        output.append(merged)
+    return output
+
+
 def _split_manual_seed_regions(
     regions: List[Dict[str, Any]],
     groups: List[Dict[str, Any]],
     split_guides: List[Dict[str, Any]],
     image_shape: Tuple[int, int] | None = None,
+    split_merges: List[Dict[str, Any]] | None = None,
 ) -> List[Dict[str, Any]]:
     groups_by_id = {_tg_id(group, idx): group for idx, group in enumerate(groups, start=1)}
     output: List[Dict[str, Any]] = []
     for region in regions:
         should_try = region.get("method") == "manual_bubble_seed_rescue" or split_guides
-        output.extend(_split_region_variants(region, groups_by_id, split_guides, image_shape=image_shape) if should_try else [region])
+        output.extend(_split_region_variants(region, groups_by_id, split_guides, image_shape=image_shape, split_merges=split_merges) if should_try else [region])
     return output
 
 
@@ -3364,12 +3440,14 @@ def _detect_and_apply_guides(
     manual_split_guides: List[Dict[str, Any]] | None,
     suppressed_regions: List[Dict[str, Any]] | None,
     manual_guidance_report: Dict[str, Any],
+    split_merges: List[Dict[str, Any]] | None = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], set[int], Dict[int, Dict[str, Any]]]:
     """Bubble 검출: 자동 영역 검출(캐시) 결과에 수동 영역·seed·Edge 가이드·분리선·제외를 반영해 (sheet, regions, 제외 TG id, 앵커별 원본 region)을 돌려준다."""
     # ── 1. Bubble Detection ──
     # image/gray를 미리 읽었으므로 build_ocr_region_sheet에 넘겨 재독 방지
     sheet = _detect_regions_cached(image_path, clusters_json, image, gray, output_vis_path)
-    regions = sheet["regions"]
+    regions = _merge_split_siblings(sheet["regions"], split_merges, image.shape[:2])
+    sheet["regions"] = regions  # 아래 extend가 예전처럼 sheet 목록에도 들어가게 같은 목록을 쓴다
     regions.extend(_manual_bubble_regions(manual_regions or [], groups))
     regions.extend(_manual_seed_bubble_regions(image, groups, manual_seed_points or [], manual_virtual_walls or []))
     regions.extend(_manual_edge_barrier_regions(
@@ -3382,7 +3460,7 @@ def _detect_and_apply_guides(
     _invalidate_regions_replaced_by_manual_overrides(regions, manual_regions or [], manual_virtual_walls or [])
     _invalidate_suppressed_regions(regions, suppressed_regions or [])
     suppressed_tg_ids = _suppressed_text_group_ids(groups, regions, suppressed_regions or [])
-    regions = _split_manual_seed_regions(regions, groups, manual_split_guides or [], image_shape=image.shape[:2])
+    regions = _split_manual_seed_regions(regions, groups, manual_split_guides or [], image_shape=image.shape[:2], split_merges=split_merges)
     # 분리된 R 직접 제외도 부모 전체가 아닌 해당 자식에만 반영한다.
     _invalidate_suppressed_regions(regions, [item for item in suppressed_regions or [] if item.get("target_key")])
     suppressed_tg_ids.update(_suppressed_text_group_ids(groups, regions, suppressed_regions or []))
@@ -4082,6 +4160,7 @@ def build_dialogue_sheet(
     manual_virtual_walls: List[Dict[str, Any]] | None = None,
     manual_split_guides: List[Dict[str, Any]] | None = None,
     suppressed_regions: List[Dict[str, Any]] | None = None,
+    split_merges: List[Dict[str, Any]] | None = None,
     pad: int = 60,
     lane_pad: int = 20,
     dark_threshold: int = 214,
@@ -4133,7 +4212,7 @@ def build_dialogue_sheet(
     sheet, regions, suppressed_tg_ids, source_meta_by_anchor = _detect_and_apply_guides(
         image_path, clusters_json, image, gray, output_vis_path, groups,
         manual_regions, manual_seed_points, manual_virtual_walls, manual_split_guides,
-        suppressed_regions, manual_guidance_report,
+        suppressed_regions, manual_guidance_report, split_merges,
     )
 
     (

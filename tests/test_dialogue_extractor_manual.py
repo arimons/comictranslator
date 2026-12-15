@@ -1750,3 +1750,26 @@ def test_tone_engine_fills_text_on_regular_halftone_and_skips_irregular():
 
     noise = np.random.default_rng(2).integers(0, 255, size=(200, 200, 3), dtype=np.uint8)
     assert _tone_fill_roi(noise, mask) is None
+
+
+def test_split_merge_rejoins_auto_split_siblings():
+    """사용자가 지운 자동 분할: 같은 split_parent_rect 조각을 한 영역으로 합치고 다른 영역은 그대로 둔다."""
+    from pipeline.dialogue_extractor import _merge_split_siblings
+
+    left = {"is_valid": True, "method": "flood", "anchor_ids": [2], "bubble_rect": [10, 10, 40, 80],
+            "polygon": [[10, 10], [49, 10], [49, 89], [10, 89]], "split_parent_rect": [10, 10, 82, 80], "split_order": 0,
+            "split_line": [[50, 10], [50, 90]], "quality_flags": []}
+    right = {**left, "anchor_ids": [3], "bubble_rect": [52, 10, 40, 80],
+             "polygon": [[52, 10], [91, 10], [91, 89], [52, 89]], "split_order": 1}
+    other = {"is_valid": True, "method": "flood", "anchor_ids": [5], "bubble_rect": [120, 10, 30, 30], "polygon": [[120, 10], [149, 10], [149, 39], [120, 39]]}
+    regions = [left, right, other]
+    assert _merge_split_siblings(regions, [], (120, 160)) is regions
+
+    out = _merge_split_siblings(regions, [{"parent_rect": [10, 10, 82, 80]}], (120, 160))
+    assert len(out) == 2
+    merged = out[0]
+    assert merged["anchor_ids"] == [2, 3]
+    assert "split_parent_rect" not in merged and "split_line" not in merged
+    assert merged["mask"][50, 50] == 255  # 분할선 자리 틈도 메운다
+    assert "manual_split_merged" in merged["quality_flags"]
+    assert out[1] is other
