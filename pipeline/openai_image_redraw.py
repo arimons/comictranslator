@@ -193,12 +193,13 @@ def redraw_image_with_openai(
     log_callback: LogCallback | None = None,
 ) -> bool:
     """이미지 편집 모델로 원본 페이지의 일본어 텍스트를 한국어 이미지로 재생성한다.
-    model_name이 gemini-*이면 Gemini 이미지 모델로 보낸다."""
-    use_gemini = gemini_image.is_gemini_model(model_name)
-    api_key = os.getenv("GEMINI_API_KEY" if use_gemini else "OPENAI_API_KEY")
-    if not api_key:
-        _emit(f"❌ {'GEMINI_API_KEY' if use_gemini else 'OPENAI_API_KEY'} 환경변수가 필요합니다", log_callback)
+    model_name이 gemini-*(AI Studio)나 vertex:gemini-*(Vertex)이면 Gemini 이미지 모델로 보낸다."""
+    use_gemini = gemini_image.uses_gemini_image(model_name)
+    key_env = ("VERTEX_API_KEY" if gemini_image.is_vertex_image_model(model_name) else "GEMINI_API_KEY") if use_gemini else "OPENAI_API_KEY"
+    if not os.getenv(key_env):
+        _emit(f"❌ {key_env} 환경변수가 필요합니다", log_callback)
         return False
+    api_key = os.getenv(key_env)
 
     image_path = Path(image_path)
     output_path = Path(output_path)

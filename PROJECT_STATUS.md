@@ -128,6 +128,15 @@
 - 단축키 변경: `Delete`/`Backspace` = 박스 삭제(자유 박스는 키 삭제, 번역 박스는 원본으로 되돌림·다시 누르면 되살림). 예전 Delete의 "위치·크기·회전 수동값 초기화"는 `Shift+Delete`(`overlay.resetLayout`)로 옮겼다. 매뉴얼 단축키 표도 고쳤다.
 - 확인: 파이썬 테스트 859개 통과(`test_docs_sync`의 문서 시각 검사 1건은 이 변경 전부터 실패), 프런트 테스트 13개 통과. 샌드박스 프로젝트를 `/tmp` 데이터 홈에 복사해 별도 포트 서버+헤드리스 브라우저로 T → 드래그 → 입력 → 렌더, Del로 자유 박스 삭제(파일에서도 사라짐), 번역 박스 Del 삭제/되살림을 확인했다.
 
+## 2026-12-21 통번역 재생성 기본 모델을 Vertex Nano Banana 3로 (커밋 완료, 번들은 미커밋)
+
+- 사용자 결정: 통번역 재생성은 당장 Vertex 경로(`vertex:gemini-nano-banana-3`), 3개월 체험 크레딧이 끝나면 AI Studio(`gemini-nano-banana-3`)로 바꾼다. 바꿀 때는 `pipeline/gemini_image.py`의 `TRANSLATE_IMAGE_MODEL` 한 줄만 고친다.
+- 변경: `gemini_image`에 Vertex generate_content 분기(`_edit_image_vertex`, 재시도 없음·300초 제한), `uses_gemini_image`/`is_vertex_image_model`. 통번역 재생성은 모델 이름으로 키를 고른다(VERTEX_API_KEY/GEMINI_API_KEY/OPENAI_API_KEY). `/api/ocr-models`가 `image_models.translate`를 주고 프런트 내보내기 설정이 그 값을 기본으로 쓴다. `GEMINI_IMAGE_MODEL`도 3으로 올림(AI Studio 키 403이라 실제 호출은 미확인).
+- AI 글자 지우기는 바꾸지 않았다(`image_model_for` 그대로, Vertex 세션은 Sunburst). 사용자가 비교 뒤 정하기로 함. 실측: Sunburst medium AI 지우기 1,460건 중앙값 0.5-1.2MP $0.017, 1.2-2.5MP $0.026, 2.5MP 이상 $0.030.
+- 확인: 이미지 테스트 19개, 전체 880개 통과(실패 2: `test_docs_sync` 문서 최신성은 기존 상태, `test_glyph_fallback`은 작업 폴더의 다른 미커밋 변경(Fonts·render_text_overlay) 쪽으로 보이나 미확인). 프런트 테스트 18개 통과. 실제 경로로 7권 2쪽 재생성 성공(30.6초, 약 $0.073).
+- 주의: 앱 통번역 프롬프트에는 용어집이 안 들어가서 고유명사가 흔들린다(7권 2쪽: 「환생한」, 「토야」, 「아오바」). 표지 시험처럼 고정하려면 내보내기의 프롬프트 가이드에 용어를 적거나 용어집을 프롬프트에 넣는 작업이 필요하다.
+- 작업 폴더에 다른 작업의 미커밋 변경이 많아(App.jsx, render_text_overlay 등) 번들(`web/app.bundle.js`)은 다시 빌드만 하고 커밋하지 않았다. 그 작업을 커밋할 때 번들을 다시 빌드하면 이번 변경도 함께 들어간다.
+
 ## 2026-12-21 Nano Banana 3(Vertex) 표지 번역 시험 (앱 코드 변경 없음)
 
 - 확인: Vertex 키(`VERTEX_API_KEY`, `genai.Client(vertexai=True)`)로 `gemini-nano-banana-3` 호출이 된다. 응답 `model_version`이 14건 모두 `gemini-nano-banana-3`이고, 없는 모델 이름은 404가 나서 다른 모델로 대체되지 않는다. 호스트는 aiplatform.googleapis.com, 이 프로젝트는 asia-northeast1로 처리된다. 동시 4건은 429가 나서 1건씩 보냈다.

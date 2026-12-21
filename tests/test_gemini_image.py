@@ -140,3 +140,61 @@ def test_default_client_requires_pinned_sdk_internals(monkeypatch):
     monkeypatch.setattr(genai, "Client", lambda api_key: SimpleNamespace())
     with pytest.raises(gi.GeminiImageError, match="고정 버전"):
         gi._client(None)
+
+
+class FakeVertexModels:
+    """Vertex generate_content 대역. 요청 이미지를 두 배로 키운 회색 PNG와 usage_metadata를 돌려준다."""
+
+    def __init__(self):
+        self.calls = []
+
+    def generate_content(self, *, model, contents, config):
+        self.calls.append({"model": model, "contents": contents, "config": config})
+        arr = cv2.imdecode(np.frombuffer(contents[0].inline_data.data, np.uint8), cv2.IMREAD_COLOR)
+        h, w = arr.shape[:2]
+        ok, buf = cv2.imencode(".png", np.full((h * 2, w * 2, 3), 128, np.uint8))
+        part = types.SimpleNamespace(inline_data=types.SimpleNamespace(data=buf.tobytes()), text=None)
+        usage = types.SimpleNamespace(
+            prompt_token_count=1400, candidates_token_count=1680, thoughts_token_count=2000,
+            candidates_tokens_details=[types.SimpleNamespace(modality="IMAGE", token_count=1680)],
+        )
+        return types.SimpleNamespace(
+            candidates=[types.SimpleNamespace(content=types.SimpleNamespace(parts=[part]))],
+            usage_metadata=usage, model_version="gemini-nano-banana-3",
+        )
+
+
+def test_vertex_image_model_routes_to_generate_content(tmp_path):
+    page = np.full((1920, 1350, 3), 255, np.uint8)
+    models = FakeVertexModels()
+
+    result, meta = gi.edit_image(page, "번역해", tmp_path, model=gi.VERTEX_IMAGE_MODEL, quality="medium",
+                                 client=types.SimpleNamespace(models=models))
+
+    call = models.calls[0]
+    assert call["model"] == "gemini-nano-banana-3"  # vertex: 접두사를 떼고 보낸다
+    assert call["contents"][1] == "번역해"
+    assert call["config"].image_config.aspect_ratio == "2:3"
+    assert call["config"].image_config.image_size == "2K"
+    assert result.shape == page.shape
+    assert meta["model_version"] == "gemini-nano-banana-3"
+    assert meta["image_tokens"] == 1680
+    # 이미지 1680 × $30/M + 입력 1400 × $1.5/M + 생각 2000 × $7.5/M
+    assert meta["estimated_cost_usd"] == round(1680 * 30e-6 + 1400 * 1.5e-6 + 2000 * 7.5e-6, 4)
+
+
+def test_vertex_image_model_does_not_change_ai_erase_routing():
+    # AI 글자 지우기는 OCR 모델 제공자를 따르므로 vertex: 세션은 그대로 OpenAI 이미지 모델이다
+    assert gi.image_model_for("vertex:gemini-3.8-flash", "gpt-image-2.5-sunburst") == "gpt-image-2.5-sunburst"
+    assert gi.uses_gemini_image(gi.TRANSLATE_IMAGE_MODEL)
+    assert not gi.is_gemini_model(gi.VERTEX_IMAGE_MODEL)
+
+
+def test_redraw_needs_vertex_key_for_vertex_model(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERTEX_API_KEY", raising=False)
+    src = tmp_path / "p.jpg"
+    cv2.imwrite(str(src), np.full((100, 70, 3), 255, np.uint8))
+    logs = []
+    ok = redraw.redraw_image_with_openai(src, tmp_path / "out.jpg", model_name=gi.VERTEX_IMAGE_MODEL, log_callback=logs.append)
+    assert not ok
+    assert any("VERTEX_API_KEY" in line for line in logs)

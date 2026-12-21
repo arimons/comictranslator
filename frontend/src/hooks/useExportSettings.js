@@ -16,10 +16,11 @@ export default function useExportSettings({ ocrProvider, effectiveOcrModel, imag
   const [exportGenerateIds, setExportGenerateIds] = useState([]);
   const [exportFocusedId, setExportFocusedId] = useState("");
 
-  // OCR·번역 제공자를 바꾸면 통번역 재생성 모델도 같은 제공자로 맞춘다(입력란에서 직접 고칠 수는 있다)
+  // 통번역 재생성 모델은 서버가 정한 기본값(image_models.translate, 지금은 Vertex Nano Banana 3)을 쓴다.
+  // 서버가 주지 않으면 예전처럼 OCR·번역 제공자를 따른다(입력란에서 직접 고칠 수는 있다).
   useEffect(() => {
     const gemini = ocrProvider === "gemini";
-    setExportImageModel((gemini ? imageModels.gemini : imageModels.openai) || "gpt-image-2.5-sunburst");
+    setExportImageModel(imageModels.translate || (gemini ? imageModels.gemini : imageModels.openai) || "gpt-image-2.5-sunburst");
     setExportTextModel(gemini ? effectiveOcrModel : "gpt-6.1-terra");
   }, [ocrProvider, effectiveOcrModel, imageModels]);
 

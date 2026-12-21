@@ -62,6 +62,8 @@ OpenAI 모델 전환(2026-10-20): 편집기 내보내기의 별도 API 생성 �
 
 Gemini 분기(2026-10-21): Step 4 OCR·번역 모델로 Gemini를 고르면 내보내기 입력란이 이미지 모델 `gemini-nano-banana-2.1`, 가이드 모델은 고른 Gemini 모델로 바뀐다. 영역 분석 탭 AI 글자 지우기도 같은 기준으로 모델을 고른다(`pipeline/gemini_image.py`). 기본 품질은 통번역은 두 모델 모두 medium, 글자 지우기는 gpt-image medium·Gemini low(1K)다. 화면의 비용은 응답 토큰으로 계산한 추정치이고, Gemini는 종류별 출력 내역의 이미지 몫만 이미지 단가로 센다.
 
+Nano Banana 3 전환(2026-12-21): 통번역 재생성의 기본 이미지 모델은 OCR·번역 제공자와 상관없이 서버가 `/api/ocr-models`의 `image_models.translate`로 알려 주는 값입니다. 지금은 Vertex 키로 보내는 `vertex:gemini-nano-banana-3`이고(`pipeline/gemini_image.py`의 `TRANSLATE_IMAGE_MODEL`), Vertex 체험 크레딧이 끝나면 AI Studio 경로 `gemini-nano-banana-3`으로 이 값만 바꾸면 됩니다. 표지 14장 시험에서 한국어 글자 환각이 없어 Sunburst 대신 기본값으로 정했습니다. AI 글자 지우기는 바꾸지 않았습니다. 지우기는 글자를 그리지 않아 환각 차이가 없고, 실측상 Sunburst medium 크롭이 건당 약 $0.017-0.03으로 Nano Banana 3(1K 최소 약 $0.034 + 생각 토큰)보다 쌉니다. 그래서 지우기는 지금처럼 OCR·번역 제공자 기준(`image_model_for`)을 따르고, Vertex 세션은 Sunburst로 갑니다. Gemini 이미지 기본 모델 이름도 `gemini-nano-banana-3`으로 올렸습니다(AI Studio 키는 2026-12-21 기준 403이라 이 경로는 실제 호출로 확인하지 못했습니다).
+
 수동 Region 제외로 페이지 분석 문맥이 바뀌면 기존 생성 요청의 revision도 달라질 수 있다. 처리 대상 0개와 이미지 생성 권장은 별도 상태이며, 제외만으로 이미지 생성이나 번역을 자동 실행하지 않는다.
 
 페이지 전체 처리 제외 상태는 생성 권장보다 우선한다. prepare_image_generation과 결과 등록의 문맥 검사는 제외 페이지를 거부하며, 복원 전까지 이미지 생성 후보 UI를 숨긴다. 페이지 정책은 revision에 포함돼 이전 요청을 그대로 재사용하지 않는다.
