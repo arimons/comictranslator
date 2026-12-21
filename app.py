@@ -61,7 +61,7 @@ from pipeline.openai_image_redraw import redraw_image_with_openai
 from pipeline.openai_tasks import IMAGE_MODEL
 from pipeline.pipeline_runner import DEFAULT_FONT, run_single_image, stream_subprocess
 from pipeline.render_text_overlay import apply_text_overlay
-from pipeline.work_glossary import (GlossaryStore, cv_page_text, glossary_snapshot, match_works,
+from pipeline.work_glossary import (GlossaryStore, cv_page_text, glossary_snapshot, match_works, series_for_folder,
                                     page_region_contexts, page_speakers, region_context_prompt, speaker_prompt)
 from pipeline.work_glossary import NARRATION, REGION_CONTEXT_LIMIT, character_map  # noqa: F401 (routers가 app_module로 쓴다)
 from routers import analysis as analysis_routes, final as final_routes, glossary as glossary_routes
@@ -109,8 +109,8 @@ def glossary_payload(session_id: str) -> dict:
     # 조회가 빈 프로젝트를 만들지 않도록 ensure_session을 쓰지 않는다.
     if not session_file(session_id).is_file():
         raise ValueError("프로젝트를 찾을 수 없습니다.")
+    glossary = session_glossary(session_id)  # 원본 폴더 기준 자동 연결도 여기서 일어난다
     binding = load_json(glossary_binding_path(session_id), default={})
-    glossary = session_glossary(session_id)
     # 저장된 CV만으로 후보를 계산한다(연결 후에도 '변경'에서 보여 준다). 연결은 편집기가 POST로 한다.
     session = load_json(session_file(session_id), default={})
     return {"glossary": glossary, "works": glossary_store().list_works(),
@@ -152,8 +152,58 @@ def _speaker_stash(stored: dict[str, Any], store: dict[str, Any]) -> dict[str, A
 
 
 def session_glossary(session_id: str) -> dict | None:
+    # 번역·통번역 재생성이 편집기를 열지 않은 프로젝트에서도 같은 메모를 쓰도록 여기서도 연결을 시도한다
+    try:
+        auto_bind_glossary(session_id)
+    except (OSError, ValueError):
+        pass
     binding = load_json(glossary_binding_path(session_id), default={})
     return glossary_store().read(binding["work_id"]) if binding.get("work_id") else None
+
+
+def project_source_folder(data: dict[str, Any]) -> str | None:
+    """프로젝트 원본 폴더(원본 라이브러리에 등록된 경로). 원본 참조가 없으면(브라우저 업로드) None."""
+    roots = source_library().roots()
+    for item in data.get("images", []):
+        root = roots.get((item.get("source_ref") or {}).get("root_id") or "")
+        if root and root.get("path"):
+            return root["path"]
+    return None
+
+
+def auto_bind_glossary(session_id: str, *, create: bool = True) -> dict | None:
+    """원본 폴더 기준으로 작품 메모를 서버에서 연결한다. 이미 연결했거나 '작품 없음'을 골랐으면 건드리지 않는다.
+
+    권 폴더(v01, 3권 등)에서 가져왔으면 상위 폴더가 작품이다. 그 이름이 기록된 메모가 있으면 연결하고,
+    없으면(create=True일 때, 권 폴더만) 그 이름으로 빈 메모를 만들어 연결한다. 기본 검출기(CTD)는 글자를 읽지 않아
+    CV 글자 대조로는 연결할 수 없어서 이 방법을 쓴다.
+    """
+    path = glossary_binding_path(session_id)
+    if load_json(path, default={}):
+        return None
+    data = load_json(session_file(session_id), default={})
+    found = series_for_folder(project_source_folder(data))
+    if not found:
+        return None
+    series, volume_folder = found
+    store = glossary_store()
+    wid = store.find_by_series(series)
+    if not wid:
+        if not (create and volume_folder):
+            return None
+        wid = store.create(series)  # 같은 제목 메모가 있으면 그 메모를 쓴다
+        store.add_series(wid, series)
+    binding = {"work_id": wid, "matched_by": "folder", "hits": [series[:40]]}
+    write_json(path, binding)
+    return binding
+
+
+def remember_project_series(session_id: str, wid: str) -> None:
+    """직접 연결한 메모에 이 프로젝트의 원본 폴더 기준 작품 이름을 남긴다. 다음 권부터 자동으로 연결된다."""
+    data = load_json(session_file(session_id), default={})
+    found = series_for_folder(project_source_folder(data))
+    if found:
+        glossary_store().add_series(wid, found[0])
 
 
 def session_glossary_snapshot(session_id: str) -> dict:
@@ -3149,6 +3199,8 @@ def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dic
     generated: list[str] = []
     failed: list[dict[str, str]] = []
     lock = threading.Lock()
+    # 대상이 없으면(모두 처리 제외 등) 작품 메모도 읽지 않는다
+    glossary_prompt = session_glossary_snapshot(req.session_id).get("prompt", "") if targets else ""
 
     def process_item(item: dict[str, Any]) -> tuple[str, str]:
         record = image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"))
@@ -3166,6 +3218,7 @@ def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dic
             record["final_jpg"],
             model_name=req.model or IMAGE_MODEL,
             prompt_guide=req.prompt_guide or "",
+            glossary_prompt=glossary_prompt,
             text_model_name=req.text_model or "gpt-6.1-terra",
             analyze_first=req.analyze_first,
             quality=req.quality or "medium",
@@ -3222,6 +3275,9 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
                 return
 
             emit({"type": "log", "message": f"이미지 생성 후보 {total}개 처리 시작"})
+            glossary = session_glossary_snapshot(req.session_id)
+            glossary_prompt = glossary.get("prompt", "")
+            emit({"type": "log", "message": f"작품 메모 반영: {glossary.get('title')}" if glossary_prompt else "작품 메모 없음(연결된 메모가 비어 있거나 없음)"})
             workers = max(1, min(req.max_workers, total))
             emit({"type": "log", "message": f"이미지 생성 worker {workers}개로 실행"})
 
@@ -3241,6 +3297,7 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
                     record["final_jpg"],
                     model_name=req.model or IMAGE_MODEL,
                     prompt_guide=req.prompt_guide or "",
+                    glossary_prompt=glossary_prompt,
                     text_model_name=req.text_model or "gpt-6.1-terra",
                     analyze_first=req.analyze_first,
                     quality=req.quality or "medium",

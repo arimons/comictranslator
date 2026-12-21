@@ -26,6 +26,8 @@ def build_router(app_module) -> APIRouter:
             auto = req.matched_by == "cv"
             app_module.write_json(app_module.glossary_binding_path(req.session_id), {"work_id": wid, "matched_by": "cv" if auto else "user",
                                                                "hits": [str(hit)[:40] for hit in req.hits[:12]] if auto else []})
+            # 직접(또는 CV로) 연결한 메모에 원본 폴더 기준 작품 이름을 남겨 다음 권이 자동으로 따라오게 한다
+            app_module.remember_project_series(req.session_id, wid)
             return app_module.glossary_payload(req.session_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

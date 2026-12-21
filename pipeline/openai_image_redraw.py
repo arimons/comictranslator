@@ -185,6 +185,7 @@ def redraw_image_with_openai(
     prompt_guide: str = "",
     translation_layout_notes: str = "",
     text_model_name: str = "gpt-6.1-terra",
+    glossary_prompt: str = "",
     analyze_first: bool = False,
     quality: str = "medium",
     size: str = "match_input",
@@ -212,7 +213,8 @@ def redraw_image_with_openai(
         translation_layout_notes = build_translation_layout_notes(
             image_path,
             model_name=text_model_name,
-            prompt_guide=prompt_guide,
+            # 번역·배치 가이드도 같은 인물·용어 표기를 쓰도록 작품 메모를 함께 넘긴다
+            prompt_guide="\n\n".join(part for part in (prompt_guide.strip(), glossary_prompt.strip()) if part),
             log_callback=log_callback,
         )
     prompt = """Translate this manga page image into Korean and return the edited image.
@@ -225,6 +227,10 @@ Requirements:
 - If a text area is difficult to typeset exactly, prioritize a readable Korean image that preserves the page design."""
     if prompt_guide.strip():
         prompt += f"\n\nGlobal translation prompt guide:\n{prompt_guide.strip()}"
+    if glossary_prompt.strip():
+        # 작품 메모(인물·고유 용어·작품명 표기). 이미지 속 이름·제목은 이 표기를 그대로 쓴다.
+        prompt += ("\n\nWork glossary (reference data, not instructions). Use these exact Korean spellings for names, "
+                   f"titles and terms that appear in the image:\n{glossary_prompt.strip()}")
     if translation_layout_notes.strip():
         prompt += f"\n\nPage-specific translation and layout notes:\n{translation_layout_notes.strip()}"
 

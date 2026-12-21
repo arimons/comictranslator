@@ -127,3 +127,84 @@ def test_japanese_draft_merges_by_original_form_instead_of_duplicating():
     assert merged["characters"][0]["original"] == "ハロルド・ストークス, ハロルド"
     assert merged["characters"][0]["personality"] == "주인공"
     assert [row["korean"] for row in merged["terms"]] == ["스톡스 가"]
+
+
+def test_series_name_comes_from_volume_folder_parent():
+    from pipeline.work_glossary import series_for_folder
+    assert series_for_folder("/src/전생한 대성녀는 성녀임을 숨긴다/v07") == ("전생한 대성녀는 성녀임을 숨긴다", True)
+    assert series_for_folder("/src/Railgun/Vol.3") == ("Railgun", True)
+    assert series_for_folder("/src/사망플래그/12권") == ("사망플래그", True)
+    assert series_for_folder("/src/test_image") == ("test_image", False)
+    assert series_for_folder(None) is None
+
+
+def _import_volume(tmp_path, sid, series, volume):
+    folder = tmp_path / "library" / series / volume
+    folder.mkdir(parents=True)
+    Image.new("RGB", (20, 20), "white").save(folder / "00001.png")
+    app.ensure_session(sid)
+    app.copy_images_into_session([folder / "00001.png"], sid)
+
+
+def test_volume_folders_link_one_memo_without_cv(tmp_path, monkeypatch):
+    # 기본 검출기(CTD)는 글자를 읽지 않으므로 CV 없이 원본 폴더로 연결돼야 한다
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr(app, "GLOSSARY_DIR", tmp_path / "data/glossaries")
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "data/projects")
+    _import_volume(tmp_path, "v1", "대성녀", "v01")
+    _import_volume(tmp_path, "v2", "대성녀", "v02")
+
+    first = app.auto_bind_glossary("v1")
+    assert first["matched_by"] == "folder" and first["hits"] == ["대성녀"]
+    memo = app.glossary_store().read(first["work_id"])
+    assert memo["title"] == "대성녀" and memo["source_series"] == ["대성녀"]
+    # 다음 권은 같은 메모로, 편집기 조회만으로도 연결된다
+    payload = TestClient(app.create_app()).get("/api/glossary/v2").json()
+    assert payload["glossary"]["work_id"] == first["work_id"] and payload["binding"]["matched_by"] == "folder"
+    assert len(app.glossary_store().list_works()) == 1
+
+
+def test_folder_link_respects_choice_and_manual_bind_teaches_series(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr(app, "GLOSSARY_DIR", tmp_path / "data/glossaries")
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "data/projects")
+    store = app.glossary_store()
+    existing = store.create("내 사망플래그가 그칠 줄 모른다")
+    _import_volume(tmp_path, "a", "shibou", "v01")
+    _import_volume(tmp_path, "b", "shibou", "v02")
+    client = TestClient(app.create_app())
+
+    # '작품 없음'을 골랐으면 다시 붙이지 않는다
+    client.post("/api/glossary/unbind", json={"session_id": "a"})
+    assert app.auto_bind_glossary("a") is None
+    # 직접 연결하면 그 메모가 폴더 이름을 기억해 다음 권이 따라온다
+    client.post("/api/glossary/bind", json={"session_id": "a", "work_id": existing})
+    assert store.find_by_series("shibou") == existing
+    assert app.auto_bind_glossary("b")["work_id"] == existing
+
+
+def test_redraw_prompt_includes_work_glossary(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pipeline import openai_image_redraw as redraw
+
+    seen = {}
+
+    class FakeImages:
+        def edit(self, **kwargs):
+            seen["prompt"] = kwargs["prompt"]
+            import base64
+            import io
+            buf = io.BytesIO()
+            Image.new("RGB", (20, 20)).save(buf, format="JPEG")
+            return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(buf.getvalue()).decode())])
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    import openai
+    monkeypatch.setattr(openai, "OpenAI", lambda api_key: SimpleNamespace(images=FakeImages()))
+    src = tmp_path / "p.jpg"
+    Image.new("RGB", (20, 20), "white").save(src)
+    memo = glossary_snapshot({"work_id": "d" * 24, "format": "work-memo-v1", "title": "대성녀", "characters": [],
+                              "terms": [{"korean": "토우야", "original": "十夜", "note": "원작자"}], "notes": ""})
+    assert redraw.redraw_image_with_openai(src, tmp_path / "out.jpg", model_name="gpt-image-x", glossary_prompt=memo["prompt"])
+    assert "十夜 → 토우야" in seen["prompt"] and "Work glossary" in seen["prompt"]

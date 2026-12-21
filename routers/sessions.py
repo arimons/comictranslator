@@ -214,6 +214,11 @@ def build_router(app_module) -> APIRouter:
             if not data.get("project_name"):
                 data["project_name"] = (src.name if src.is_dir() else src.stem)[:120]
             app_module.save_session(data)
+            # 원본 폴더 기준으로 작품 메모를 바로 연결한다(편집기를 열기 전, 분석 전에도)
+            try:
+                app_module.auto_bind_glossary(data["session_id"])
+            except (OSError, ValueError):
+                pass
         return {"session_id": data["session_id"], "imported": len(records), "images": records}
 
     @router.post("/api/upload")

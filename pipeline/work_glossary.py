@@ -133,6 +133,23 @@ def match_works(cv_text: str, memos: list[dict]) -> dict:
     return {"has_cv": True, "candidates": candidates[:5]}
 
 
+# 권 폴더 이름(v01, Vol.2, 3권, 第4巻, 05 등). 이런 폴더는 상위 폴더가 작품이다.
+_VOLUME_FOLDER = re.compile(r"^(?:v|vol\.?|volume|第)?\s*\d{1,3}\s*(?:권|巻)?$", re.IGNORECASE)
+
+
+def series_for_folder(folder: str | Path | None) -> tuple[str, bool] | None:
+    """원본 폴더 경로로 작품(시리즈) 이름을 정한다. (이름, 권 폴더 여부). 권 폴더면 상위 폴더 이름이다.
+
+    권 폴더 여부는 새 작품 메모를 자동으로 만들지 정할 때 쓴다(낱개 폴더마다 메모가 생기지 않게).
+    """
+    if not folder:
+        return None
+    path = Path(str(folder))
+    if _VOLUME_FOLDER.fullmatch(path.name.strip()) and path.parent.name:
+        return path.parent.name, True
+    return (path.name, False) if path.name else None
+
+
 def character_map(data: dict | None) -> dict[str, dict]:
     return {row["id"]: row for row in (data or {}).get("characters", [])}
 
@@ -399,6 +416,40 @@ class GlossaryStore:
             write_json(self.path(wid), {"work_id": wid, "format": FORMAT, "title": title, "characters": [],
                                         "terms": [], "notes": "", "sources": [], "updated_at": now()})
             return wid
+
+    def find_by_series(self, series: str) -> str | None:
+        """원본 폴더 기준 작품 이름이 기록된 메모. 없으면 None."""
+        key = _match_key(series)
+        if len(key) < 2:
+            return None
+        with self.lock:
+            for work in self.list_works():
+                data = load_json(self.path(work["work_id"]), default={})
+                if key in {_match_key(name) for name in data.get("source_series", [])}:
+                    return work["work_id"]
+        return None
+
+    def add_series(self, wid: str, series: str) -> None:
+        """이 메모에 원본 폴더 기준 작품 이름을 기록한다. 같은 폴더에서 가져온 다음 권이 자동으로 연결된다."""
+        series = _text(series, 200)
+        if len(_match_key(series)) < 2:
+            return
+        with self.lock:
+            data = self.read(wid)
+            names = list(data.get("source_series", []))
+            if _match_key(series) in {_match_key(name) for name in names}:
+                return
+            # 한 폴더는 한 작품에만 둔다. 다른 메모에 있던 같은 이름은 뺀다.
+            for work in self.list_works():
+                if work["work_id"] == wid:
+                    continue
+                other = load_json(self.path(work["work_id"]), default={})
+                kept = [name for name in other.get("source_series", []) if _match_key(name) != _match_key(series)]
+                if kept != other.get("source_series", kept):
+                    other["source_series"] = kept
+                    write_json(self.path(work["work_id"]), other)
+            data["source_series"] = names + [series]
+            write_json(self.path(wid), data)
 
     def save(self, wid: str, payload: dict) -> dict:
         with self.lock:

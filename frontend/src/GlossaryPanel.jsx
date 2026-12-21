@@ -208,13 +208,15 @@ export default function GlossaryPanel({ sessionId, projectName, ocrBusy, analysi
   const candidates = match?.candidates || [];
   const best = candidates[0];
   const autoLinked = binding?.matched_by === "cv";
+  const folderLinked = binding?.matched_by === "folder";
   const declined = binding?.matched_by === "none";
   const chipText = data ? data.title : declined ? "작품 없음" : best ? `${best.title}?` : "작품 미연결";
   const chipTitle = data
-    ? `용어집(작품 메모): ${data.title}${autoLinked ? " (CV 자동 연결)" : ""} · 인물 ${data.characters.length} · 용어 ${data.terms.length}`
+    ? `용어집(작품 메모): ${data.title}${autoLinked ? " (CV 자동 연결)" : folderLinked ? " (원본 폴더 자동 연결)" : ""} · 인물 ${data.characters.length} · 용어 ${data.terms.length}`
     : best && !declined ? "앞쪽 페이지 CV로 찾은 후보입니다. 눌러서 확인 후 연결하세요" : "눌러서 이 프로젝트의 작품을 연결하세요";
   const status = data
-    ? (autoLinked ? `앞쪽 페이지 CV 자동 연결 · 근거 ${(binding.hits || []).slice(0, 6).join(", ")}` : "직접 연결")
+    ? (autoLinked ? `앞쪽 페이지 CV 자동 연결 · 근거 ${(binding.hits || []).slice(0, 6).join(", ")}`
+      : folderLinked ? `원본 폴더 자동 연결 · ${(binding.hits || [])[0] || ""}` : "직접 연결")
     : declined ? "작품 없이 진행 중 (자동 연결 안 함)"
       : best ? `CV 후보: ${best.title} (일치 ${best.score}개). 확인 후 연결하세요`
         : match?.has_cv ? "앞쪽 페이지 CV와 일치하는 작품 메모가 없습니다" : "분석이 끝나면 CV로 작품을 찾습니다";
