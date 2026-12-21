@@ -128,6 +128,15 @@
 - 단축키 변경: `Delete`/`Backspace` = 박스 삭제(자유 박스는 키 삭제, 번역 박스는 원본으로 되돌림·다시 누르면 되살림). 예전 Delete의 "위치·크기·회전 수동값 초기화"는 `Shift+Delete`(`overlay.resetLayout`)로 옮겼다. 매뉴얼 단축키 표도 고쳤다.
 - 확인: 파이썬 테스트 859개 통과(`test_docs_sync`의 문서 시각 검사 1건은 이 변경 전부터 실패), 프런트 테스트 13개 통과. 샌드박스 프로젝트를 `/tmp` 데이터 홈에 복사해 별도 포트 서버+헤드리스 브라우저로 T → 드래그 → 입력 → 렌더, Del로 자유 박스 삭제(파일에서도 사라짐), 번역 박스 Del 삭제/되살림을 확인했다.
 
+## 2026-12-21 Nano Banana 3(Vertex) 표지 번역 시험 (앱 코드 변경 없음)
+
+- 확인: Vertex 키(`VERTEX_API_KEY`, `genai.Client(vertexai=True)`)로 `gemini-nano-banana-3` 호출이 된다. 응답 `model_version`이 14건 모두 `gemini-nano-banana-3`이고, 없는 모델 이름은 404가 나서 다른 모델로 대체되지 않는다. 호스트는 aiplatform.googleapis.com, 이 프로젝트는 asia-northeast1로 처리된다. 동시 4건은 429가 나서 1건씩 보냈다.
+- 앱의 이미지 경로는 아직 Nano Banana 3를 쓰지 않는다: `image_model_for`는 `gemini-`로 시작하는 모델만 Gemini로 보내서 `vertex:` 세션은 `gpt-image-2.5-sunburst`로 간다. Gemini 이미지 경로(`gemini-nano-banana-2.1`)는 AI Studio 키를 쓰는데 그 키는 2026-12-21 기준 403이다.
+- 환생대성녀 1-14권: 7권(20261221_214547) 외 13권을 `/api/import-path`로 새 프로젝트 등록(이름 "환생대성녀 N권", 모델 `vertex:gemini-3.8-flash`). 원본은 `/Volumes/FLASH/Comic/원본/전생한 대성녀는 성녀임을 숨긴다/vNN`.
+- 표지 14장을 2K로 생성(`/tmp` 아닌 `~/ComicTranslator/exports/nb3_cover_test/`, 로그 `batch_log.jsonl`). 7권 1쪽은 사용자 요청으로 최종 출력에 적용(이전 출력은 `work/image_generation/00001/replaced-final-*.jpg`). 나머지 13권은 1쪽 미검토 후보로만 등록. Gemini 3.8 Flash로 글자를 읽어 대조한 결과 14장 모두 제목·크레딧·권수 일치, 일본어 잔존 없음.
+- 비용 추정: 장당 약 $0.07(이미지 1,680토큰 + 생각 600-3,900토큰, 생각 단가는 2.1 텍스트 단가로 가정). 13장 약 $0.93.
+- 주의: 기존 프로젝트 "대성녀 7권"(20261221_211236)은 이미지 566장이고 1쪽이 v06 원본을 가리킨다. 이름과 내용이 맞지 않아 보이며 손대지 않았다.
+
 ## 2026-12-13 페이지 전환 지연 조사·이미지 생성 상태 조회 줄이기 (커밋·push 완료)
 
 - 미리 분석: 3권은 1-165쪽 모두 분석·번역·결과가 있어 미리 분석할 대상이 없다(정상). 범위는 `PREFETCH_LOOKAHEAD = 5`장이고 영역 분석까지만 한다.
