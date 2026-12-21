@@ -63,8 +63,15 @@ def erase_page_text(
     client: Any = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """페이지(BGR)를 보내 글자를 지운 같은 크기의 페이지와 메타(시간·토큰·추정 비용)를 돌려준다.
-    model이 gemini-*이면 Gemini 이미지 모델 경로로 보낸다(크기 맞추기 방식이 다르다)."""
-    if gemini_image.is_gemini_model(model):
+    model이 gemini-*·vertex:gemini-*이면 Gemini 이미지 모델 경로로, codex:image_gen이면 Codex CLI로 보낸다(크기 맞추기 방식이 다르다)."""
+    from pipeline import codex_image
+
+    if codex_image.is_codex_model(model):
+        try:
+            return codex_image.edit_image(image, prompt, work_dir)
+        except codex_image.CodexImageError as exc:
+            raise AiEraseError(str(exc)) from exc
+    if gemini_image.uses_gemini_image(model):
         try:
             return gemini_image.edit_image(image, prompt, work_dir, model=model, quality=quality, client=client)
         except gemini_image.GeminiImageError as exc:

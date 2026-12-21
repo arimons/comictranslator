@@ -4168,3 +4168,7 @@ button:disabled .paid-tag { opacity: .55; }
   /* 떠 있는 영역 패널은 화면 아래에 붙인다 */
   .floating-panel { left: 8px !important; right: 8px !important; top: auto !important; bottom: 8px !important; width: auto !important; max-height: 45dvh; }
 }
+.ai-erase-redraw-text { display: grid; gap: 4px; margin: 10px 0 0; font-size: 13px; }
+.ai-erase-redraw-text input { width: 100%; padding: 6px 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; font-size: 14px; }
+.ai-erase-redraw-text small { color: var(--muted, #64748b); font-size: 11px; }
+.ai-erase-facts select { font-size: 13px; }

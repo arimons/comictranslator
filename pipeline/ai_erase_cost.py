@@ -23,7 +23,7 @@ def request_size_for(model: str, width: int, height: int) -> tuple[int, int]:
     from pipeline import gemini_image
     from pipeline.ai_text_erase import padded_size
 
-    if gemini_image.is_gemini_model(model):
+    if gemini_image.uses_gemini_image(model):
         _ratio, pad_w, pad_h = gemini_image.fit_aspect_ratio(int(width), int(height))
         return int(pad_w), int(pad_h)
     return padded_size(int(width), int(height))

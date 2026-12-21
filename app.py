@@ -679,6 +679,9 @@ class AiEraseRequest(BaseModel):
     extra_region_ids: list[int] = []  # 영역 모드에서 함께 지울 영역들. 영역들을 모두 감싸는 크롭 하나로 한 번에 보낸다
     scope: str = "page"  # 쪽 전체 모드의 범위: page=쪽 전체 글자, regions=영역(R) 안의 글자 획만(영역 밖 효과음 등은 원본 유지)
     include_sfx: bool = False  # scope=regions일 때 효과음 위치도 함께 찾아(요청 1회 추가) 그 박스까지 지우고, 박스를 영역 후보로 돌려준다
+    mode: str = "erase"  # erase=글자 지우기, redraw=영역 모드에서 효과음을 한국어로 다시 그리기
+    redraw_text: str | None = None  # redraw에서 그릴 한국어. 비우면 영역의 번역문, 그것도 없으면 모델이 옮긴다
+    engine: str | None = None  # 비우면 기본(지우기=세션 모델, 다시 그리기=Vertex NB3). openai / vertex / codex로 고른다
 
 
 class SfxLocateRequest(BaseModel):
@@ -3610,14 +3613,52 @@ def _ai_erase_region_info(record: dict[str, Any], region_id: int, extra_region_i
     return info
 
 
+AI_ERASE_ENGINES = ("openai", "vertex", "codex")
+
+
+def ai_erase_model(req: AiEraseRequest) -> str:
+    """AI 지우기·다시 그리기에 쓸 이미지 모델. 다시 그리기는 한국어 글자 정확도가 높은 Vertex NB3를 기본으로 쓴다."""
+    from pipeline.codex_image import CODEX_IMAGE_MODEL
+    from pipeline.gemini_image import VERTEX_IMAGE_MODEL, image_model_for
+
+    engine = (req.engine or "").strip()
+    if engine and engine not in AI_ERASE_ENGINES:
+        raise HTTPException(status_code=400, detail=f"engine은 {', '.join(AI_ERASE_ENGINES)} 중 하나여야 합니다")
+    if engine == "openai":
+        return IMAGE_MODEL
+    if engine == "vertex":
+        return VERTEX_IMAGE_MODEL
+    if engine == "codex":
+        return CODEX_IMAGE_MODEL
+    if req.mode == "redraw":
+        return VERTEX_IMAGE_MODEL
+    return image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
+
+
+def region_redraw_texts(record: dict[str, Any], region_id: int) -> dict[str, str]:
+    """영역의 원문과 한국어. 한국어는 글자 입히기에서 고친 글을 먼저, 없으면 번역 결과를 쓴다."""
+    stem = Path(record["input_path"]).stem
+    json_dir = Path(record["work_dir"]) / "json"
+    integrated = load_json(json_dir / f"{stem}_integrated.json", default={}) or {}
+    clusters = [c for c in integrated.get("clusters", []) if isinstance(c, dict) and c.get("source_region_id") == region_id]
+    original = " ".join(str(c.get("text") or "").strip() for c in clusters).strip()
+    korean = " ".join(str(c.get("text_translated") or "").strip() for c in clusters).strip()
+    overlay = load_json(json_dir / f"{stem}_overlay_guidance.json", default={}) or {}
+    override = (overlay.get("regions") or {}).get(str(region_id)) if isinstance(overlay, dict) else None
+    if isinstance(override, dict) and isinstance(override.get("text_override"), str) and override["text_override"].strip():
+        korean = override["text_override"].strip()
+    return {"original": original, "korean": korean}
+
+
 def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
     """AI 지우기를 보내기 전 비용 추정. 보낼 크롭 크기와 같은 모델의 지난 기록으로 계산한다(모델 호출 없음)."""
     import cv2
 
     from pipeline.ai_erase_cost import cost_model_for, estimate_cost, request_size_for
-    from pipeline.gemini_image import image_model_for
+    from pipeline.codex_image import is_codex_model
+    from pipeline.gemini_image import uses_gemini_image
 
-    model = image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
+    model = ai_erase_model(req)
     record = _restore_record(req.session_id, req.image_id)
     page = cv2.imread(str(record["input_path"]), cv2.IMREAD_UNCHANGED)
     if page is None:
@@ -3627,9 +3668,17 @@ def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
         crop = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)["context_rect"]
     else:
         crop = [0, 0, w, h]
+    texts = region_redraw_texts(record, int(req.region_id)) if req.region_id is not None and req.mode == "redraw" else {}
+    if is_codex_model(model):
+        # ChatGPT 요금제 사용량에서 차감되어 API 비용이 없다
+        return {"model": model, "crop_size": [int(crop[2]), int(crop[3])], "request_size": [int(crop[2]), int(crop[3])], "estimated_cost_usd": 0.0, "plan_usage": True, **texts}
     request_w, request_h = request_size_for(model, crop[2], crop[3])
     estimate = estimate_cost(cost_model_for(SESSION_ROOT, model), request_w, request_h)
-    return {"model": model, "crop_size": [int(crop[2]), int(crop[3])], "request_size": [request_w, request_h], **(estimate or {"estimated_cost_usd": None})}
+    if estimate is None and uses_gemini_image(model):
+        # 기록이 부족한 Gemini 이미지 모델은 실측(2026-12-21) 장당 값으로 둔다: 2K 약 7센트, 1K 약 4.5센트(생각 토큰 포함)
+        mid = 0.07 if req.mode == "redraw" else 0.045
+        estimate = {"estimated_cost_usd": mid, "low_usd": round(mid * 0.7, 3), "high_usd": round(mid * 1.5, 3), "samples": 0}
+    return {"model": model, "crop_size": [int(crop[2]), int(crop[3])], "request_size": [request_w, request_h], **(estimate or {"estimated_cost_usd": None}), **texts}
 
 
 def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
@@ -3638,10 +3687,15 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     import cv2
     import numpy as np
 
-    from pipeline.gemini_image import image_model_for, is_gemini_model
+    from pipeline.gemini_image import uses_gemini_image
 
-    model = image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
-    quality = req.quality or ("low" if is_gemini_model(model) else "medium")
+    if req.mode not in {"erase", "redraw"}:
+        raise HTTPException(status_code=400, detail="mode는 erase 또는 redraw 중 하나여야 합니다")
+    if req.mode == "redraw" and req.region_id is None:
+        raise HTTPException(status_code=400, detail="효과음 다시 그리기는 영역(R)을 골라야 합니다")
+    model = ai_erase_model(req)
+    # Gemini 1K가 반투명 말풍선을 주변 색에 더 잘 맞춘다. 다시 그리기는 글자 획이 살도록 2K로 보낸다.
+    quality = req.quality or (("medium" if req.mode == "redraw" else "low") if uses_gemini_image(model) else "medium")
     if quality not in {"low", "medium", "high"}:
         raise HTTPException(status_code=400, detail="quality는 low, medium, high 중 하나여야 합니다")
     if req.scope not in {"page", "regions"}:
@@ -3715,13 +3769,34 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     cv2.imwrite(str(job_dir / "crop_mask.png"), np.full((h, w), 255, dtype=np.uint8))
                     preview_url = file_url(job_dir / "crop_after.png")
             else:
-                from pipeline.ai_erase_region import ERASE_PROMPT, region_patch_mask
+                from pipeline.ai_erase_region import ERASE_PROMPT, redraw_prompt, region_patch_mask, spread_rect
 
                 context = region_info["context_rect"]
                 cx, cy, cw, ch = context
                 crop = page[cy:cy + ch, cx:cx + cw].copy()
-                erased, meta = erase_page_text(crop, job_dir, model=model, quality=quality, prompt=ERASE_PROMPT)
-                mask = region_patch_mask(page, region_info["region_rect"], context) if "region_rects" not in region_info else None
+                targets = region_info.get("region_rects") or [region_info["region_rect"]]
+                if req.mode == "redraw":
+                    texts = region_redraw_texts(record, int(req.region_id))
+                    korean = (req.redraw_text or "").strip() or texts["korean"]
+                    redraw_info = {"redraw_text": korean, "redraw_original": texts["original"]}
+                    prompt = redraw_prompt(targets, context, korean, texts["original"])
+                else:
+                    redraw_info = {}
+                    prompt = ERASE_PROMPT
+                (job_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
+                erased, meta = erase_page_text(crop, job_dir, model=model, quality=quality, prompt=prompt)
+                if req.mode == "redraw":
+                    # 다시 그린 글자는 획 둘레가 아니라 영역 전체(좌우로 조금 넓혀)를 합성한다.
+                    # 넓힌 사각형은 pending_sfx_rects로 남겨 렌더 때 영역 밖이라고 잘리지 않게 한다.
+                    spread = [spread_rect(rect, w, h) for rect in targets]
+                    mask = np.zeros((ch, cw), dtype=np.uint8)
+                    for sx, sy, sw, sh in spread:
+                        x1, y1, x2, y2 = max(sx, cx), max(sy, cy), min(sx + sw, cx + cw), min(sy + sh, cy + ch)
+                        if x2 > x1 and y2 > y1:
+                            mask[y1 - cy:y2 - cy, x1 - cx:x2 - cx] = 255
+                    redraw_info["pending_sfx_rects"] = spread
+                else:
+                    mask = region_patch_mask(page, region_info["region_rect"], context) if "region_rects" not in region_info else None
                 if mask is None:
                     # 여러 영역: 영역마다 그 사각형 안의 글자 획 마스크를 합친다(영역 사이 그림은 건드리지 않는다).
                     for one_rect in region_info["region_rects"]:
@@ -3748,6 +3823,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"sfx_items": sfx_items, "sfx_count": len(sfx_items)} if req.include_sfx and region_info is None else {}),
                 **({"pending_sfx_rects": [item["rect"] for item in sfx_items]} if req.include_sfx and region_info is None and sfx_items else {}),
                 **({"sfx_error": sfx_error} if sfx_error else {}),
+                **({"mode": "redraw", **redraw_info} if region_info is not None and req.mode == "redraw" else {}),
             }
             job["result"] = {
                 "crop_before_url": file_url(job_dir / "crop_before.png"),
@@ -3805,7 +3881,7 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         "source": job.get("source"),
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
         # 영역 모드로 만든 패치는 어느 영역 것인지 남겨 두 가지에 쓴다: 같은 영역을 다시 지울 때 교체, 영역이 지워지면 정리
-        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects") if meta.get(k) is not None},
+        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects", "mode", "redraw_text") if meta.get(k) is not None},
     }
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)

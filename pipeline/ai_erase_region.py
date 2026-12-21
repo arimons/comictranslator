@@ -25,6 +25,42 @@ PATCH_KEEP_OVERLAP = 0.3
 DRAW_MASK_SPREAD = 0.2
 
 
+# 효과음 다시 그리기: 한국어가 일본어보다 길어질 수 있어 합성 범위를 좌우로 이만큼(영역 너비 대비) 넓힌다
+REDRAW_SPREAD = 0.15
+
+
+def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original: str = "") -> str:
+    """선택한 효과음 글자를 같은 자리·같은 화풍의 한국어 의성어로 다시 그리게 하는 프롬프트.
+
+    korean이 비어 있으면 모델이 원문을 자연스러운 한국어 의성어로 옮기게 한다(번역 전 영역)."""
+    cx, cy, cw, ch = crop
+    boxes = "; ".join(
+        f"left {round((x - cx) / cw * 100)}%, top {round((y - cy) / ch * 100)}%, width {round(w / cw * 100)}%, height {round(h / ch * 100)}%"
+        for x, y, w, h in rects
+    )
+    source = f' (original reads "{original.strip()}")' if original.strip() else ""
+    if korean.strip():
+        target = f'the Korean sound effect "{korean.strip()}". Use exactly these Korean characters, no other letters'
+    else:
+        target = "a natural Korean onomatopoeia with the same meaning and rhythm, written in Hangul only"
+    return (
+        "This is a crop of a manga page. Replace the hand-drawn Japanese sound-effect lettering (onomatopoeia) "
+        f"in this area ({boxes}){source} with {target}. "
+        "Match the original lettering style: stroke weight, outline, color, slant, perspective, size and position, so it looks "
+        "drawn by the same artist. Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
+        "the artwork, screentone and lines behind it naturally. If the Korean is longer, keep it inside roughly the same area. "
+        "Keep everything outside that area exactly the same. Do not add any other text, letters or objects."
+    )
+
+
+def spread_rect(rect: list[int], page_w: int, page_h: int, ratio: float = REDRAW_SPREAD) -> list[int]:
+    """좌우를 영역 너비의 ratio만큼 넓힌 사각형(쪽 밖은 자른다)."""
+    x, y, w, h = rect
+    grow = int(w * ratio)
+    x1, x2 = max(0, x - grow), min(page_w, x + w + grow)
+    return [x1, y, x2 - x1, h]
+
+
 def region_erase_rect(region: dict) -> list[int] | None:
     """영역 데이터에서 글자를 지우는 사각형. 텍스트 기반은 unboxed/erase 사각형이 bubble 사각형보다 글자에 가깝다."""
     for key in ("unboxed_rect", "erase_rect", "bubble_rect"):
