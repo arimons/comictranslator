@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { loadFrontendModule } from "./frontend_module_loader.mjs";
 
-const { ocrStateForImage, ocrDetailForImage, ocrProgressForImage, isImageGenerationFallback } = await loadFrontendModule("frontend/src/ocrStatus.js");
+const { ocrStateForImage, ocrDetailForImage, ocrProgressForImage, isImageGenerationFallback, isAiTranslatedFinal } = await loadFrontendModule("frontend/src/ocrStatus.js");
 
 const none = {};
 // 처리 제외 → 건너뜀, 분석 전 → unanalyzed(실패 아님), OCR 시트만 있으면 번역 대기(idle)
@@ -30,5 +30,15 @@ assert.equal(ocrProgressForImage({}, "queued", "50%"), 0);
 
 assert.equal(isImageGenerationFallback({ export_recovery: { status: "generated" } }), true);
 assert.equal(isImageGenerationFallback(null), false);
+
+// 영역 분석 전에 돌려 남은 '건너뜀'은 미분석·번역 대기로 읽고, 글자가 없어 건너뛴 페이지는 그대로 건너뜀이다
+assert.equal(ocrStateForImage({ id: "a", integrated: { skipped: true, reason: "analysis_not_run" } }, none), "unanalyzed");
+assert.equal(ocrStateForImage({ id: "a", indexed_sheet_url: "s", integrated: { skipped: true, reason: "analysis_not_run" } }, none), "idle");
+assert.equal(ocrStateForImage({ id: "a", integrated: { skipped: true, reason: "no_ocr_regions" } }, none), "skipped");
+
+assert.equal(isAiTranslatedFinal({ export_recovery: { status: "generated" }, final_url: "f" }), true);
+assert.equal(isAiTranslatedFinal({ export_recovery: { status: "generated" } }), false);
+assert.equal(isAiTranslatedFinal({ export_recovery: { status: "generated" }, final_url: "f", processing_excluded: true }), false);
+assert.equal(isAiTranslatedFinal(null), false);
 
 console.log("OCR·번역 페이지 상태: 판정 우선순위·상세 문구·진행률·생성 대체본 통과");

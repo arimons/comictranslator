@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const b64=(text)=>`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`;
 const regionTypes=b64(readFileSync('frontend/src/regionTypes.js','utf8'));
-const lib=await import(b64(readFileSync('frontend/src/lib.js','utf8').replaceAll('./regionTypes.js',regionTypes)));
+const ocrStatus=b64(readFileSync('frontend/src/ocrStatus.js','utf8'));
+const lib=await import(b64(readFileSync('frontend/src/lib.js','utf8').replaceAll('./regionTypes.js',regionTypes).replaceAll('./ocrStatus.js',ocrStatus)));
 const {overlayGuidancePayload,overlayControlItems,overlayItemKey,overlayItemLabel,defaultOverlayGuidance,regionCluster,regionSegmentSiblingCount,baseRegionText,overlayRegionBaseKey}=lib;
 
 const rectA=[10,10,100,80], rectC=[10,200,100,80], rectD=[200,200,100,80];
@@ -30,6 +31,11 @@ const image={
 const guidance=defaultOverlayGuidance(image);
 assert.deepEqual(Object.keys(guidance.regions),['tg:3']);
 const items=overlayControlItems(image,guidance);
+// AI 통번역 이미지가 최종 출력이면 기존 분석·번역의 글자 박스를 얹지 않고 다시 그리지도 않는다.
+const aiPage={...image,has_integrated_json:true,final_url:'f',export_recovery:{status:'generated'}};
+assert.deepEqual(overlayControlItems(aiPage,guidance),[]);
+assert.equal(lib.canRenderOverlayImage(aiPage),false);
+assert.equal(lib.canRenderOverlayImage({...aiPage,export_recovery:{}}),true);
 assert.deepEqual(items.map(overlayItemKey),['tg:1','tg:3']);
 const third=items.find((item)=>overlayItemKey(item)==='tg:3');
 assert.equal(third.region_id,2);

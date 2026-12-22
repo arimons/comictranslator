@@ -63,3 +63,60 @@ def test_batch_with_unknown_or_empty_ids_does_nothing(tmp_path, monkeypatch):
         events = _events(response)
         assert events[-1]["type"] == "complete" and events[-1]["ok"] is True
         assert any("OCR/번역할 이미지가 없습니다" in e.get("message", "") for e in events)
+
+
+def _write_analysis(image_id):
+    record = app.image_record("s1", app.session_dir("s1") / "input" / f"{image_id}.png")
+    for key, content in (("regions_json", '{"analysis_status": "complete", "regions": [{"region_id": 1}]}'), ("indexed_sheet_jpg", "sheet")):
+        path = app.Path(record[key])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def test_all_leaves_unanalyzed_pages_untouched(tmp_path, monkeypatch):
+    _session_with_pages(tmp_path, monkeypatch)
+    _write_analysis("p1")
+    called = []
+    monkeypatch.setattr(app, "run_final_for_item", lambda session_id, item, *a, **k: called.append(item["id"]) or {"id": item["id"], "integrated": {}})
+    client = TestClient(app.create_app())
+    events = _events(client.post("/api/run-final-stream", json={"session_id": "s1", "image_id": "all"}))
+
+    assert called == ["p1"]
+    assert {e["image_id"] for e in events if e.get("type") == "image_status"} == {"p1"}
+    assert any("영역 분석 전인 3개 파일" in e.get("message", "") for e in events)
+    assert events[-1]["type"] == "complete" and events[-1]["ok"] is True
+
+
+def test_page_skipped_before_analysis_is_translatable_after_analysis(tmp_path, monkeypatch):
+    # 예전 일괄 실행이 미분석 페이지에 남긴 '건너뜀' 표시가, 분석을 마친 뒤 번역을 막지 않아야 한다.
+    _session_with_pages(tmp_path, monkeypatch, count=1)
+    path = app.session_dir("s1") / "input" / "p1.png"
+    app.run_final_for_item("s1", {"id": "p1", "name": "p1.png", "input_path": str(path)}, "", None)
+    for detail in (True, False):
+        record = app.image_record("s1", path, include_detail=detail)
+        assert record["ocr_status"] == {} and not record["has_integrated_json"] and not record["integrated_skipped"]
+
+    _write_analysis("p1")
+    called = []
+    monkeypatch.setattr(app, "run_final_for_item", lambda session_id, item, *a, **k: called.append(item["id"]) or {"id": item["id"], "integrated": {}})
+    client = TestClient(app.create_app())
+    client.post("/api/run-final-stream", json={"session_id": "s1", "image_id": "batch", "image_ids": ["p1"]})
+    assert called == ["p1"]
+
+
+def test_ai_translated_final_survives_batch_and_skip(tmp_path, monkeypatch):
+    # 글자 영역이 없는 표지에 AI 통번역 이미지를 적용한 페이지: 일괄 실행도, 한 장 실행의 '건너뜀'도 그 이미지를 지우지 않는다.
+    _session_with_pages(tmp_path, monkeypatch, count=1)
+    path = app.session_dir("s1") / "input" / "p1.png"
+    record = app.image_record("s1", path)
+    final = app.Path(record["final_jpg"])
+    final.parent.mkdir(parents=True, exist_ok=True)
+    final.write_bytes(b"ai image")
+    app.write_json(app.Path(record["regions_json"]), {"analysis_status": "complete", "regions": []})
+    app.write_json(app.Path(record["export_recovery_json"]), {"status": "generated"})
+
+    client = TestClient(app.create_app())
+    events = _events(client.post("/api/run-final-stream", json={"session_id": "s1", "image_id": "all"}))
+    assert not [e for e in events if e.get("type") == "image_status"]
+    app.run_final_for_item("s1", {"id": "p1", "name": "p1.png", "input_path": str(path)}, "", None)
+    assert final.read_bytes() == b"ai image"

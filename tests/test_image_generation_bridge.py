@@ -124,6 +124,8 @@ def test_stdio_generation_roundtrip(project):
                 result = await call("register_generated_image", request_id=request["request_id"], source_path=str(returned))
                 status = await call("inspect_image_generation")
                 assert status["results"][0]["result_id"] == result["result_id"]
+                # 통번역은 별도 확정 없이 바로 최종 출력이 된다.
+                assert status["results"][0]["status"] == "applied"
     asyncio.run(asyncio.wait_for(run(), 30))
 
 
@@ -254,3 +256,14 @@ def test_revert_rerenders_overlay_when_translation_exists(project, monkeypatch):
         assert calls == [("F.ttf", 2)]
         assert Path(record["final_jpg"]).read_bytes() == b"overlay"
         assert not Path(record["export_recovery_json"]).exists()
+
+
+def test_registering_same_result_again_does_not_overwrite_final(project):
+    _, base, _, returned, store = project
+    request_id = prepare(store)["request_id"]
+    assert store.register_and_apply("book", "cover", request_id, str(returned))["status"] == "applied"
+    final = base / "output/final/cover_final.jpg"
+    final.write_bytes(b"later edit")
+    with pytest.raises(ValueError):  # 적용 뒤 페이지 revision이 바뀌어 같은 요청은 다시 받지 않는다
+        store.register_and_apply("book", "cover", request_id, str(returned))
+    assert final.read_bytes() == b"later edit"

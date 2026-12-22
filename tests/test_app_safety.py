@@ -199,6 +199,11 @@ def test_rerender_final_after_analysis_only_when_final_exists(tmp_path, monkeypa
     integrated.write_text("{}", encoding="utf-8")
     assert app.rerender_final_after_analysis("s", "i", source) == {"id": "i"}
     assert calls == [record]
+    # AI 통번역으로 바꾼 최종 출력은 다시 그리지 않는다
+    record["has_image_generation_fallback"] = True
+    assert app.rerender_final_after_analysis("s", "i", source) is None
+    assert calls == [record]
+    record["has_image_generation_fallback"] = False
 
     def boom(*a, **k):
         raise RuntimeError("render failed")

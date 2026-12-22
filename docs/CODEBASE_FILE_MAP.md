@@ -125,7 +125,7 @@ NEW_COMIC_TRANSLATOR/
     ├── manual_guidance.py      # 편집기 guidance → 유효 TG 생성, atomic JSON 쓰기
     ├── region_types.py         # 처리 기준 상수·기존 JSON 타입 호환·비파괴 projection
     ├── editor_review_bridge.py # 세션 산출물 조회·이미지 crop·revision·미적용 검토 초안
-    ├── image_generation_bridge.py # 이미지 생성 권장·요청·미검토 후보 등록 브리지
+    ├── image_generation_bridge.py # 이미지 생성 권장·요청·결과 등록과 최종 출력 적용 브리지
     ├── paths.py                # 데이터 홈(`~/ComicTranslator`, `COMIC_TRANSLATOR_HOME`) 경로 정의
     ├── project_paths.py        # 프로젝트 JSON 상대 경로 저장·실행 시 절대 경로 해석
     ├── source_library.py       # 원본 폴더 직접 참조 및 호스트별 해시 재연결

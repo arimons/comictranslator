@@ -1,4 +1,4 @@
-"""사용자 요청에 따른 이미지 생성 준비·결과 등록. 모델 호출이나 최종 출력 변경은 하지 않는다."""
+"""사용자 요청에 따른 이미지 생성 준비·결과 등록과 최종 출력 적용. 모델 호출은 하지 않는다."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -150,6 +150,44 @@ class ImageGenerationStore(ReviewStore):
     def mark_applied(self, session_id, image_id, result_id):
         """최종 출력으로 적용한 후보에 적용 시각을 남긴다. 실제 최종 파일 쓰기는 호출한 쪽이 한다."""
         return self._set_result_status(session_id, image_id, result_id, "applied", "applied_at")
+
+    def apply_result(self, session_id, image_id, result_id):
+        """생성 결과를 최종 출력으로 적용한다. AI 통번역(export_recovery)과 같은 표시를 남기고, 바뀌기 전 최종 출력은 보존한다."""
+        item = self.result(session_id, image_id, result_id)
+        if item.get("status") == "discarded":
+            raise ValueError("버린 생성 결과는 적용할 수 없습니다")
+        base, _, _ = self._page_paths(session_id, image_id)
+        final_path = base / "output/final" / f"{image_id}_final.jpg"
+        recovery_path = base / "work/json" / f"{image_id}_export_recovery.json"
+        previous = self._json(recovery_path) if recovery_path.exists() else {}
+        try:
+            attempts = int(previous.get("attempts", 0)) + 1
+        except (TypeError, ValueError):
+            attempts = 1
+        self.preserve_final(session_id, image_id, final_path, "replaced")
+        with Image.open(item["preview_path"]) as image:
+            image = image.convert("RGB")
+            size = item.get("original_size")
+            # 다른 페이지와 크기를 맞추도록 원본 크기로 맞춘다.
+            if size and list(image.size) != list(size):
+                image = image.resize(tuple(int(v) for v in size), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=92)
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        recovery_path.parent.mkdir(parents=True, exist_ok=True)
+        self._write(final_path, buffer.getvalue())
+        self._write(recovery_path, {
+            "status": "generated", "source": "image_generation_result",
+            "generated_at": item.get("created_at"), "applied_at": datetime.now(timezone.utc).isoformat(),
+            "attempts": attempts, "model": item.get("actual_model") or item.get("execution") or "codex_builtin_imagegen",
+            "result_id": result_id, "final_path": str(final_path),
+        })
+        return self.mark_applied(session_id, image_id, result_id)
+
+    def register_and_apply(self, session_id, image_id, request_id, source_path):
+        """통번역 결과를 등록하고 바로 최종 출력으로 쓴다. 이미 적용했거나 버린 결과가 다시 들어오면 최종 출력을 건드리지 않는다."""
+        item = self.register(session_id, image_id, request_id, source_path)
+        return self.apply_result(session_id, image_id, item["result_id"]) if item["status"] == "preview" else item
 
     def preserve_final(self, session_id, image_id, final_path, label):
         """덮어쓰거나 지우기 전의 최종 출력을 생성 후보 폴더에 복사해 둔다. 최종 파일이 없으면 None."""

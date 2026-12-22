@@ -217,7 +217,7 @@ const TOOLBAR_HEIGHT_GUESS = 300;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -1868,7 +1868,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   return (
     <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}`}>
-      <div className="overlay-local-toolbar" aria-label="Overlay tools">
+      {readOnly ? null : <div className="overlay-local-toolbar" aria-label="Overlay tools">
         <button
           type="button"
           className={textBoxActive ? "active" : ""}
@@ -1891,7 +1891,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         >
           ⌫
         </button>
-      </div>
+      </div>}
       <div id="overlayStageHost" ref={hostRef} />
       <label className="focus-on-click" title="켜면 박스를 한 번 눌렀을 때 그 박스로 확대합니다. 끄면 선택만 합니다. 글 편집은 더블클릭이나 Enter입니다.">
         <input

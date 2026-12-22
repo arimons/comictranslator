@@ -24,28 +24,6 @@ class ExportRecoveryRevertRequest(BaseModel):
     tracking_offset: int | None = None
 
 
-def write_generated_final(preview_path: str, final_path: str, original_size: list[int] | None) -> None:
-    """생성 후보 PNG를 최종 출력 JPEG로 쓴다. 다른 페이지와 크기를 맞추도록 원본 크기로 맞춘다."""
-    import os
-    import tempfile
-
-    from PIL import Image
-
-    target = Path(final_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(preview_path) as image:
-        image = image.convert("RGB")
-        if original_size and list(image.size) != list(original_size):
-            image = image.resize(tuple(int(v) for v in original_size), Image.LANCZOS)
-        with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".jpg", delete=False) as stream:
-            temporary = Path(stream.name)
-        try:
-            image.save(temporary, format="JPEG", quality=92)
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
 def build_router(app_module) -> APIRouter:
     router = APIRouter()
 
@@ -88,30 +66,9 @@ def build_router(app_module) -> APIRouter:
             raise HTTPException(status_code=409, detail="처리 제외 페이지입니다. 처리 대상으로 복원한 뒤 적용하세요.")
         store = _generation_store()
         try:
-            item = store.result(req.session_id, req.image_id, req.result_id)
-            if item.get("status") == "discarded":
-                raise ValueError("버린 생성 결과는 적용할 수 없습니다")
-            record = _page_record_for(req.session_id, req.image_id)
-            store.preserve_final(req.session_id, req.image_id, record["final_jpg"], "replaced")
-            write_generated_final(item["preview_path"], record["final_jpg"], item.get("original_size"))
+            store.apply_result(req.session_id, req.image_id, req.result_id)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        existing = app_module.load_json(record["export_recovery_json"], default={})
-        try:
-            attempts = int(existing.get("attempts", 0)) + 1 if isinstance(existing, dict) else 1
-        except (TypeError, ValueError):
-            attempts = 1
-        app_module.write_json(record["export_recovery_json"], {
-            "status": "generated",
-            "source": "image_generation_result",
-            "generated_at": item.get("created_at"),
-            "applied_at": app_module.dt.datetime.now(app_module.dt.timezone.utc).isoformat(),
-            "attempts": attempts,
-            "model": item.get("actual_model") or item.get("execution") or "codex_builtin_imagegen",
-            "result_id": req.result_id,
-            "final_path": record["final_jpg"],
-        })
-        store.mark_applied(req.session_id, req.image_id, req.result_id)
         return {
             "ok": True,
             "image": app_module.page_record(req.session_id, req.image_id),

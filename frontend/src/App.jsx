@@ -80,7 +80,7 @@ import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
 import { normalizedFontSize, normalizeOverlayRegionOverride, normalizeOverlayGuidance } from "./overlayNormalize.js";
 import { ENGINE_NAMES, guidanceEquals, guidanceHistoryItems as buildGuidanceHistoryItems, stripGuidanceHistoryItem } from "./guidanceHistory.js";
-import { ocrStateForImage as ocrStateOf, ocrDetailForImage as ocrDetailOf, ocrProgressForImage, isImageGenerationFallback } from "./ocrStatus.js";
+import { ocrStateForImage as ocrStateOf, ocrDetailForImage as ocrDetailOf, ocrProgressForImage, isAiTranslatedFinal, isImageGenerationFallback } from "./ocrStatus.js";
 import { emptyOverlayHistory, recordOverlayHistory as recordOverlayHistoryEntry, takeOverlayHistoryStep } from "./overlayHistory.js";
 import useRecentSessions from "./hooks/useRecentSessions.js";
 import useBusyTasks from "./hooks/useBusyTasks.js";
@@ -129,6 +129,9 @@ const GUIDANCE_COMPARE_KEYS = Object.fromEntries(KEYMAP.filter((entry) => entry.
 const DOTS_VIEW_LAYERS = { tg: false, regions: false, guidance: false };
 const MASK_BRUSH_STEPS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
+
+// AI 통번역 이미지를 그대로 보여 줄 때 캔버스에 넘기는 빈 편집값(렌더마다 같은 객체여야 다시 그리지 않는다)
+const NO_OVERLAY_GUIDANCE = {};
 
 export default function App() {
   const [sessionId, setSessionId] = useState("");
@@ -313,6 +316,8 @@ export default function App() {
   const [aiEraseCandidateUrl, setAiEraseCandidateUrl] = useState(null);
   // AI 지움 후보가 바꾼 곳({ rect, maskUrl, regionId }). 마스크 비교 화면의 후보 표시에 쓴다.
   const [aiEraseCandidateMark, setAiEraseCandidateMark] = useState(null);
+  // 방금 끝난 AI 지움({ pageId, patchId, label, usage, note, before }). 비교 미리보기에 결과를 띄우고 전·후 비교와 다시 시도를 안내한다.
+  const [aiEraseReview, setAiEraseReview] = useState(null);
   // 마스크·최종 출력 탭 안의 [지금 | 후보] 선택. null이면 상황에 맞는 기본값을 쓴다.
   const [compareVariant, setCompareVariant] = useState({ masked: null, final: null });
   const [showAiEraseMarks, setShowAiEraseMarks] = useState(true);
@@ -428,16 +433,31 @@ export default function App() {
   } = useExportSettings({ ocrProvider, effectiveOcrModel, imageModels });
   const guidanceEditorUrl = selected?.input_url || null;
   const generatedCandidates = generationStatus?.session_id === sessionId && generationStatus?.image_id === selected?.id ? generationStatus.results || [] : [];
+  // 외부(Codex)에서 등록한 통번역은 서버가 바로 최종 출력으로 적용한다. 보고 있던 페이지면 새 최종 출력을 불러와 보여 준다.
+  const appliedGenerationId = generatedCandidates.filter((item) => item.status === "applied").sort((a, b) => String(a.applied_at).localeCompare(String(b.applied_at))).at(-1)?.result_id || "";
+  const seenGenerationRef = useRef({ pageId: "", resultId: "" });
+  const generationLoadedFor = generationStatus?.session_id === sessionId ? generationStatus?.image_id || "" : "";
+  useEffect(() => {
+    if (!generationLoadedFor || generationLoadedFor !== selected?.id) return;
+    const seen = seenGenerationRef.current;
+    seenGenerationRef.current = { pageId: generationLoadedFor, resultId: appliedGenerationId };
+    if (seen.pageId !== generationLoadedFor || !appliedGenerationId || seen.resultId === appliedGenerationId) return;
+    setGuidanceCompareMode("final");
+    setStatus(`${selected.name} AI 통번역 이미지가 최종 출력으로 적용됐습니다.`);
+    reloadSelectedPage();
+  }, [generationLoadedFor, appliedGenerationId, selected?.id]);
   // 버리거나 이미 적용한 후보는 비교 대상에서 뺀다(버린 후보는 서버 목록에서도 빠진다).
   const reviewGeneratedCandidates = generatedCandidates.filter((item) => (item.status || "preview") === "preview");
   const latestGeneratedCandidate = reviewGeneratedCandidates.at(-1);
   const generationRecommended = selected?.analysis_route !== "standard" && (selected?.image_generation_recommendation?.priority === "recommended" || selected?.analysis_skip_reason === "cover_image_gen_redraw");
   // 처리 제외 페이지는 원본 그대로 출력하므로, 마스크·OCR 시트·최종 출력 모두 지우기 전 깨끗한 원본으로 보여 준다(분석 파일은 남겨 둔다).
   const pageExcluded = Boolean(selected?.processing_excluded);
-  const pageAiTranslated = !pageExcluded && isImageGenerationFallback(selected) && Boolean(selected?.final_url);
+  const pageAiTranslated = isAiTranslatedFinal(selected);
   // 확정한 배경 복원 패치(AI 지움 포함)가 있으면 그것까지 얹은 현재 지우기 결과를 보여 준다.
   const maskedCurrentUrl = pageExcluded ? selected?.input_url : selected?.restore_preview_url || selected?.masked_url;
   const finalCurrentUrl = pageExcluded ? selected?.input_url : selected?.final_url;
+  const shownEraseReview = !pageExcluded && aiEraseReview?.pageId === selected?.id ? aiEraseReview : null;
+  const showsEraseBefore = Boolean(shownEraseReview?.before && selected?.masked_url);
   // 후보는 별도 탭 대신 같은 성격의 탭 안에서 [지금 | 후보]로 바꿔 본다: AI 지움 후보는 마스크, 생성 결과는 최종 출력.
   const aiCandidateUrl = pageExcluded ? null : aiEraseCandidateUrl;
   const generatedCandidateUrl = pageExcluded ? null : latestGeneratedCandidate?.preview_url || null;
@@ -455,7 +475,7 @@ export default function App() {
     return shapes.length ? shapes : null;
   }, [guidanceDirty, selected, guidance]);
   const guidanceCompareTabs = [
-    ["masked", "마스크", maskedShowsCandidate ? aiCandidateUrl : maskedCurrentUrl || aiCandidateUrl],
+    ["masked", "마스크", maskedShowsCandidate ? aiCandidateUrl : showsEraseBefore ? selected.masked_url : maskedCurrentUrl || aiCandidateUrl],
     ["source", "원본", selected?.input_url],
     ["final", "최종 출력", finalShowsCandidate ? generatedCandidateUrl : finalCurrentUrl || generatedCandidateUrl],
     ["sheet", "OCR 시트", pageExcluded ? selected?.input_url : selected?.indexed_sheet_url],
@@ -1265,6 +1285,32 @@ export default function App() {
     setAiEraseCandidateMark(url ? mark : null);
     setCompareVariant((current) => ({ ...current, masked: null }));
     setGuidanceCompareMode(url ? "masked" : "auto");
+  }
+
+  // AI 지움이 끝나면 접어 둔 비교 미리보기도 펴서 결과를 바로 보여 준다(칠한 표시로 바뀐 곳을 알 수 있다).
+  function handleAiEraseApplied(result) {
+    if (result) {
+      setAiEraseReview({ ...result, pageId: selectedIdRef.current, before: false });
+      setCompareVariant((current) => ({ ...current, masked: null }));
+      setGuidanceCompareMode("masked");
+      if (secondaryPanes.compare === false) toggleSecondaryPane("compare");
+    } else {
+      setAiEraseReview(null);
+    }
+    return reloadSelectedPage();
+  }
+
+  async function undoReviewedAiErase() {
+    const review = shownEraseReview;
+    if (!review) return;
+    try {
+      await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: review.pageId, patch_id: review.patchId }) });
+      setStatus("AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
+      setAiEraseReview(null);
+      await reloadSelectedPage();
+    } catch (err) {
+      setStatus(`AI 지움 되돌리기 실패: ${err.message}`);
+    }
   }
 
   // 등록된 생성 후보를 최종 출력으로 적용한다(AI 통번역 적용과 같은 표시가 남는다). 바뀌기 전 최종 출력은 서버가 보존한다.
@@ -2216,6 +2262,13 @@ export default function App() {
     });
   }
 
+  // AI 통번역 페이지는 그 이미지를 최종본으로 믿는다. 글자인식·번역을 돌리면 이미지를 덮어쓰므로 실행하지 않고 방법을 안내한다.
+  function keepsAiTranslatedFinal(image) {
+    if (!isAiTranslatedFinal(image)) return false;
+    setStatus(`${image.name || image.id}은(는) AI 통번역 이미지가 최종 출력입니다. 다시 만들려면 'AI로 통번역'을, 글자 입히기로 바꾸려면 먼저 '되돌리기'를 누르세요.`);
+    return true;
+  }
+
   async function runFinal(force = false) {
     if (!selected || !pageDetailReady()) return;
     if (taskLocksRef.current.has("ocr")) {
@@ -2274,15 +2327,18 @@ export default function App() {
 
   // 미완료 페이지 일괄 실행. 여러 장이면 장수와 비용을 한 번 확인받는다.
   async function runUnfinishedOcr() {
-    const count = ocrReadyImages.length;
+    // 버튼에 보인 장수와 실제 실행 대상이 같도록 페이지를 지정해 보낸다(영역 분석 전 페이지는 들어가지 않는다).
+    const ids = ocrReadyImages.map((img) => img.id);
+    const count = ids.length;
     if (!count) return;
     if (count > 1 && !await askConfirm({ title: "미완료 페이지 일괄 실행", message: `${count}장의 글자인식·번역을 실행합니다. 페이지마다 LLM 호출 비용이 발생합니다.`, confirmLabel: `${count}장 실행` })) return;
-    runFinalStream("all");
+    runFinalStream("batch", false, ids);
   }
 
-  async function runFinalStream(target = "all", force = false) {
-    const targetImage = target === "all" || target === "failed" ? null : images.find((img) => img.id === target) || selected;
-    if (target !== "all" && target !== "failed" && !targetImage) return;
+  async function runFinalStream(target, force = false, batchIds = []) {
+    const targetImage = target === "batch" || target === "failed" ? null : images.find((img) => img.id === target) || selected;
+    if (target !== "batch" && target !== "failed" && !targetImage) return;
+    if (targetImage && keepsAiTranslatedFinal(targetImage)) return;
     if (taskLocksRef.current.has("ocr")) {
       setStatus("번역 작업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
       return;
@@ -2290,8 +2346,8 @@ export default function App() {
     const requestSid = sessionId;
     const startSelectedId = selectedIdRef.current;
     const modelLabel = (ocrModels.find((m) => m.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델").replace(/\s*\(.*\)$/, "");
-    const titleLabel = target === "all"
-      ? `미완료 페이지 일괄 번역 (${ocrReadyImages.length}장)`
+    const titleLabel = target === "batch"
+      ? `미완료 페이지 일괄 번역 (${batchIds.length}장)`
       : target === "failed"
         ? `실패 페이지 재시도 (${ocrNeedsAttentionImages.length}장)`
         : `${force ? "이 페이지 다시 번역" : "이 페이지 번역"} · ${targetImage?.name || target}`;
@@ -2310,14 +2366,13 @@ export default function App() {
     let streamError = "";
     let partialFailed = false;
     try {
-    await runTask("ocr", target === "all" ? "전체 OCR/번역" : "현재 이미지 OCR/번역", async () => {
+    await runTask("ocr", target === "batch" ? "미완료 OCR/번역" : "현재 이미지 OCR/번역", async () => {
       const logLines = [];
       setOcrLog("");
       const initialStatuses = {};
       images.forEach((img) => {
         const existingState = ocrStateForImage(img);
-        const alreadyDone = existingState === "done" || existingState === "skipped";
-        const shouldQueue = (target === "all" && (!alreadyDone || force)) || (target === "failed" && existingState === "failed") || target === img.id;
+        const shouldQueue = (target === "batch" && batchIds.includes(img.id)) || (target === "failed" && existingState === "failed") || target === img.id;
         initialStatuses[img.id] = { phase: "ocr", status: shouldQueue ? "queued" : existingState, detail: ocrDetailForImage(img) };
       });
       setImageStatuses(initialStatuses);
@@ -2337,6 +2392,7 @@ export default function App() {
           body: JSON.stringify({
             session_id: requestSid,
             image_id: target,
+            image_ids: batchIds,
             extra_prompt: extraPrompt,
             font_path: fontPath,
             overlay_guidance: target === selected?.id && selected?.detail_loaded ? overlayGuidancePayload(overlayGuidance) : null,
@@ -2725,7 +2781,7 @@ export default function App() {
       setImageGen((current) => current ? { ...current, running: false, finishedAt: Date.now() } : current);
       finishTaskProgress({
         error: genError || (finalFailedCount && !finalGeneratedCount ? `이미지 생성 실패 (${finalFailedCount}건)` : ""),
-        note: finalGeneratedCount ? `통번역 결과 ${finalGeneratedCount}장이 반영되었습니다.` : "",
+        note: finalGeneratedCount ? `통번역 이미지 ${finalGeneratedCount}장이 최종 출력으로 저장되었습니다. 부족하면 다시 시도하세요(이전 이미지는 보관).` : "",
         actionLabel: finalGeneratedCount && lastGeneratedId ? "결과 보기" : "",
         actionTargetId: lastGeneratedId,
       });
@@ -3304,7 +3360,7 @@ export default function App() {
       pageRegions={guidanceRegions.map((item) => ({ id: regionId(item), rect: aiEraseRegionRect(item) })).filter((item) => item.id != null && item.rect)}
       disabled={anyBusy || selected?.processing_excluded}
       onCandidate={handleAiEraseCandidate}
-      onApplied={reloadSelectedPage}
+      onApplied={handleAiEraseApplied}
       onPatches={setAiPatches}
       onSfxFound={addSfxRegions}
       setStatus={setStatus}
@@ -3477,7 +3533,19 @@ export default function App() {
                   <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
                 </span>
               </div> : null}
-              {effectiveGuidanceCompareMode === "masked" && (aiCandidateUrl || aiPatches.length) ? <div className="compare-variant-strip">
+              {shownEraseReview ? <div className="compare-variant-strip ai-erase-review" role="status">
+                <span><strong>AI 지움 완료</strong> · {[shownEraseReview.label, shownEraseReview.usage].filter(Boolean).join(" · ")} · {shownEraseReview.note}</span>
+                {effectiveGuidanceCompareMode === "masked" ? <div className="compare-variant-toggle" role="group" aria-label="AI 지움 전후 비교">
+                  <button type="button" className={showsEraseBefore ? "active" : ""} onClick={() => setAiEraseReview((current) => current && ({ ...current, before: true }))}>기본 지우기</button>
+                  <button type="button" className={!showsEraseBefore ? "active" : ""} onClick={() => setAiEraseReview((current) => current && ({ ...current, before: false }))}>AI 결과</button>
+                </div> : <button type="button" onClick={() => setGuidanceCompareMode("masked")}>결과 보기</button>}
+                <span className="compare-variant-actions">
+                  <button type="button" onClick={() => setAiEraseConfirmOpen(true)} disabled={anyBusy} title="같은 작업 창을 다시 엽니다. 새 결과가 나오면 지금 결과를 대신합니다.">다시 시도</button>
+                  <button type="button" onClick={undoReviewedAiErase} disabled={anyBusy}>되돌리기</button>
+                  <button type="button" className="primary" onClick={() => setAiEraseReview(null)}>확인</button>
+                </span>
+              </div> : null}
+              {!shownEraseReview && effectiveGuidanceCompareMode === "masked" && (aiCandidateUrl || aiPatches.length) ? <div className="compare-variant-strip">
                 {aiCandidateUrl ? <div className="compare-variant-toggle" role="group" aria-label="마스크 비교 대상">
                   <button type="button" className={!maskedShowsCandidate ? "active" : ""} onClick={() => setCompareVariant((current) => ({ ...current, masked: "current" }))} disabled={!maskedCurrentUrl}>지금 마스크</button>
                   <button type="button" className={maskedShowsCandidate ? "active candidate" : "candidate"} onClick={() => setCompareVariant((current) => ({ ...current, masked: "candidate" }))}>AI 지움 후보</button>
@@ -3822,13 +3890,20 @@ export default function App() {
                   <strong>{selectedRegion ? overlayItemLabel(selectedRegion) : "-"}</strong>
                 </div>
               </div>
+              {pageAiTranslated ? <div className="ai-translated-strip" role="status">
+                <span><strong>AI 통번역 이미지</strong> · 이 이미지가 그대로 최종 출력입니다. 기존 분석·번역은 쓰지 않습니다.</span>
+                <span className="ai-translated-actions">
+                  <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
+                </span>
+              </div> : null}
               <div className="overlay-stage-body">
                   <OverlayCanvas
                     ref={overlayCanvasRef}
-                    tool={overlayTool}
+                    readOnly={pageAiTranslated}
+                    tool={pageAiTranslated ? "select" : overlayTool}
                     setTool={setOverlayTool}
                     image={selected}
-                    overlayGuidance={overlayGuidance}
+                    overlayGuidance={pageAiTranslated ? NO_OVERLAY_GUIDANCE : overlayGuidance}
                     setOverlayGuidance={setOverlayGuidanceTracked}
                     selectedRegionId={selectedRegionRefValue()}
                     setSelectedRegionId={setSelectedRegionTracked}
@@ -3980,7 +4055,7 @@ export default function App() {
         <div className="section compact-section">
           <div className="row">
             <button className="primary" onClick={applyOverlay} disabled={overlayBusy || !canRenderOverlayImage(selected)} title={`편집한 내용으로 결과 이미지를 다시 그립니다 (${shortcutById("overlay.apply")}). 비용이 들지 않습니다.`}>글자 입히기 적용</button>
-            <button onClick={() => runFinal(true)} disabled={ocrBusy || !selected || selected.processing_excluded} title="현재 추가 번역 프롬프트로 이 페이지의 글자인식·번역부터 다시 실행합니다. LLM 호출 비용이 발생합니다.">재번역{TOKEN_TAG}</button>
+            <button onClick={() => runFinal(true)} disabled={ocrBusy || !selected || selected.processing_excluded || pageAiTranslated} title="현재 추가 번역 프롬프트로 이 페이지의 글자인식·번역부터 다시 실행합니다. LLM 호출 비용이 발생합니다.">재번역{TOKEN_TAG}</button>
             {/* 기록은 ref라 편집·Undo마다 올라가는 overlayEditVersion 리렌더 때 개수를 다시 읽는다 */}
             <button className="icon-button" onClick={() => stepOverlayHistory(-1)} disabled={!overlayHistoryRef.current.undo.length} aria-label="Overlay 편집 실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
             <button className="icon-button" onClick={() => stepOverlayHistory(1)} disabled={!overlayHistoryRef.current.redo.length} aria-label="Overlay 편집 다시 실행" title={`다시 실행 (${shortcutById("edit.redo")})`}>↷</button>

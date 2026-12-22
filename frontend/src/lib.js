@@ -1,5 +1,6 @@
 import { BOUNDARY_BASED, TEXT_BASED, isPreserveOriginal, regionProcessingBasis, usesEdgeBarrier } from "./regionTypes.js";
 export { BOUNDARY_BASED, TEXT_BASED, regionProcessingBasis, regionTypeLabel } from "./regionTypes.js";
+import { isAiTranslatedFinal } from "./ocrStatus.js";
 
 // 글자 입히기 글자 크기 프리셋(프로젝트 설정). 서버 pipeline/source_font_size.py의 FONT_SCALE_PRESETS와 같은 id를 쓴다.
 export const FONT_SCALE_PRESETS = [
@@ -360,7 +361,8 @@ export function segmentRenderRect(cluster, siblings, baseRegion) {
 }
 
 export function overlayControlItems(image, overlayGuidanceOverride = null) {
-  if (image?.processing_excluded) return [];
+  // AI 통번역 이미지가 최종 출력인 페이지에는 기존 분석·번역의 글자 박스를 얹지 않는다.
+  if (image?.processing_excluded || isAiTranslatedFinal(image)) return [];
   const layoutRegions = image?.overlay_layout?.regions;
   const guidanceRegions = (overlayGuidanceOverride || defaultOverlayGuidance(image))?.regions || {};
   const baseRegions = imageRegions(image);
@@ -577,8 +579,10 @@ export function integratedClusters(image) {
 }
 
 export function canRenderOverlayImage(image) {
+  // AI 통번역 이미지가 최종 출력이면 글자를 다시 입히지 않고 그 이미지를 그대로 쓴다.
   return Boolean(
-    image?.has_integrated_json
+    !isAiTranslatedFinal(image)
+    && image?.has_integrated_json
     && !image?.integrated_skipped
     && !image?.integrated?.skipped
     && image?.ocr_status?.status !== "skipped"

@@ -40,7 +40,7 @@ work_dir/
   inpaint/       inpaint 실험 산출물
   restore/       배경 복원·AI 글자 지우기 패치 상태 (restore/{name}/state.json, 마스크·확정 패치 PNG, jobs/)
   page_policy/   페이지 제외·복원 및 analysis_route 설정 (캐시와 독립, 원본/기존 결과 유지)
-  image_generation/ 이미지 생성 권장·요청·미검토 후보 (원본/최종 출력과 분리)
+  image_generation/ 이미지 생성 권장·요청·결과와 바뀌기 전 최종 출력 보관본
   reviews/       MCP 검토 초안 (reviews/{image_id}/{proposal_id}.json; guidance와 별도, 미적용 상태)
   misc/          기타 임시 디버그 산출물
 ```

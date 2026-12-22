@@ -1593,6 +1593,9 @@ def test_run_final_stream_persists_failed_ocr_status(tmp_path, monkeypatch):
     session = app.ensure_session(session_id)
     session["images"] = [{"id": "page1", "name": "page1.jpg", "input_path": str(image_path)}]
     app.save_session(session)
+    analyzed = app.image_record(session_id, image_path)
+    Path(analyzed["regions_json"]).parent.mkdir(parents=True, exist_ok=True)
+    Path(analyzed["regions_json"]).write_text('{"analysis_status": "complete", "regions": [{"region_id": 1}]}', encoding="utf-8")
 
     def fail_run_final_for_item(*args, **kwargs):
         raise RuntimeError("Gemini timeout")
@@ -1627,6 +1630,8 @@ def test_run_final_stream_skips_images_with_existing_integrated_result(tmp_path,
     Path(completed_record["integrated_json"]).parent.mkdir(parents=True, exist_ok=True)
     Path(completed_record["integrated_json"]).write_text("[]", encoding="utf-8")
     pending_record = app.image_record(session_id, image_b)
+    Path(pending_record["regions_json"]).parent.mkdir(parents=True, exist_ok=True)
+    Path(pending_record["regions_json"]).write_text('{"analysis_status": "complete", "regions": [{"region_id": 1}]}', encoding="utf-8")
     calls = []
 
     def fake_run_final_for_item(session_id_arg, item, *args, **kwargs):
@@ -1643,7 +1648,7 @@ def test_run_final_stream_skips_images_with_existing_integrated_result(tmp_path,
     events = list(app.stream_run_final(app.RunFinalRequest(session_id=session_id, image_id="all")))
 
     assert calls == ["page2"]
-    assert any("이미 OCR 결과가 있는 1개 파일은 건너뜁니다." in event for event in events)
+    assert any("이미 결과가 있는 1개 파일은 건너뜁니다." in event for event in events)
     assert pending_record["id"] == "page2"
 
 
@@ -1853,6 +1858,9 @@ def test_run_final_stream_marks_missing_ocr_sheet_as_skipped(tmp_path, monkeypat
     session = app.ensure_session(session_id)
     session["images"] = [{"id": "page1", "name": "page1.jpg", "input_path": str(image_path)}]
     app.save_session(session)
+    analyzed = app.image_record(session_id, image_path)  # 영역은 있고 OCR 시트만 없다
+    Path(analyzed["regions_json"]).parent.mkdir(parents=True, exist_ok=True)
+    Path(analyzed["regions_json"]).write_text('{"analysis_status": "complete", "regions": [{"region_id": 1}]}', encoding="utf-8")
 
     events = list(app.stream_run_final(app.RunFinalRequest(session_id=session_id, image_id="all")))
 

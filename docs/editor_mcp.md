@@ -37,7 +37,7 @@ Codex는 프로젝트 로컬 MCP 설정을 지원하며 신뢰된 프로젝트�
 | `inspect_image_generation` | 권장 근거·미검토 후보 조회 | 없음 |
 | `recommend_image_generation` | 생성 권장/선택 근거 기록 | 페이지별 생성 자료 폴더 |
 | `prepare_image_generation` | 원본·용어집·번역이 고정된 요청 묶음 준비 | 같은 폴더의 요청 JSON |
-| `register_generated_image` | 내장 생성 반환 파일을 해당 페이지의 후보로 등록 | 같은 폴더의 후보·메타데이터 |
+| `register_generated_image` | 내장 생성 반환 파일을 등록하고 바로 최종 출력으로 적용(이전 최종 출력은 보관) | 같은 폴더의 후보·메타데이터 |
 
 MCP 도구명은 프로토콜 계약이다. UI 문구가 바뀌어도 도구명과 JSON 키를 화면 이름에 맞춰 일괄 치환하지 않는다.
 

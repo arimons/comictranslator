@@ -1746,6 +1746,11 @@ def image_record(
     export_recovery_path = json_dir / f"{stem}_export_recovery.json"
     export_recovery = load_json(export_recovery_path, default={})
     has_image_generation_fallback = isinstance(export_recovery, dict) and export_recovery.get("status") == "generated"
+    ocr_status = load_json(json_dir / f"{stem}_ocr_status.json", default={})
+    # 영역 분석 전에 번역을 돌려 남은 '건너뜀' 표시는 번역 결과가 아니다. 미번역으로 읽어야 분석을 마친 뒤 번역 대상이 된다.
+    not_run_skip = is_analysis_not_run_skip(ocr_status)
+    if not_run_skip:
+        ocr_status = {}
     record = {
         "id": stem,
         "processing_excluded": excluded,
@@ -1788,8 +1793,8 @@ def image_record(
         # 확정 패치를 얹은 현재 지우기 결과. 분석 탭 "마스크" 미리보기가 masked.jpg 대신 이것을 보여 준다.
         "restore_preview_url": file_url(restore_dir / "preview.png"),
         "has_effective_text_groups": (json_dir / f"{stem}_text_groups_effective.json").exists(),
-        "has_integrated_json": not excluded and (json_dir / f"{stem}_integrated.json").exists(),
-        "ocr_status": load_json(json_dir / f"{stem}_ocr_status.json", default={}),
+        "has_integrated_json": not excluded and not not_run_skip and (json_dir / f"{stem}_integrated.json").exists(),
+        "ocr_status": ocr_status,
         "image_generation_recommendation": load_json(work / "image_generation" / stem / "recommendation.json", default={}),
         "export_recovery": export_recovery,
         "has_image_generation_fallback": has_image_generation_fallback,
@@ -1827,6 +1832,8 @@ def image_record(
     else:
         record.update(_cached_json_flags(json_dir / f"{stem}_regions.json", _regions_flags, default={}))
         record.update(_cached_json_flags(json_dir / f"{stem}_integrated.json", _integrated_flags, default=[]))
+    if not_run_skip:
+        record.update({"integrated_skipped": False, "integrated_message": ""})
     # 번역 뒤 영역이 바뀌었는지. 번역 시점 서명이 없는 예전 결과는 판정하지 않는다.
     translated_sig = (record.get("ocr_status") or {}).get("regions_signature")
     record["ocr_stale"] = bool(
@@ -2112,8 +2119,14 @@ def mark_ocr_status(record: dict[str, Any], status: str, detail: str = "", messa
     )
 
 
+def is_analysis_not_run_skip(status: Any) -> bool:
+    return isinstance(status, dict) and status.get("status") == "skipped" and status.get("message") == OCR_SKIP_REASON_ANALYSIS_NOT_RUN
+
+
 def ocr_completed_for_record(record: dict[str, Any]) -> bool:
     status = load_json(Path(record["ocr_status_json"]), default={})
+    if is_analysis_not_run_skip(status):
+        return False
     if isinstance(status, dict) and status.get("status") in {"done", "skipped"}:
         return True
     integrated_path = Path(record["integrated_json"])
@@ -2125,7 +2138,9 @@ def ocr_completed_for_record(record: dict[str, Any]) -> bool:
 
 def mark_ocr_skipped(record: dict[str, Any], reason: str, missing: list[str], analysis_state: dict[str, Any]) -> None:
     write_json(Path(record["integrated_json"]), ocr_skip_payload(reason, missing, analysis_state))
-    for key in ("final_jpg", "overlay_layout_json"):
+    # AI 통번역으로 만든 최종 출력은 번역을 건너뛰었다고 지우지 않는다(다시 만들려면 비용이 든다).
+    stale_outputs = ("overlay_layout_json",) if record.get("has_image_generation_fallback") else ("final_jpg", "overlay_layout_json")
+    for key in stale_outputs:
         path = Path(record[key])
         if path.exists() or path.is_symlink():
             path.unlink()
@@ -2705,9 +2720,12 @@ def rerender_final_after_analysis(session_id: str, image_id: str, source: dict[s
 
     final이 있던 페이지는 새 masked 위에 글자를 다시 입혀 Overlay 탭이 옛 원문 잔여물을 보이지 않게 한다. API 호출은 없다.
     OCR 결과가 없거나 렌더에 실패하면 조용히 넘어간다(분석 적용 자체는 성공으로 둔다).
+    AI 통번역으로 바꾼 최종 출력은 렌더하면 지워지므로 건드리지 않는다.
     """
     try:
         record = image_record(session_id, Path(source["input_path"]), source.get("image_sha256"), source, probe_image=False, include_detail=False)
+        if record.get("has_image_generation_fallback"):
+            return None
         if not Path(record["final_jpg"]).exists() or not Path(record["integrated_json"]).exists():
             return None
         render_overlay_for_record(record, None)
@@ -3024,13 +3042,24 @@ def stream_run_final(req: RunFinalRequest):
                 skipped_complete = 0
                 for item in targets:
                     record = image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"))
-                    if ocr_completed_for_record(record):
+                    # AI 통번역 이미지가 최종 출력인 페이지도 끝난 페이지다. 번역하면 그 이미지를 덮어쓴다.
+                    if ocr_completed_for_record(record) or (record["has_image_generation_fallback"] and record["final_url"]):
                         skipped_complete += 1
                     else:
                         pending_targets.append(item)
                 if skipped_complete:
-                    emit({"type": "log", "message": f"이미 OCR 결과가 있는 {skipped_complete}개 파일은 건너뜁니다."})
+                    emit({"type": "log", "message": f"이미 결과가 있는 {skipped_complete}개 파일은 건너뜁니다."})
                 targets = pending_targets
+                total = len(targets)
+            if req.image_id == "all":
+                # 영역 분석 전 페이지는 번역할 것이 없다. 대상에 넣으면 '건너뜀' 표시만 남는다.
+                analyzed = [
+                    item for item in targets
+                    if Path(image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"), include_detail=False)["regions_json"]).exists()
+                ]
+                if len(analyzed) < total:
+                    emit({"type": "log", "message": f"영역 분석 전인 {total - len(analyzed)}개 파일은 대상에서 뺍니다."})
+                targets = analyzed
                 total = len(targets)
             if total == 0:
                 emit({"type": "log", "message": "OCR/번역할 이미지가 없습니다."})
@@ -3206,6 +3235,12 @@ def build_session_psd_export_zip(session_id: str) -> Path:
     return zip_path
 
 
+def keep_previous_final(session_id: str, record: dict[str, Any]) -> None:
+    """통번역을 다시 시도하기 전에 지금 최종 출력을 생성 결과 폴더에 보관한다. 새 결과가 별도 확정 없이 최종 출력을 바꾸기 때문이다."""
+    if Path(record["final_jpg"]).exists():
+        ImageGenerationStore(ROOT).preserve_final(session_id, record["id"], record["final_jpg"], "replaced")
+
+
 def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dict[str, Any]:
     data = load_session(req.session_id)
     requested_ids = set(req.image_ids or [])
@@ -3231,6 +3266,7 @@ def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dic
             with lock:
                 logs.append(f"[{name}] {message}")
 
+        keep_previous_final(req.session_id, record)
         ok = redraw_image_with_openai(
             record["input_path"],
             record["final_jpg"],
@@ -3310,6 +3346,7 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
                     emit({"type": "log", "image_id": image_id, "message": f"[{item_name}] {message}"})
 
                 emit({"type": "log", "image_id": record["id"], "message": f"[{index}/{total}] {name} 이미지 생성 시작"})
+                keep_previous_final(req.session_id, record)
                 ok = redraw_image_with_openai(
                     record["input_path"],
                     record["final_jpg"],

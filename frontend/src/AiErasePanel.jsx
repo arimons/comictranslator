@@ -175,8 +175,9 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       failed: "마스크에는 반영했지만 최종 출력을 다시 그리지 못했습니다. 글자 입히기에서 다시 렌더하세요.",
     }[info.final_rerender] || "마스크에 반영했습니다.";
     const sfxNote = doneJob.meta?.sfx_error ? ` 효과음 찾기는 실패했습니다(${doneJob.meta.sfx_error}).` : doneJob.meta?.sfx_count ? ` 효과음 ${doneJob.meta.sfx_count}개를 찾아 함께 지웠습니다.` : "";
-    setStatus?.(`${target} 적용했습니다 (${fmtUsage(doneJob.meta)}). ${rerenderNote}${sfxNote}${redrawNote} 마음에 들지 않으면 'AI 글자 지우기' 카드에서 되돌리기를 누르세요.`);
-    onApplied?.();
+    setStatus?.(`${target} 적용했습니다 (${fmtUsage(doneJob.meta)}). ${rerenderNote}${sfxNote}${redrawNote} 비교 미리보기에서 결과를 확인하세요. 부족하면 다시 시도할 수 있습니다.`);
+    // 결과를 바로 확인하도록 비교 미리보기에 띄울 내용을 함께 넘긴다.
+    onApplied?.({ patchId: doneJob.job_id, label: patchLabel(doneJob.meta || {}), usage: fmtUsage(doneJob.meta), note: rerenderNote });
     // 함께 찾은 효과음은 텍스트 기반 영역 후보로 가이드에 추가한다(변경사항 적용을 눌러야 영역이 만들어진다).
     if (doneJob.meta?.sfx_items?.length) onSfxFound?.(doneJob.meta.sfx_items);
   }

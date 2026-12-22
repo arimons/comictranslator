@@ -2,6 +2,11 @@
 // imageStatuses는 진행 중인 작업이 보내 준 페이지별 상태(App.jsx의 imageStatuses)다.
 // App.jsx에서 그대로 옮겼고 proof/src/test_ocr_status.mjs가 검사한다. 다른 모듈을 import하지 않는다.
 
+// 영역 분석 전에 돌려 남은 '건너뜀'(analysis_not_run)은 번역을 건너뛴 것이 아니라 아직 안 한 것이다.
+const translationSkipped = (img) => Boolean(
+  img.integrated_skipped || (img.integrated?.skipped && img.integrated.reason !== "analysis_not_run")
+);
+
 export function ocrStateForImage(img, imageStatuses) {
   if (img.processing_excluded) return "skipped";
   const liveStatus = imageStatuses[img.id];
@@ -11,7 +16,7 @@ export function ocrStateForImage(img, imageStatuses) {
   const savedState = img.ocr_status?.status;
   if (savedState === "failed" || savedState === "skipped") return savedState;
   if (savedState === "done") return "done";
-  if (img.integrated_skipped || img.integrated?.skipped) return "skipped";
+  if (translationSkipped(img)) return "skipped";
   if (img.has_integrated_json) return "done";
   if (img.final_url) return "done";
   // 영역 분석 전인 페이지는 실패가 아니라 아직 손대지 않은 대기열이다. 실패는 OCR·번역 호출이 실제로 실패한 경우만.
@@ -25,7 +30,7 @@ export function ocrDetailForImage(img, imageStatuses) {
   if (detail) return detail;
   if (img.ocr_status?.detail) return img.ocr_status.detail;
   if (img.ocr_status?.message) return img.ocr_status.message;
-  if (img.integrated_skipped || img.integrated?.skipped) return img.integrated_message || img.integrated?.message || "OCR/번역 스킵";
+  if (translationSkipped(img)) return img.integrated_message || img.integrated?.message || "OCR/번역 스킵";
   if (img.has_integrated_json) return "integrated.json 있음";
   if (img.final_url) return "final ready";
   if (img.indexed_sheet_url) return "ready";
@@ -52,4 +57,9 @@ export const isImageGenerationFallback = (img) => (
   Boolean(img?.has_image_generation_fallback)
   || img?.export_recovery?.status === "generated"
   || img?.export_recovery?.source === "image_generation_fallback"
+);
+
+// 최종 출력이 AI 통번역 이미지인 페이지. 글자 입히기 탭은 기존 분석·번역을 쓰지 않고 이 이미지를 그대로 보여 준다.
+export const isAiTranslatedFinal = (img) => (
+  !img?.processing_excluded && isImageGenerationFallback(img) && Boolean(img?.final_url)
 );
