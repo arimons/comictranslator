@@ -47,7 +47,9 @@ def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original
         "This is a crop of a manga page. Replace the hand-drawn Japanese sound-effect lettering (onomatopoeia) "
         f"in {'this area' if len(rects) == 1 else 'these areas, which together form one sound effect'} ({boxes}){source} with {target}. "
         "Match the original lettering style: stroke weight, outline, color, slant, perspective, size and position, so it looks "
-        "drawn by the same artist. Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
+        "drawn by the same artist. The Korean must stay clearly legible as exactly those syllables: keep every jamo complete "
+        "and recognizable even when stylized or slanted (ㅇ stays a clearly open round ring, never flattened into a line or "
+        "dash; ㅊ keeps its short top stroke; double consonants only where written). Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
         "the artwork, screentone and lines behind it naturally. If the Korean is longer, keep it inside roughly the same area. "
         "Keep everything outside that area exactly the same. Do not add any other text, letters or objects."
         + (f" Layout instruction from the translator (Korean): {layout.strip()}" if layout.strip() else "")
