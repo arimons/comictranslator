@@ -49,6 +49,30 @@ def font_scale_for_preset(preset: str | None) -> float | None:
     """프리셋 id의 배수. 모르는 값이면 기본 프리셋을 쓴다. 'fill'이면 None(상한 없음)."""
     entry = FONT_SCALE_PRESETS.get(preset or "") or FONT_SCALE_PRESETS[DEFAULT_FONT_SCALE_PRESET]
     return entry["scale"]
+
+
+# 대표 글자 크기(project.json의 overlay_body_font_pt, 세로 1920px 기준 pt). 영역별 추정에는 줄 상자 오차가 섞여
+# 같은 대사도 28-45로 흩어진다(7권 실측). 자동 크기가 대표값의 이 비율 안이면 대표값으로 맞추고, 벗어나면
+# 작은 혼잣말·큰 외침으로 보고 그대로 둔다.
+BODY_FONT_RANGE = 0.2
+BODY_FONT_PT_LIMITS = (12, 120)
+
+
+def body_font_pt(session: dict[str, Any] | None) -> int | None:
+    """프로젝트에 저장한 대표 글자 크기(pt). 없거나 범위를 벗어난 값이면 None(맞추지 않음)."""
+    try:
+        value = int((session or {}).get("overlay_body_font_pt") or 0)
+    except (TypeError, ValueError):
+        return None
+    low, high = BODY_FONT_PT_LIMITS
+    return value if low <= value <= high else None
+
+
+def snaps_to_body_font(font_size: float, body_px: float | None) -> bool:
+    """자동으로 정한 크기가 대표 크기와 다르지만 맞출 만큼 가까운지."""
+    return bool(body_px) and font_size != body_px and abs(font_size - body_px) <= body_px * BODY_FONT_RANGE
+
+
 # 같은 글묶음 안에서 가장 넓은 줄의 이 비율보다 좁은 줄은 후리가나·문장부호 줄로 보고 뺀다.
 _NARROW_LINE_RATIO = 0.6
 # 줄이 하나뿐인 영역의 추정값을 페이지 중앙값의 이 범위 안으로 당긴다.

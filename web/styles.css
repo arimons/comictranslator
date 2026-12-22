@@ -3114,6 +3114,22 @@ button.wide {
   pointer-events: none;
 }
 
+.shortcut-toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.shortcut-toast button {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  padding: 4px 10px;
+  font-weight: 700;
+}
+
 /* 작품별 용어집은 편집 상태와 독립된 창에서 검토한다. */
 .glossary-backdrop { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0006; }
 .glossary-dialog { width: min(760px, 100%); max-height: 90vh; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 24px; box-shadow: var(--shadow); text-align: left; }
@@ -3877,6 +3893,9 @@ button:disabled .paid-tag { opacity: .55; }
 .project-default-font-row { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); display: grid; gap: 4px; }
 .project-default-font-row label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .project-default-font-row small { padding: 1px 6px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: 10px; font-weight: 700; }
+
+.body-font-row span { display: flex; gap: 6px; }
+.body-font-row input { flex: 1; min-width: 0; }
 
 /* 상단 공용 번역·작업 드로어 (기본 슬라이드 / 넓게 보기 4단 보드) */
 .jobs-drawer-backdrop { position: fixed; inset: 0; z-index: 220; background: rgba(15, 23, 42, 0.28); display: flex; justify-content: flex-end; }

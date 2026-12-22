@@ -362,6 +362,10 @@ export default function App() {
   // 프로젝트 글자 크기 프리셋(project.json overlay_font_scale_preset). 바꾸면 이미 그린 페이지를 모두 다시 그린다.
   const [fontScalePreset, setFontScalePreset] = useState(DEFAULT_FONT_SCALE_PRESET);
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
+  // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
+  const [bodyFontPt, setBodyFontPt] = useState("");
+  const [bodyFontDraft, setBodyFontDraft] = useState("");
+  const bodyFontLoadedRef = useRef("");
   // 프로젝트를 만들기 전(홈 화면)에 고른 프리셋. 프로젝트가 생기면 처음 읽을 때 한 번 저장한다.
   const pendingFontScaleRef = useRef("");
   // 서버에 기록된 이 프로젝트의 마지막 페이지(refresh가 채운다)
@@ -377,7 +381,7 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   // 영역 분석 상단 바의 펼침 메뉴("history" | "more" | null). 바깥을 누르면 닫는다.
   const { guidanceMenu, setGuidanceMenu, guidanceMenuRef } = useTopbarMenu();
-  const { shortcutToast, showShortcutToast } = useShortcutToast(setStatus);
+  const { shortcutToast, showShortcutToast, hideShortcutToast } = useShortcutToast(setStatus);
   const fileRef = useRef(null);
   const editorCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
@@ -676,21 +680,37 @@ export default function App() {
     setFontScalePreset(preset);
     if (!sid) { pendingFontScaleRef.current = preset; return; }
     const label = FONT_SCALE_PRESETS.find((item) => item.id === preset)?.label || preset;
+    if (!await redrawWithFontSettings(sid, { preset }, label)) setFontScalePreset(previous);
+  }
+
+  // 대표 글자 크기를 정하면 자동 크기가 ±20% 안인 대사를 모두 그 크기로 맞춰 다시 그린다. 빈 값이면 끈다.
+  async function applyBodyFontPt() {
+    const sid = sessionIdRef.current;
+    const next = bodyFontDraft === "" ? "" : Math.round(Number(bodyFontDraft));
+    if (!sid || fontScaleBusy || next === bodyFontPt) return;
+    if (await redrawWithFontSettings(sid, { body_font_pt: next || 0 }, next ? `대표 ${next}pt` : "대표 크기 없음") && sessionIdRef.current === sid) {
+      setBodyFontPt(next);
+      setBodyFontDraft(next);
+    }
+  }
+
+  async function redrawWithFontSettings(sid, settings, label) {
     setFontScaleBusy(true);
     try {
       let result = null;
-      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, preset, font_path: fontPath || null }) }, (event) => {
+      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, ...settings, font_path: fontPath || null }) }, (event) => {
         if (sessionIdRef.current !== sid) return;
         if (event.type === "start") setStatus(`글자 크기를 '${label}'로 바꾸고 ${event.total}장을 다시 그립니다.`);
         if (event.type === "progress") setStatus(`글자 크기 '${label}' 다시 그리는 중 ${event.done}/${event.total}`);
         if (event.type === "complete") result = event;
       });
-      if (sessionIdRef.current !== sid) return;
+      if (sessionIdRef.current !== sid) return true;
       await refresh(sid);
       setStatus(result ? `글자 크기를 '${label}'로 바꿨습니다. ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.` : `글자 크기를 '${label}'로 바꿨습니다.`);
+      return true;
     } catch (err) {
-      setFontScalePreset(previous);
       setStatus(`글자 크기 변경 실패: ${String(err.message || err)}`);
+      return false;
     } finally {
       setFontScaleBusy(false);
     }
@@ -996,7 +1016,18 @@ export default function App() {
     updateOverlayRegions(boxKeys, { restore_original: hide ? true : undefined });
     if (freeKeys.length) setSelectedRegionTracked(boxKeys[0]);
     const label = boxKeys.length > 1 ? `${boxKeys.length}개 박스` : overlayKeyLabel(boxKeys[0]);
-    setStatus(hide ? `${label} 삭제: 원본으로 되돌림 (다시 누르면 되살리기)` : `${label} 되살림`);
+    if (!hide) { hideShortcutToast(); setStatus(`${label} 되살림`); return true; }
+    // 상태 줄은 자동 적용 문구가 바로 덮으므로, 지운 사실과 되살리기를 알림으로 따로 보여 준다.
+    const imageId = selectedIdRef.current;
+    showShortcutToast(`${label} 삭제: 원본으로 되돌렸습니다`, {
+      label: "되살리기",
+      onClick: () => {
+        // 알림이 떠 있는 동안 다른 쪽으로 넘어갔으면 그 쪽의 같은 번호 박스를 건드리지 않는다.
+        if (selectedIdRef.current !== imageId) { setStatus("박스를 지운 쪽으로 돌아가 '박스 되살리기'를 눌러 주세요"); return; }
+        updateOverlayRegions(boxKeys, { restore_original: undefined });
+        setStatus(`${label} 되살림`);
+      },
+    });
     return true;
   }
 
@@ -1225,6 +1256,13 @@ export default function App() {
     serverLastImageIdRef.current = data.last_image_id || "";
     if (!projectNameDirtyRef.current) {
       setProjectName(data.session?.project_name || "");
+    }
+    const savedBodyFont = data.session?.overlay_body_font_pt || "";
+    // 목록을 다시 읽을 때마다 입력 중인 값을 지우지 않도록 저장값이 바뀐 때만 칸을 채운다.
+    if (bodyFontLoadedRef.current !== `${sid}:${savedBodyFont}`) {
+      bodyFontLoadedRef.current = `${sid}:${savedBodyFont}`;
+      setBodyFontPt(savedBodyFont);
+      setBodyFontDraft(savedBodyFont);
     }
     const savedFontScale = data.session?.overlay_font_scale_preset || "";
     const pendingFontScale = pendingFontScaleRef.current;
@@ -1660,9 +1698,14 @@ export default function App() {
     undo: () => (activeTab === "overlay" ? stepOverlayHistory(-1) : tool === "dots" ? undoDotFill() : undoGuidance()),
     redo: () => (activeTab === "overlay" ? stepOverlayHistory(1) : tool === "dots" ? redoDotFill() : redoGuidance()),
     "guidance.tg.delete": () => editorCanvasRef.current?.excludeSelection() ?? false,
-    delete: () => {
+    delete: (event) => {
       if (activeTab === "guidance") return editorCanvasRef.current?.deleteSelection() ?? false;
       if (overlayCanvasRef.current?.hasSelectedEraser()) return overlayCanvasRef.current.deleteSelectedEraser();
+      // 글 편집이 끝난 줄 모르고 Backspace를 눌러 박스가 통째로 지워지는 일이 있었다(7권 00008 R2). 박스는 Delete로만 지운다.
+      if (event.code === "Backspace") {
+        if (groupKeys.length) showShortcutToast(`박스는 '박스 삭제' 버튼이나 ${shortcutById("overlay.delete")} 키(맥 노트북은 fn+delete)로 지웁니다. 글을 고치려면 Enter를 누르세요`);
+        return true;
+      }
       return toggleOverlayItemsHidden();
     },
     "overlay.resetLayout": () => {
@@ -4083,8 +4126,8 @@ export default function App() {
               ) : null}
               <div className="side-section-head overlay-style-head">
                 <button type="button" className="overlay-style-toggle" onClick={toggleOverlayStyleOpen} aria-expanded={overlayStyleOpen}
-                  title={overlayStyleOpen ? "색·외곽선·기본 글꼴 접기" : "색·외곽선·기본 글꼴 펼치기"}>
-                  <span aria-hidden="true">{overlayStyleOpen ? "▾" : "▸"}</span><h2>색 · 외곽선 · 기본 글꼴</h2>
+                  title={overlayStyleOpen ? "색·외곽선·프로젝트 글자 크기·글꼴 접기" : "색·외곽선·프로젝트 글자 크기·글꼴 펼치기"}>
+                  <span aria-hidden="true">{overlayStyleOpen ? "▾" : "▸"}</span><h2>색 · 외곽선 · 프로젝트 글자 크기·글꼴</h2>
                 </button>
               </div>
               {overlayStyleOpen ? <>
@@ -4110,6 +4153,16 @@ export default function App() {
                   title="프로젝트 전체의 자동 글자 크기 기준입니다. 바꾸면 이미 그린 페이지를 모두 다시 그립니다(직접 지정한 크기는 그대로)">
                   {FONT_SCALE_PRESETS.map((item) => <option key={item.id} value={item.id} title={item.note}>{item.label}</option>)}
                 </select>
+              </div>
+              <div className="project-default-font-row body-font-row">
+                <label htmlFor="body-font-pt">대표 글자 크기 <small>전체 다시 그림</small></label>
+                <span>
+                  <input id="body-font-pt" type="number" min="12" max="120" placeholder="끔" value={bodyFontDraft} disabled={fontScaleBusy}
+                    onChange={(e) => setBodyFontDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) applyBodyFontPt(); }}
+                    title="pt 단위(세로 1920px 페이지 기준). 자동 크기가 이 값의 ±20% 안인 대사를 모두 이 크기로 맞춥니다. 더 작거나 큰 글자와 직접 지정한 크기는 그대로입니다. 비우면 끕니다" />
+                  <button type="button" onClick={applyBodyFontPt} disabled={fontScaleBusy || String(bodyFontDraft) === String(bodyFontPt)}>적용</button>
+                </span>
               </div>
               {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) !== "etc" ? (
                 <div className="project-default-font-row">
@@ -4289,7 +4342,14 @@ export default function App() {
         runUnfinishedOcr={runUnfinishedOcr}
         tokenTag={TOKEN_TAG}
       />
-      {shortcutToast ? <div className="shortcut-toast" role="status" aria-live="polite">{shortcutToast}</div> : null}
+      {shortcutToast ? (
+        <div className={`shortcut-toast${shortcutToast.action ? " has-action" : ""}`} role="status" aria-live="polite">
+          {shortcutToast.text}
+          {shortcutToast.action ? (
+            <button type="button" onClick={() => { hideShortcutToast(); shortcutToast.action.onClick(); }}>{shortcutToast.action.label}</button>
+          ) : null}
+        </div>
+      ) : null}
       <DialogHost />
       <SpeakerPicker
         open={speakerPickerOpen}

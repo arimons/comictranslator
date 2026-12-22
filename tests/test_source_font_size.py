@@ -85,3 +85,69 @@ def test_legacy_project_without_preset_keeps_fill_mode():
     assert effective_font_scale_preset({"created_at": "2026-12-05T10:00:00"}) == "commercial"
     # 직접 고른 값은 만든 시점과 관계없이 그대로 쓴다.
     assert effective_font_scale_preset({**legacy, "overlay_font_scale_preset": "commercial"}) == "commercial"
+
+
+def test_body_font_snaps_only_nearby_sizes():
+    from pipeline.source_font_size import body_font_pt, snaps_to_body_font
+
+    assert [size for size in (28, 29, 36, 43, 44) if snaps_to_body_font(size, 36)] == [29, 43]
+    assert not snaps_to_body_font(30, None)
+    assert body_font_pt({"overlay_body_font_pt": 36}) == 36
+    assert body_font_pt({}) is None and body_font_pt({"overlay_body_font_pt": 0}) is None
+
+
+def test_body_font_unifies_auto_sizes_and_keeps_manual_size():
+    import numpy as np
+
+    from pipeline.render_text_overlay import prepare_page_layouts
+
+    image = np.full((1920, 1350, 3), 255, np.uint8)
+    caps = {1: 30, 2: 41, 3: 24, 4: 30}  # 3은 작은 혼잣말, 4는 사람이 크기를 정한 대사
+    clusters, flood = [], {}
+    for tg, cap in caps.items():
+        rect = [100, 100 + 420 * (tg - 1), 320, 340]
+        clusters.append({"matched_cluster": [tg], "text_translated": "오늘은 날씨가 좋아서 산책을 했다", "location": "bubble",
+                         "matched_cluster_details": [{"bounding_rect": rect, "lines": [{"bbox": rect}]}]})
+        flood[tg] = {"region_id": tg, "anchor_ids": [tg], "safe_text_rect": rect, "bubble_rect": rect,
+                     "is_valid": True, "region_type_guess": "bubble", "source_font_cap": cap}
+    guidance = {"regions": {"4": {"font_size": 30}}}
+
+    def sizes(**kwargs):
+        prepared = prepare_page_layouts(image, clusters, flood_info_by_anchor=flood, overlay_guidance=guidance, **kwargs)
+        return [item[4].font_size for item in prepared]
+
+    assert sizes() == [30, 41, 24, 30]
+    assert sizes(body_font_pt=36) == [36, 36, 24, 30]
+
+
+def test_body_font_request_keeps_preset_and_can_be_turned_off(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    app.save_session({**app.ensure_session("book"), "overlay_font_scale_preset": "mobile"})
+    client = TestClient(app.create_app())
+
+    def post(**body):
+        return client.post("/api/session/overlay-font-scale", json={"session_id": "book", **body}).status_code
+
+    assert post(body_font_pt=5) == 400 and post() == 400
+    assert post(body_font_pt=36) == 200
+    saved = app.load_session("book")
+    assert (saved["overlay_font_scale_preset"], saved["overlay_body_font_pt"]) == ("mobile", 36)
+    assert post(body_font_pt=0) == 200
+    assert app.project_body_font_pt_for_record({"integrated_json": str(app.session_dir("book") / "work/json/x.json")}) is None
+
+
+def test_grow_into_safe_rect_uses_padding_but_not_beyond():
+    from PIL import Image, ImageDraw
+
+    from pipeline.render_text_overlay import FONT_PATH, Layout, grow_into_safe_rect
+
+    draw = ImageDraw.Draw(Image.new("RGB", (600, 600), "white"))
+    layout = Layout(30, ["오늘은 날씨가", "참 좋다"], (120, 118, 160, 64), 34, 150, 64, 2)
+    grown = grow_into_safe_rect(draw, layout, FONT_PATH, 36, [90, 100, 220, 100])
+    assert grown.font_size == 36 and grown.lines == layout.lines
+    assert grown.measured_width <= grown.inner_rect[2] and grown.measured_height <= grown.inner_rect[3]
+    assert grow_into_safe_rect(draw, layout, FONT_PATH, 36, [118, 116, 164, 68]) is None

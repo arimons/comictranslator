@@ -522,7 +522,8 @@ class SessionLastPageRequest(BaseModel):
 
 class SessionFontScaleRequest(BaseModel):
     session_id: str
-    preset: str
+    preset: str = ""  # 비우면 프리셋은 그대로 둔다
+    body_font_pt: int | None = None  # 대표 글자 크기. None이면 그대로 두고, 0이면 끈다
     font_path: str | None = None
 
 
@@ -2656,6 +2657,7 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
         overlay_layout_output=Path(record["overlay_layout_json"]),
         restore_state_path=Path(record["restore_state_json"]) if Path(record["restore_state_json"]).exists() else None,
         source_font_scale=project_font_scale_for_record(record),
+        body_font_pt=project_body_font_pt_for_record(record),
     )
     if log_callback is not None:
         log_callback(f"  ✅ overlay 렌더 완료: {count}개")
@@ -2677,17 +2679,33 @@ def project_font_scale_for_record(record: dict[str, Any]) -> float | None:
     return font_scale_for_preset(preset)
 
 
+def project_body_font_pt_for_record(record: dict[str, Any]) -> int | None:
+    """페이지가 속한 프로젝트의 대표 글자 크기(pt). 정하지 않았으면 None."""
+    from pipeline.source_font_size import body_font_pt
+
+    try:
+        return body_font_pt(load_session(Path(record["integrated_json"]).parents[2].name))
+    except (KeyError, IndexError, OSError, ValueError, HTTPException):
+        return None
+
+
 def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
-    """프로젝트 글자 크기 프리셋을 저장하고, 이미 그린 페이지를 모두 새 배수로 다시 그린다(유료 호출 없음).
+    """프로젝트 글자 크기 설정(프리셋·대표 크기)을 저장하고, 이미 그린 페이지를 모두 다시 그린다(유료 호출 없음).
 
     AI 통번역으로 바꾼 최종 출력과 처리 제외 페이지는 건드리지 않는다.
     """
-    from pipeline.source_font_size import FONT_SCALE_PRESETS
+    from pipeline.source_font_size import BODY_FONT_PT_LIMITS, FONT_SCALE_PRESETS
 
-    if req.preset not in FONT_SCALE_PRESETS:
+    low, high = BODY_FONT_PT_LIMITS
+    if req.body_font_pt and not low <= req.body_font_pt <= high:
+        raise HTTPException(status_code=400, detail=f"대표 글자 크기는 {low}-{high}pt로 정해 주세요.")
+    if (req.preset or req.body_font_pt is None) and req.preset not in FONT_SCALE_PRESETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
     data = load_session(req.session_id)
-    data["overlay_font_scale_preset"] = req.preset
+    if req.preset:
+        data["overlay_font_scale_preset"] = req.preset
+    if req.body_font_pt is not None:
+        data["overlay_body_font_pt"] = req.body_font_pt
     save_session(data)
     items = load_session(req.session_id).get("images", [])
 

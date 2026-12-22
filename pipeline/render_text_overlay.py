@@ -24,7 +24,7 @@ try:
     from pipeline.background_restore import apply_restore_patches
     from pipeline.bubble_text_filters import is_symbol_only_text
     from pipeline.region_types import TEXT_BASED, region_processing_basis
-    from pipeline.source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
+    from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -42,7 +42,7 @@ except ImportError:
     from background_restore import apply_restore_patches
     from bubble_text_filters import is_symbol_only_text
     from region_types import TEXT_BASED, region_processing_basis
-    from source_font_size import SOURCE_FONT_SCALE, source_font_cap, source_glyph_px_by_anchor
+    from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -4694,6 +4694,32 @@ def layout_with_font_size(
     )
 
 
+def grow_into_safe_rect(
+    draw: ImageDraw.ImageDraw,
+    layout: Layout,
+    font_path: Path,
+    font_size: int,
+    safe_rect: list[int],
+) -> Layout | None:
+    """줄바꿈을 유지한 채 font_size로 키운다. 안쪽 여백은 써도 말풍선 안전 영역은 벗어나지 않을 때만, 아니면 None.
+
+    가로쓰기만 다룬다. 글자마다 한 줄인 세로쓰기는 줄 간격 계산이 달라 None을 돌려준다.
+    """
+    if layout.columns or (len(layout.lines) > 1 and all(len(line) <= 1 for line in layout.lines)):
+        return None
+    grown = layout_with_font_size(draw, layout, font_path, font_size)
+    ix, iy, iw, ih = layout.inner_rect
+    sx, sy, sw, sh = [int(v) for v in safe_rect[:4]]
+    center_x, center_y = ix + iw / 2, iy + ih / 2
+    half_w = min(center_x - sx, sx + sw - center_x)
+    half_h = min(center_y - sy, sy + sh - center_y)
+    # 안전 영역 끝까지 채우면 타원 말풍선에서는 글자가 테두리에 닿으므로 8%는 남긴다.
+    if grown.measured_width > half_w * 2 * 0.92 or grown.measured_height > half_h * 2 * 0.92:
+        return None
+    grown.inner_rect = (int(center_x - half_w), int(center_y - half_h), int(half_w * 2), int(half_h * 2))
+    return grown
+
+
 def area_based_font_cap(inner_w: int, inner_h: int, is_unboxed: bool) -> int:
     area_root = math.sqrt(max(1, inner_w * inner_h))
     if is_unboxed:
@@ -4751,7 +4777,9 @@ def prepare_page_layouts(
     font_path: Path = FONT_PATH,
     overlay_guidance: dict | None = None,
     region_info_by_ref: dict[str, dict] | None = None,
+    body_font_pt: int | None = None,
 ) -> list[tuple[dict, str, list[int], str, Layout, int, Path]]:
+    """body_font_pt: 프로젝트 대표 글자 크기(세로 1920px 기준). 자동 크기가 이 값에 가까우면 이 크기로 맞춘다."""
     pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil)
     img_w, img_h = pil.size
@@ -4855,6 +4883,7 @@ def prepare_page_layouts(
     prepared: list[tuple[dict, str, list[int], str, Layout, int, Path, bool, int, list | None]] = []
     deferred_cap_args: dict[int, dict] = {}
     free_box_cap_cache: list[int | None] = []
+    body_px = scaled_px(body_font_pt) if body_font_pt else None
 
     def free_box_font_cap() -> int | None:
         """자유 텍스트 박스의 기본 글자 크기 상한: 이 쪽 대사를 프리셋대로 그린 크기의 중앙값.
@@ -4999,6 +5028,8 @@ def prepare_page_layouts(
                 raw = vertical_columns_layout(
                     draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=max(caps) if caps else None,
                 )
+                if snaps_to_body_font(raw.font_size, body_px) and not font_size_delta:
+                    raw = vertical_columns_layout(draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=body_px)
                 if font_size_delta:
                     raw = vertical_columns_layout(
                         draw, vertical_columns, columns_inner, cluster_font_path, font_size=raw.font_size + font_size_delta,
@@ -5086,6 +5117,24 @@ def prepare_page_layouts(
                 )
                 if capped is not None:
                     raw = capped
+            # 대표 글자 크기: 가까운 크기는 하나로 맞춘다. 키울 때도 말풍선 안전 영역에 들어가는 만큼만 커진다.
+            if snaps_to_body_font(raw.font_size, body_px):
+                unified = choose_layout(
+                    draw, text, bbox, (img_w, img_h), cluster_font_path,
+                    max_font_size=body_px,
+                    is_unboxed=is_unboxed, src_line_count=src_lc, is_split_rect=is_split_rect,
+                    split_order=split_order, mask_centroid=mask_centroid, round_score=round_score,
+                    force_vertical_short_interjection=fvs,
+                    force_vertical_title_layout=fvt,
+                    force_vertical_layout=force_vertical,
+                    force_horizontal_layout=force_horizontal,
+                    preserve_explicit_lines=has_text_override,
+                    strict_max_font_size=True,
+                )
+                if unified is not None and (raw.font_size > body_px or unified.font_size > raw.font_size):
+                    raw = unified
+                if raw.font_size < body_px and "safe_text_rect" in bbox_source:
+                    raw = grow_into_safe_rect(draw, raw, cluster_font_path, body_px, bbox) or raw
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size
         else:
@@ -5666,8 +5715,10 @@ def _apply_text_overlay_unlocked(
     restore_state_path: Path | None = None,
     manual_guidance_path: Path | None = None,
     source_font_scale: float | None = SOURCE_FONT_SCALE,
+    body_font_pt: int | None = None,
 ) -> int:
-    """source_font_scale: 원본 글자 크기에 곱할 상한 배수. None이면 상한 없이 말풍선을 채운다."""
+    """source_font_scale: 원본 글자 크기에 곱할 상한 배수. None이면 상한 없이 말풍선을 채운다.
+    body_font_pt: 프로젝트 대표 글자 크기. None이면 맞추지 않는다."""
     global _GLOBAL_TRACKING_OFFSET
     _GLOBAL_TRACKING_OFFSET = tracking_offset if tracking_offset is not None else 0
 
@@ -5771,6 +5822,7 @@ def _apply_text_overlay_unlocked(
         font_path=font_path,
         overlay_guidance=overlay_guidance,
         region_info_by_ref=ref_context["region_info_by_ref"] if ref_context is not None else None,
+        body_font_pt=body_font_pt,
     )
     rendered_count = 0
     draw_records: dict[int, dict] = {}

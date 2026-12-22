@@ -38,16 +38,22 @@ export function useShortcutToast(setStatus) {
   const [shortcutToast, setShortcutToast] = useState(null);
   const shortcutToastTimerRef = useRef(null);
 
-  function showShortcutToast(text) {
+  // action({ label, onClick })이 있으면 알림에 버튼을 달고, 누를 수 있게 더 오래 띄운다.
+  function showShortcutToast(text, action = null) {
     setStatus(text);
-    setShortcutToast(text);
+    setShortcutToast({ text, action });
     if (shortcutToastTimerRef.current) window.clearTimeout(shortcutToastTimerRef.current);
-    shortcutToastTimerRef.current = window.setTimeout(() => setShortcutToast(null), 1600);
+    shortcutToastTimerRef.current = window.setTimeout(() => setShortcutToast(null), action ? 8000 : 1600);
+  }
+
+  function hideShortcutToast() {
+    if (shortcutToastTimerRef.current) window.clearTimeout(shortcutToastTimerRef.current);
+    setShortcutToast(null);
   }
 
   useEffect(() => () => {
     if (shortcutToastTimerRef.current) window.clearTimeout(shortcutToastTimerRef.current);
   }, []);
 
-  return { shortcutToast, showShortcutToast };
+  return { shortcutToast, showShortcutToast, hideShortcutToast };
 }
