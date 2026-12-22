@@ -16,7 +16,7 @@ function providerOf(imageModel) {
 
 // 확인 창에서 고르는 이미지 경로. 빈 값은 기본(지우기=세션 모델, 다시 그리기=Vertex NB3)이다.
 const ENGINE_OPTIONS = [
-  ["", "기본"],
+  ["", "기본 (Codex, 실패하면 API)"],
   ["openai", "OpenAI API"],
   ["vertex", "Vertex Nano Banana 3"],
   ["codex", "Codex (ChatGPT 요금제)"],
@@ -69,10 +69,13 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   // 영역 모드의 작업: erase=글자 지우기, redraw=효과음을 한국어로 다시 그리기. 그릴 글은 비우면 번역문을 쓴다.
   const [mode, setMode] = useState("erase");
   const [redrawText, setRedrawText] = useState("");
+  const [redrawLayout, setRedrawLayout] = useState("");
+  // 의성어 제안: 모델이 장면을 보고 고른 후보(배치 지시 포함). 대응표 후보는 비용 추정 응답(estimate.presets)으로 바로 온다.
+  const [suggest, setSuggest] = useState(null);
   // 이미지 경로. 브라우저에 기억해 두어 다음 창에서도 같은 경로를 고른 채 연다.
   const [engine, setEngineState] = useState(() => { try { return window.localStorage.getItem("ai-erase-engine") || ""; } catch { return ""; } });
   const setEngine = (value) => { setEngineState(value); try { window.localStorage.setItem("ai-erase-engine", value); } catch { /* 이번 화면에서만 유지 */ } };
-  useEffect(() => { setExtraIds([]); setMode("erase"); setRedrawText(""); }, [region?.id, page?.id]);
+  useEffect(() => { setExtraIds([]); setMode("erase"); setRedrawText(""); setRedrawLayout(""); setSuggest(null); }, [region?.id, page?.id]);
   const redrawing = Boolean(region) && mode === "redraw";
   const pageKey = page ? `${sessionId}:${page.id}` : "";
 
@@ -130,8 +133,8 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     setError("");
     try {
       const regionId = region?.id ?? null;
-      const extra = regionId != null && !redrawing ? extraIds.filter((id) => id !== regionId) : [];
-      const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx", mode: redrawing ? "redraw" : "erase", redraw_text: redrawing ? (redrawText.trim() || null) : null, engine: engine || null }) });
+      const extra = regionId != null ? extraIds.filter((id) => id !== regionId) : [];
+      const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx", mode: redrawing ? "redraw" : "erase", redraw_text: redrawing ? (redrawText.trim() || null) : null, redraw_layout: redrawing ? (redrawLayout.trim() || null) : null, engine: engine || null }) });
       setJob(started);
       onCandidate?.(null);
       const ids = [regionId, ...extra].map((id) => `R${id}`).join("·");
@@ -204,12 +207,14 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   // 확인 창이 열려 있는 동안 보낼 크롭 크기로 비용을 추정한다(함께 지울 영역을 바꿀 때마다 다시). 모델 호출은 없다.
   const [estimate, setEstimate] = useState(null);
   const extraKey = extraIds.join(",");
+  // 묶을 영역이 바뀌면 이전 제안은 다른 효과음 기준이라 비운다.
+  useEffect(() => { setSuggest(null); }, [extraKey]);
   useEffect(() => {
     if (!confirmOpen || !sessionId || !page?.id) return undefined;
     let cancelled = false;
     setEstimate((current) => (current ? { ...current, loading: true } : { loading: true }));
     const regionId = region?.id ?? null;
-    api("/api/restore/ai-erase/estimate", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: regionId != null && !redrawing ? extraIds : [], mode: redrawing ? "redraw" : "erase", engine: engine || null }) })
+    api("/api/restore/ai-erase/estimate", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: regionId != null ? extraIds : [], mode: redrawing ? "redraw" : "erase", engine: engine || null }) })
       .then((result) => { if (!cancelled) setEstimate(result); })
       .catch(() => { if (!cancelled) setEstimate({ failed: true }); });
     return () => { cancelled = true; };
@@ -235,6 +240,21 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [confirmOpen]);
+
+  async function askSuggest() {
+    setSuggest({ loading: true });
+    try {
+      const result = await api("/api/restore/ai-erase/sfx-suggest", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, region_id: region.id, extra_region_ids: extraIds, ocr_model: ocrModel || null }) });
+      setSuggest(result);
+    } catch (exc) {
+      setSuggest({ error: String(exc.message || exc) });
+    }
+  }
+
+  function pickCandidate(item) {
+    setRedrawText(item.text);
+    if (item.layout) setRedrawLayout(item.layout);
+  }
 
   async function confirmStart() {
     onConfirmClose?.();
@@ -289,7 +309,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
           <div className="ai-erase-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
-            <h2 id="ai-erase-title">{redrawing ? `R${region.id} 효과음을 한국어로 다시 그릴까요?` : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
+            <h2 id="ai-erase-title">{redrawing ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 효과음을 한국어로 다시 그릴까요?` : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
             {region ? (
               <fieldset className="ai-erase-scope">
                 <legend>작업</legend>
@@ -305,8 +325,46 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 {estimate?.original ? <small>원문: {estimate.original}</small> : null}
               </label>
             ) : null}
+            {redrawing ? (
+              <div className="ai-erase-suggest">
+                {estimate?.presets?.length ? (
+                  <div className="ai-erase-chips">
+                    <span>대응표</span>
+                    {estimate.presets.map((item) => (
+                      <button type="button" key={`p-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={`${item.reading}: ${item.note}`} onClick={() => pickCandidate(item)}>{item.text}</button>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="ai-erase-chips">
+                  <button type="button" onClick={askSuggest} disabled={suggest?.loading}>{suggest?.loading ? "장면 보는 중…" : suggest?.candidates ? "다시 제안 받기" : "의성어 제안 받기"}</button>
+                  <small>효과음과 둘레 장면을 번역 모델에 보내 한국어 의성어와 배치를 제안받습니다(1센트 미만, 5초 안팎).</small>
+                </div>
+                {suggest?.reading || suggest?.meaning ? <p className="hint">읽기 {suggest.reading || "-"}{suggest.meaning ? ` · ${suggest.meaning}` : ""}</p> : null}
+                {suggest?.candidates?.length ? (
+                  <div className="ai-erase-chips">
+                    <span>제안</span>
+                    {suggest.candidates.map((item) => (
+                      <button type="button" key={`m-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={[item.note, item.layout].filter(Boolean).join(" · ")} onClick={() => pickCandidate(item)}>{item.text}</button>
+                    ))}
+                  </div>
+                ) : null}
+                {suggest?.presets?.length && !estimate?.presets?.length ? (
+                  <div className="ai-erase-chips">
+                    <span>대응표</span>
+                    {suggest.presets.map((item) => (
+                      <button type="button" key={`sp-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={`${item.reading}: ${item.note}`} onClick={() => pickCandidate(item)}>{item.text}</button>
+                    ))}
+                  </div>
+                ) : null}
+                {suggest?.error ? <div className="restore-error">제안 실패: {suggest.error}</div> : null}
+                <label className="ai-erase-redraw-text">
+                  <span>배치 지시 (선택)</span>
+                  <input type="text" value={redrawLayout} onChange={(event) => setRedrawLayout(event.target.value)} placeholder="예: 채를 크게, 받침 ㅇ을 원본 ン 자리 아래로 떨어뜨려" />
+                </label>
+              </div>
+            ) : null}
             <p>{redrawing
-              ? "효과음 영역 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 한국어 글자 정확도 때문에 기본 경로는 Vertex Nano Banana 3입니다."
+              ? "효과음 영역 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 기본 경로는 Codex이고, 실패하면 Vertex Nano Banana 3로 다시 보냅니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
               : region
               ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 고르지 않은 영역은 바꾸지 않습니다."
               : "마스크 결과가 아쉬운 페이지에만 쓰세요. 원본 페이지를 이미지 모델로 보내 글자를 지운 배경을 받습니다. 영역과 OCR은 그대로이고, 번역은 글자 입히기에서 얹습니다."}</p>
@@ -317,13 +375,13 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 </select>
                 <small> {providerOf(estimate?.model || imageModel)} · {estimate?.model || imageModel || "-"}</small>
               </dd></div>
-              <div><dt>시간</dt><dd>{engine === "codex" ? "30-60초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
+              <div><dt>시간</dt><dd>{engine === "codex" || !engine ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
               <div><dt>비용</dt><dd>{costText()} <small>외부 API 요금이 발생합니다</small></dd></div>
             </dl>
-            {region && !redrawing && nearbyRegions.length ? (
+            {region && nearbyRegions.length ? (
               <fieldset className="ai-erase-extra">
-                <legend>함께 지울 영역</legend>
-                <p className="hint">고른 영역까지 모두 감싸는 크롭 하나로 한 번에 보냅니다. 각 영역 안의 글자 획만 합성하고, 영역 사이 그림은 그대로 둡니다. 크롭이 커질수록 비용이 조금 늘 수 있습니다.</p>
+                <legend>{redrawing ? "한 효과음으로 묶을 영역" : "함께 지울 영역"}</legend>
+                <p className="hint">{redrawing ? "효과음 하나가 여러 영역으로 나뉘어 잡혔으면(예: 「ギ」와 떨어진 「ン」) 함께 고르세요. 한 효과음으로 보고 제안·다시 그리기를 합니다. " : ""}고른 영역까지 모두 감싸는 크롭 하나로 한 번에 보냅니다. 각 영역 안의 글자 획만 합성하고, 영역 사이 그림은 그대로 둡니다. 크롭이 커질수록 비용이 조금 늘 수 있습니다.</p>
                 <div className="ai-erase-extra-list">
                   {nearbyRegions.map((item) => (
                     <label key={item.id} className="check">
@@ -345,7 +403,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             {applied.some((p) => region ? p.region_id === region.id : p.region_id == null) ? <p className="ai-erase-note">{region ? "이 영역에 이미 적용된 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다." : "이미 적용된 쪽 전체 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다."}</p> : null}
             <div className="ai-erase-actions">
               <button ref={cancelRef} onClick={() => onConfirmClose?.()}>취소</button>
-              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy}>{redrawing ? `R${region.id} 효과음 다시 그리기` : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
+              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy}>{redrawing ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 효과음 다시 그리기` : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
             </div>
           </div>
         </div>

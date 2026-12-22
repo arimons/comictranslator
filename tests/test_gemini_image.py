@@ -77,6 +77,9 @@ def test_ai_erase_job_uses_gemini_when_session_ocr_is_gemini(tmp_path, monkeypat
     seen = {}
 
     def fake_erase(page, work_dir, *, model, quality, **_kw):
+        # 기본 경로는 Codex다. Codex가 실패하면 세션 OCR 모델에 맞는 API 이미지 모델로 넘어간다.
+        if model == "codex:image_gen":
+            raise ate.AiEraseError("Codex 실패")
         seen["model"] = model
         return page.copy(), {"model": model, "quality": quality, "request_size": [160, 240], "elapsed_sec": 1.0,
                              "input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.05}

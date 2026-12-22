@@ -681,7 +681,16 @@ class AiEraseRequest(BaseModel):
     include_sfx: bool = False  # scope=regions일 때 효과음 위치도 함께 찾아(요청 1회 추가) 그 박스까지 지우고, 박스를 영역 후보로 돌려준다
     mode: str = "erase"  # erase=글자 지우기, redraw=영역 모드에서 효과음을 한국어로 다시 그리기
     redraw_text: str | None = None  # redraw에서 그릴 한국어. 비우면 영역의 번역문, 그것도 없으면 모델이 옮긴다
-    engine: str | None = None  # 비우면 기본(지우기=세션 모델, 다시 그리기=Vertex NB3). openai / vertex / codex로 고른다
+    redraw_layout: str | None = None  # redraw에서 글자 배치 지시(예: 받침 ㅇ을 아래로 떨어뜨려). 프롬프트에 덧붙인다
+    engine: str | None = None  # 비우면 Codex(실패하면 지우기=세션 API 모델, 다시 그리기=Vertex NB3). openai / vertex / codex로 고른다
+
+
+class SfxSuggestRequest(BaseModel):
+    session_id: str
+    image_id: str
+    region_id: int
+    extra_region_ids: list[int] = []  # 한 효과음이 여러 영역으로 나뉘어 잡혔을 때 함께 보낸다(「ギ」와 「ン」처럼)
+    ocr_model: str | None = None  # 비우면 프로젝트의 OCR·번역 모델로 묻는다
 
 
 class SfxLocateRequest(BaseModel):
@@ -3617,9 +3626,11 @@ AI_ERASE_ENGINES = ("openai", "vertex", "codex")
 
 
 def ai_erase_model(req: AiEraseRequest) -> str:
-    """AI 지우기·다시 그리기에 쓸 이미지 모델. 다시 그리기는 한국어 글자 정확도가 높은 Vertex NB3를 기본으로 쓴다."""
+    """AI 지우기·다시 그리기에 쓸 이미지 모델. 기본은 Codex(ChatGPT 요금제)이고, 실패하면 작업 안에서 API 모델로 다시 보낸다.
+
+    7권 30쪽 실측(2026-12-22)에서 한국어 효과음 정확도는 Codex와 NB3가 한 번씩 틀려 비슷했다."""
     from pipeline.codex_image import CODEX_IMAGE_MODEL
-    from pipeline.gemini_image import VERTEX_IMAGE_MODEL, image_model_for
+    from pipeline.gemini_image import VERTEX_IMAGE_MODEL
 
     engine = (req.engine or "").strip()
     if engine and engine not in AI_ERASE_ENGINES:
@@ -3630,9 +3641,48 @@ def ai_erase_model(req: AiEraseRequest) -> str:
         return VERTEX_IMAGE_MODEL
     if engine == "codex":
         return CODEX_IMAGE_MODEL
+    return CODEX_IMAGE_MODEL
+
+
+def ai_erase_api_model(req: AiEraseRequest) -> str:
+    """Codex 기본 경로가 실패했을 때 대신 쓰는 API 모델. 다시 그리기는 한국어를 그려야 해서 Vertex NB3로 보낸다."""
+    from pipeline.gemini_image import VERTEX_IMAGE_MODEL, image_model_for
+
     if req.mode == "redraw":
         return VERTEX_IMAGE_MODEL
     return image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
+
+
+def suggest_sfx_for_region(req: SfxSuggestRequest) -> dict[str, Any]:
+    """효과음 다시 그리기의 의성어 후보: 대응표(즉시) + 장면을 본 모델 제안(배치 지시 포함)."""
+    from pipeline.ai_erase_region import region_erase_rect, union_rect
+    from pipeline.sfx_suggest import preset_matches, suggest_with_model
+
+    record = _restore_record(req.session_id, req.image_id)
+    regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
+    ids = list(dict.fromkeys([int(req.region_id)] + [int(i) for i in req.extra_region_ids]))
+    rects = []
+    for rid in ids:
+        region = next((r for r in regions if int(r.get("region_id", -1)) == rid), None)
+        rect = region_erase_rect(region) if region else None
+        if rect is None:
+            raise HTTPException(status_code=404, detail=f"R{rid} 영역을 찾을 수 없습니다. 영역 분석을 먼저 적용하세요.")
+        rects.append(rect)
+    rect = rects[0] if len(rects) == 1 else union_rect(rects)
+    texts = regions_redraw_texts(record, ids)
+    glossary_prompt = session_glossary_snapshot(req.session_id).get("prompt", "")
+    try:
+        result = suggest_with_model(record["input_path"], rect, texts["original"], req.ocr_model or project_ocr_model(req.session_id), glossary_prompt)
+    except Exception as exc:  # noqa: BLE001 - 제안 실패는 대응표만 돌려주고 사유를 남긴다
+        result = {"candidates": [], "reading": "", "meaning": "", "error": f"{type(exc).__name__}: {exc}"}
+    reading = result.get("reading") or texts["original"]
+    return {**result, "reading": reading, "original": texts["original"], "korean": texts["korean"], "presets": preset_matches(reading)}
+
+
+def regions_redraw_texts(record: dict[str, Any], region_ids: list[int]) -> dict[str, str]:
+    """여러 영역을 한 효과음으로 볼 때 원문은 이어 붙이고, 한국어는 처음으로 값이 있는 영역 것을 쓴다."""
+    parts = [region_redraw_texts(record, rid) for rid in region_ids]
+    return {"original": "".join(p["original"] for p in parts), "korean": next((p["korean"] for p in parts if p["korean"]), "")}
 
 
 def region_redraw_texts(record: dict[str, Any], region_id: int) -> dict[str, str]:
@@ -3668,7 +3718,12 @@ def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
         crop = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)["context_rect"]
     else:
         crop = [0, 0, w, h]
-    texts = region_redraw_texts(record, int(req.region_id)) if req.region_id is not None and req.mode == "redraw" else {}
+    texts: dict[str, Any] = {}
+    if req.region_id is not None and req.mode == "redraw":
+        from pipeline.sfx_suggest import preset_matches
+
+        texts = regions_redraw_texts(record, [int(req.region_id), *[int(i) for i in req.extra_region_ids]])
+        texts["presets"] = preset_matches(texts["original"])
     if is_codex_model(model):
         # ChatGPT 요금제 사용량에서 차감되어 API 비용이 없다
         return {"model": model, "crop_size": [int(crop[2]), int(crop[3])], "request_size": [int(crop[2]), int(crop[3])], "estimated_cost_usd": 0.0, "plan_usage": True, **texts}
@@ -3724,7 +3779,23 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
         _RESTORE_JOBS[job_id] = job
 
     def work() -> None:
-        from pipeline.ai_text_erase import erase_page_text
+        from pipeline.ai_text_erase import AiEraseError
+        from pipeline.ai_text_erase import erase_page_text as _erase
+        from pipeline.codex_image import is_codex_model
+
+        def erase_page_text(image, work_dir, **kwargs):
+            # 기본 경로(Codex)가 실패하면(로그인 만료·사용량 소진 등) 세션 API 모델로 한 번 더 보낸다. 직접 고른 경로는 그대로 실패한다.
+            try:
+                return _erase(image, work_dir, **kwargs)
+            except AiEraseError as exc:
+                if not (is_codex_model(kwargs.get("model")) and not req.engine):
+                    raise
+                fallback_model = ai_erase_api_model(req)
+                job["fallback"] = {"from": kwargs["model"], "to": fallback_model, "reason": str(exc)[:300]}
+                kwargs["model"] = fallback_model
+                if uses_gemini_image(fallback_model):
+                    kwargs["quality"] = "medium" if req.mode == "redraw" else "low"
+                return _erase(image, work_dir, **kwargs)
 
         job["status"] = "running"
         job["started_at"] = time.time()
@@ -3776,10 +3847,13 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 crop = page[cy:cy + ch, cx:cx + cw].copy()
                 targets = region_info.get("region_rects") or [region_info["region_rect"]]
                 if req.mode == "redraw":
-                    texts = region_redraw_texts(record, int(req.region_id))
+                    texts = regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)])
                     korean = (req.redraw_text or "").strip() or texts["korean"]
                     redraw_info = {"redraw_text": korean, "redraw_original": texts["original"]}
-                    prompt = redraw_prompt(targets, context, korean, texts["original"])
+                    layout = (req.redraw_layout or "").strip()
+                    if layout:
+                        redraw_info["redraw_layout"] = layout
+                    prompt = redraw_prompt(targets, context, korean, texts["original"], layout)
                 else:
                     redraw_info = {}
                     prompt = ERASE_PROMPT
@@ -3824,6 +3898,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"pending_sfx_rects": [item["rect"] for item in sfx_items]} if req.include_sfx and region_info is None and sfx_items else {}),
                 **({"sfx_error": sfx_error} if sfx_error else {}),
                 **({"mode": "redraw", **redraw_info} if region_info is not None and req.mode == "redraw" else {}),
+                **({"fallback": job["fallback"]} if job.get("fallback") else {}),
             }
             job["result"] = {
                 "crop_before_url": file_url(job_dir / "crop_before.png"),

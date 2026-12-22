@@ -29,7 +29,7 @@ DRAW_MASK_SPREAD = 0.2
 REDRAW_SPREAD = 0.15
 
 
-def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original: str = "") -> str:
+def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original: str = "", layout: str = "") -> str:
     """선택한 효과음 글자를 같은 자리·같은 화풍의 한국어 의성어로 다시 그리게 하는 프롬프트.
 
     korean이 비어 있으면 모델이 원문을 자연스러운 한국어 의성어로 옮기게 한다(번역 전 영역)."""
@@ -45,11 +45,12 @@ def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original
         target = "a natural Korean onomatopoeia with the same meaning and rhythm, written in Hangul only"
     return (
         "This is a crop of a manga page. Replace the hand-drawn Japanese sound-effect lettering (onomatopoeia) "
-        f"in this area ({boxes}){source} with {target}. "
+        f"in {'this area' if len(rects) == 1 else 'these areas, which together form one sound effect'} ({boxes}){source} with {target}. "
         "Match the original lettering style: stroke weight, outline, color, slant, perspective, size and position, so it looks "
         "drawn by the same artist. Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
         "the artwork, screentone and lines behind it naturally. If the Korean is longer, keep it inside roughly the same area. "
         "Keep everything outside that area exactly the same. Do not add any other text, letters or objects."
+        + (f" Layout instruction from the translator (Korean): {layout.strip()}" if layout.strip() else "")
     )
 
 

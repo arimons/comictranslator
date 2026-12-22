@@ -4172,3 +4172,9 @@ button:disabled .paid-tag { opacity: .55; }
 .ai-erase-redraw-text input { width: 100%; padding: 6px 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; font-size: 14px; }
 .ai-erase-redraw-text small { color: var(--muted, #64748b); font-size: 11px; }
 .ai-erase-facts select { font-size: 13px; }
+.ai-erase-suggest { display: grid; gap: 6px; margin: 8px 0 0; }
+.ai-erase-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.ai-erase-chips > span { color: var(--muted, #64748b); min-width: 40px; }
+.ai-erase-chips small { color: var(--muted, #64748b); font-size: 11px; }
+.ai-erase-chips .chip { padding: 3px 10px; border: 1px solid var(--line, #dbe2eb); border-radius: 999px; background: transparent; font-size: 14px; cursor: pointer; }
+.ai-erase-chips .chip.active { border-color: var(--accent, #2563eb); background: rgba(37, 99, 235, 0.12); }

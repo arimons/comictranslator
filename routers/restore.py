@@ -50,6 +50,10 @@ def build_router(app_module) -> APIRouter:
     def restore_ai_erase_estimate(req: app_module.AiEraseRequest) -> dict[str, Any]:
         return app_module.estimate_ai_erase_cost(req)
 
+    @router.post("/api/restore/ai-erase/sfx-suggest")
+    def restore_ai_erase_sfx_suggest(req: app_module.SfxSuggestRequest) -> dict[str, Any]:
+        return app_module.suggest_sfx_for_region(req)
+
     @router.post("/api/restore/run")
     def restore_run(req: app_module.RestoreRunRequest) -> dict[str, Any]:
         return app_module.submit_restore_job(req)

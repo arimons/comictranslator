@@ -42,7 +42,7 @@ def test_redraw_uses_translation_vertex_and_composites_the_whole_spread_rect(tmp
     (json_dir / f"{Path(record['input_path']).stem}_integrated.json").write_text(json.dumps({"clusters": [
         {"source_region_id": 1, "text": "ドン", "text_translated": "쾅"}]}), encoding="utf-8")
 
-    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw"})
+    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw", "engine": "vertex"})
     assert started.status_code == 200, started.text
     job = _wait_job(client, started.json()["job_id"])
     assert job["status"] == "done", job
@@ -129,3 +129,101 @@ def test_codex_edit_rejects_a_distorted_ratio(tmp_path, monkeypatch):
         assert "비율" in str(exc)
     else:
         raise AssertionError("비율이 틀어진 결과를 받아들였습니다")
+
+
+def test_erase_defaults_to_codex_and_falls_back_to_api_model_on_failure(tmp_path, monkeypatch):
+    client, _record, _calls = _setup(tmp_path, monkeypatch)
+    used = []
+
+    def flaky(image, work_dir, *, model, quality="medium", prompt="", **_kw):
+        used.append(model)
+        if model == codex_image.CODEX_IMAGE_MODEL:
+            raise ate.AiEraseError("Codex 실행 실패")
+        return image.copy(), {"model": model, "quality": quality, "request_size": [1, 1], "elapsed_sec": 1.0,
+                              "input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.01}
+
+    monkeypatch.setattr(ate, "erase_page_text", flaky)
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1}).json()["job_id"])
+    assert job["status"] == "done", job
+    assert used == [codex_image.CODEX_IMAGE_MODEL, app.IMAGE_MODEL]
+    assert job["meta"]["fallback"]["to"] == app.IMAGE_MODEL
+
+    # 직접 Codex를 고른 경우는 다른 경로로 넘기지 않고 실패로 알린다
+    used.clear()
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "engine": "codex"}).json()["job_id"])
+    assert job["status"] == "error" and used == [codex_image.CODEX_IMAGE_MODEL]
+
+
+def test_redraw_layout_is_added_to_the_prompt(tmp_path, monkeypatch):
+    client, _record, calls = _setup(tmp_path, monkeypatch)
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json={
+        "session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw", "redraw_text": "채앵",
+        "redraw_layout": "받침 ㅇ을 아래로 떨어뜨려"}).json()["job_id"])
+    assert job["status"] == "done", job
+    assert "받침 ㅇ을 아래로 떨어뜨려" in calls[0]["prompt"] and job["meta"]["redraw_layout"] == "받침 ㅇ을 아래로 떨어뜨려"
+
+
+def test_preset_matches_normalize_and_cover_partial_ocr_reads():
+    from pipeline.sfx_suggest import normalize_reading, preset_matches
+
+    assert normalize_reading("ギィーン！") == "ギイン"
+    assert normalize_reading("どきっ") == "ドキ"
+    assert [m["text"] for m in preset_matches("キン")][:2] == ["챙", "채앵"]
+    partial = preset_matches("ギ")  # OCR이 「ギン」의 앞 글자만 읽은 경우
+    assert any(m["reading"] == "ギン" and m["source"] == "preset_partial" for m in partial)
+    assert preset_matches("") == []
+
+
+def test_sfx_suggest_api_combines_model_candidates_and_presets(tmp_path, monkeypatch):
+    client, record, _calls = _setup(tmp_path, monkeypatch)
+    from pipeline import gemini_ocr_translate_v5 as ocr
+
+    seen = {}
+
+    def fake_run(paths, prompt, temperature, model=None, max_retries=4):
+        seen["paths"], seen["prompt"] = paths, prompt
+        return {"reading": "ギィン", "meaning": "칼끼리 부딪힘",
+                "candidates": [{"text": "채앵", "note": "금속음", "layout": "받침 ㅇ을 아래로"}, {"text": ""}]}, 1.2
+
+    monkeypatch.setattr(ocr, "_run_model_json", fake_run)
+    res = client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "region_id": 1})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert len(seen["paths"]) == 2 and "Image 1 is the sound-effect" in seen["prompt"]
+    assert body["reading"] == "ギィン" and [c["text"] for c in body["candidates"]] == ["채앵"]
+    assert body["candidates"][0]["layout"] == "받침 ㅇ을 아래로"
+    assert any(p["text"] == "끼잉" for p in body["presets"])
+    assert client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "region_id": 9}).status_code == 404
+
+
+def test_sfx_suggest_returns_presets_when_the_model_fails(tmp_path, monkeypatch):
+    client, record, _calls = _setup(tmp_path, monkeypatch)
+    from pipeline import gemini_ocr_translate_v5 as ocr
+
+    json_dir = Path(record["work_dir"]) / "json"
+    json_dir.mkdir(parents=True, exist_ok=True)
+    (json_dir / f"{Path(record['input_path']).stem}_integrated.json").write_text(json.dumps({"clusters": [{"source_region_id": 1, "text": "ドン"}]}), encoding="utf-8")
+
+    def broken(*_a, **_k):
+        raise RuntimeError("quota")
+
+    monkeypatch.setattr(ocr, "_run_model_json", broken)
+    body = client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "region_id": 1}).json()
+    assert body["candidates"] == [] and "quota" in body["error"] and body["presets"][0]["text"] == "쾅"
+
+
+def test_redraw_defaults_to_codex_and_falls_back_to_vertex(tmp_path, monkeypatch):
+    client, _record, _calls = _setup(tmp_path, monkeypatch)
+    used = []
+
+    def flaky(image, work_dir, *, model, quality="medium", prompt="", **_kw):
+        used.append((model, quality))
+        if model == codex_image.CODEX_IMAGE_MODEL:
+            raise ate.AiEraseError("사용량 소진")
+        return image.copy(), {"model": model, "quality": quality, "request_size": [1, 1], "elapsed_sec": 1.0,
+                              "input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.07}
+
+    monkeypatch.setattr(ate, "erase_page_text", flaky)
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw", "redraw_text": "챙"}).json()["job_id"])
+    assert job["status"] == "done", job
+    assert used == [(codex_image.CODEX_IMAGE_MODEL, "medium"), ("vertex:gemini-nano-banana-3", "medium")]
