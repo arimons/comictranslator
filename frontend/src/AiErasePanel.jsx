@@ -16,7 +16,7 @@ function providerOf(imageModel) {
 
 // 확인 창에서 고르는 이미지 경로. 빈 값은 기본(지우기=세션 모델, 다시 그리기=Vertex NB3)이다.
 const ENGINE_OPTIONS = [
-  ["", "기본 (Codex, 실패하면 API)"],
+  ["", "기본 (지우기=Codex, 다시 그리기=Vertex NB3)"],
   ["openai", "OpenAI API"],
   ["vertex", "Vertex Nano Banana 3"],
   ["codex", "Codex (ChatGPT 요금제)"],
@@ -364,7 +364,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
               </div>
             ) : null}
             <p>{redrawing
-              ? "효과음 영역 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 기본 경로는 Codex이고, 실패하면 Vertex Nano Banana 3로 다시 보냅니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
+              ? "효과음 영역 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 기본 경로는 한국어 글자가 가장 정확했던 Vertex Nano Banana 3이고, 실패하면 Codex로 다시 보냅니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
               : region
               ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 고르지 않은 영역은 바꾸지 않습니다."
               : "마스크 결과가 아쉬운 페이지에만 쓰세요. 원본 페이지를 이미지 모델로 보내 글자를 지운 배경을 받습니다. 영역과 OCR은 그대로이고, 번역은 글자 입히기에서 얹습니다."}</p>
@@ -375,7 +375,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 </select>
                 <small> {providerOf(estimate?.model || imageModel)} · {estimate?.model || imageModel || "-"}</small>
               </dd></div>
-              <div><dt>시간</dt><dd>{engine === "codex" || !engine ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
+              <div><dt>시간</dt><dd>{engine === "codex" || (!engine && !redrawing) ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
               <div><dt>비용</dt><dd>{costText()} <small>외부 API 요금이 발생합니다</small></dd></div>
             </dl>
             {region && nearbyRegions.length ? (

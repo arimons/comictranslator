@@ -42,7 +42,7 @@ def test_redraw_uses_translation_vertex_and_composites_the_whole_spread_rect(tmp
     (json_dir / f"{Path(record['input_path']).stem}_integrated.json").write_text(json.dumps({"clusters": [
         {"source_region_id": 1, "text": "ドン", "text_translated": "쾅"}]}), encoding="utf-8")
 
-    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw", "engine": "vertex"})
+    started = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw"})
     assert started.status_code == 200, started.text
     job = _wait_job(client, started.json()["job_id"])
     assert job["status"] == "done", job
@@ -212,18 +212,19 @@ def test_sfx_suggest_returns_presets_when_the_model_fails(tmp_path, monkeypatch)
     assert body["candidates"] == [] and "quota" in body["error"] and body["presets"][0]["text"] == "쾅"
 
 
-def test_redraw_defaults_to_codex_and_falls_back_to_vertex(tmp_path, monkeypatch):
+def test_redraw_defaults_to_vertex_and_falls_back_to_codex(tmp_path, monkeypatch):
     client, _record, _calls = _setup(tmp_path, monkeypatch)
     used = []
 
     def flaky(image, work_dir, *, model, quality="medium", prompt="", **_kw):
         used.append((model, quality))
-        if model == codex_image.CODEX_IMAGE_MODEL:
-            raise ate.AiEraseError("사용량 소진")
+        if model == "vertex:gemini-nano-banana-3":
+            raise ate.AiEraseError("Vertex 429")
         return image.copy(), {"model": model, "quality": quality, "request_size": [1, 1], "elapsed_sec": 1.0,
-                              "input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.07}
+                              "input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.0}
 
     monkeypatch.setattr(ate, "erase_page_text", flaky)
     job = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "region_id": 1, "mode": "redraw", "redraw_text": "챙"}).json()["job_id"])
     assert job["status"] == "done", job
-    assert used == [(codex_image.CODEX_IMAGE_MODEL, "medium"), ("vertex:gemini-nano-banana-3", "medium")]
+    assert used == [("vertex:gemini-nano-banana-3", "medium"), (codex_image.CODEX_IMAGE_MODEL, "medium")]
+    assert job["meta"]["fallback"]["to"] == codex_image.CODEX_IMAGE_MODEL

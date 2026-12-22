@@ -682,7 +682,7 @@ class AiEraseRequest(BaseModel):
     mode: str = "erase"  # erase=글자 지우기, redraw=영역 모드에서 효과음을 한국어로 다시 그리기
     redraw_text: str | None = None  # redraw에서 그릴 한국어. 비우면 영역의 번역문, 그것도 없으면 모델이 옮긴다
     redraw_layout: str | None = None  # redraw에서 글자 배치 지시(예: 받침 ㅇ을 아래로 떨어뜨려). 프롬프트에 덧붙인다
-    engine: str | None = None  # 비우면 Codex(실패하면 지우기=세션 API 모델, 다시 그리기=Vertex NB3). openai / vertex / codex로 고른다
+    engine: str | None = None  # 비우면 지우기=Codex(실패하면 세션 API 모델), 다시 그리기=Vertex NB3(실패하면 Codex). openai / vertex / codex로 고른다
 
 
 class SfxSuggestRequest(BaseModel):
@@ -3626,9 +3626,10 @@ AI_ERASE_ENGINES = ("openai", "vertex", "codex")
 
 
 def ai_erase_model(req: AiEraseRequest) -> str:
-    """AI 지우기·다시 그리기에 쓸 이미지 모델. 기본은 Codex(ChatGPT 요금제)이고, 실패하면 작업 안에서 API 모델로 다시 보낸다.
+    """AI 지우기·다시 그리기에 쓸 이미지 모델. 실패하면 작업 안에서 ai_erase_fallback_model로 한 번 더 보낸다.
 
-    7권 30쪽 실측(2026-12-22)에서 한국어 효과음 정확도는 Codex와 NB3가 한 번씩 틀려 비슷했다."""
+    지우기는 글자를 그리지 않아 Codex(ChatGPT 요금제)로 충분하다. 다시 그리기는 7권 30쪽 실측(2026-12-22) 세 번에서
+    NB3가 모두 맞고 Codex는 두 번 틀려(쌍기역, 납작한 ㅇ) NB3를 기본으로 쓴다."""
     from pipeline.codex_image import CODEX_IMAGE_MODEL
     from pipeline.gemini_image import VERTEX_IMAGE_MODEL
 
@@ -3641,15 +3642,16 @@ def ai_erase_model(req: AiEraseRequest) -> str:
         return VERTEX_IMAGE_MODEL
     if engine == "codex":
         return CODEX_IMAGE_MODEL
-    return CODEX_IMAGE_MODEL
+    return VERTEX_IMAGE_MODEL if req.mode == "redraw" else CODEX_IMAGE_MODEL
 
 
-def ai_erase_api_model(req: AiEraseRequest) -> str:
-    """Codex 기본 경로가 실패했을 때 대신 쓰는 API 모델. 다시 그리기는 한국어를 그려야 해서 Vertex NB3로 보낸다."""
-    from pipeline.gemini_image import VERTEX_IMAGE_MODEL, image_model_for
+def ai_erase_fallback_model(req: AiEraseRequest) -> str:
+    """기본 경로가 실패했을 때(로그인 만료·사용량 소진 등) 대신 쓰는 모델. 다시 그리기는 Codex, 지우기는 세션 API 모델."""
+    from pipeline.codex_image import CODEX_IMAGE_MODEL
+    from pipeline.gemini_image import image_model_for
 
     if req.mode == "redraw":
-        return VERTEX_IMAGE_MODEL
+        return CODEX_IMAGE_MODEL
     return image_model_for(req.ocr_model or project_ocr_model(req.session_id), IMAGE_MODEL)
 
 
@@ -3781,16 +3783,14 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     def work() -> None:
         from pipeline.ai_text_erase import AiEraseError
         from pipeline.ai_text_erase import erase_page_text as _erase
-        from pipeline.codex_image import is_codex_model
-
         def erase_page_text(image, work_dir, **kwargs):
-            # 기본 경로(Codex)가 실패하면(로그인 만료·사용량 소진 등) 세션 API 모델로 한 번 더 보낸다. 직접 고른 경로는 그대로 실패한다.
+            # 기본 경로가 실패하면 대체 경로로 한 번 더 보낸다. 직접 고른 경로는 그대로 실패한다.
             try:
                 return _erase(image, work_dir, **kwargs)
             except AiEraseError as exc:
-                if not (is_codex_model(kwargs.get("model")) and not req.engine):
+                if req.engine or kwargs.get("model") != model:
                     raise
-                fallback_model = ai_erase_api_model(req)
+                fallback_model = ai_erase_fallback_model(req)
                 job["fallback"] = {"from": kwargs["model"], "to": fallback_model, "reason": str(exc)[:300]}
                 kwargs["model"] = fallback_model
                 if uses_gemini_image(fallback_model):
