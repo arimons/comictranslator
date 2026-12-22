@@ -3577,11 +3577,11 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded || !selectedGuidanceRegion}
+                        disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
                         onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
-                        title={!selectedGuidanceRegion ? "효과음 영역(R)을 먼저 클릭해 고르세요" : "선택한 영역의 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 의성어(대응표·모델 제안)와 배치를 고릅니다."}
+                        title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 쪽 위에 사각형을 그려 위치를 지정하고, 의성어(대응표·모델 제안)와 배치를 고릅니다."
                       >
-                        <span>{selectedGuidanceRegion ? `R${regionId(selectedGuidanceRegion)} 효과음 다시 그리기` : "효과음 다시 그리기 (영역 선택)"}</span>
+                        <span>효과음 다시 그리기</span>
                         {TOKEN_TAG}
                       </button>
                       <button

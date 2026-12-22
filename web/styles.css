@@ -4197,3 +4197,21 @@ button:disabled .paid-tag { opacity: .55; }
 .sfx-ref-chip.active { border-color: var(--accent, #2563eb); background: rgba(37, 99, 235, 0.12); }
 .sfx-ref-chip small { color: var(--muted, #64748b); font-size: 10px; }
 @media (max-width: 760px) { .ai-erase-columns { grid-template-columns: 1fr; } .ai-erase-ref { border-left: 0; padding-left: 0; } }
+.ai-erase-dialog.xwide { width: min(1240px, 100%); }
+.ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 340px 260px; }
+.ai-erase-area { display: grid; gap: 8px; min-width: 0; }
+.area-picker { display: grid; gap: 6px; }
+.area-picker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #64748b); }
+.area-picker-bar span { flex: 1 1 200px; }
+.area-picker-bar button { width: auto; padding: 3px 10px; font-size: 12px; }
+.area-picker-view { max-height: calc(100vh - 240px); overflow: auto; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; background: #f1f5f9; }
+.area-picker-stage { position: relative; width: fit-content; margin: 0 auto; cursor: crosshair; touch-action: none; user-select: none; }
+.area-picker-stage img { display: block; max-width: 100%; max-height: calc(100vh - 250px); }
+.area-picker-view.zoom .area-picker-stage img { max-width: none; max-height: none; width: 200%; }
+.area-picker-view.zoom .area-picker-stage { width: auto; }
+.area-picker-box { position: absolute; border: 2px solid #f97316; background: rgba(249, 115, 22, 0.14); pointer-events: none; }
+.area-picker-box.drawing { border-style: dashed; }
+.area-picker-tag { position: absolute; left: -2px; bottom: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; background: #f97316; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: auto; border-radius: 3px 3px 0 0; }
+.area-picker-tag button { width: auto; padding: 0 3px; border: 0; background: transparent; color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
+@media (max-width: 1100px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 320px; } .ai-erase-dialog.xwide .ai-erase-ref { grid-column: 1 / -1; border-left: 0; padding-left: 0; } }
+@media (max-width: 760px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: 1fr; } }

@@ -235,3 +235,48 @@ def test_sfx_presets_api_lists_the_reference_table(tmp_path, monkeypatch):
     body = TestClient(app.create_app()).get("/api/sfx/presets").json()
     gin = next(e for e in body["entries"] if e["reading"] == "ギン")
     assert gin["items"][0] == {"text": "챙", "note": "칼끼리 맞부딪힘"}
+
+
+def test_area_redraw_uses_drawn_rects_without_a_region_and_survives_reanalysis(tmp_path, monkeypatch):
+    client, record, calls = _setup(tmp_path, monkeypatch)
+    body = {"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[10, 120, 50, 40], [100, 150, 30, 30]],
+            "redraw_text": "챙", "redraw_original": "ギン"}
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json=body).json()["job_id"])
+    assert job["status"] == "done", job
+    assert "these areas, which together form one sound effect" in calls[0]["prompt"] and "ギン" in calls[0]["prompt"]
+    meta = job["meta"]
+    assert meta["scope"] == "area" and meta["area_rects"] == [[10, 120, 50, 40], [100, 150, 30, 30]]
+    assert "region_id" not in meta and len(meta["pending_sfx_rects"]) == 2
+    patch = app._restore_state(record)["patches"][0]
+    assert patch["scope"] == "area" and patch.get("region_id") is None
+
+    # 쪽 전체 AI 지움을 적용해도 사각형 패치는 남고, 같은 자리를 다시 그리면 그 패치만 교체된다
+    job2 = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "engine": "openai"}).json()["job_id"])
+    assert job2["status"] == "done", job2
+    assert sorted(p.get("scope") or "" for p in app._restore_state(record)["patches"]) == ["area", "page"]
+    job3 = _wait_job(client, client.post("/api/restore/ai-erase", json={**body, "rects": [[12, 122, 50, 40]]}).json()["job_id"])
+    assert job3["status"] == "done", job3
+    areas = [p for p in app._restore_state(record)["patches"] if p.get("scope") == "area"]
+    assert len(areas) == 1 and areas[0]["area_rects"] == [[12, 122, 50, 40]]
+
+    # 영역이 모두 사라져도(재분석) 사각형 패치는 정리하지 않는다
+    _write_regions(record, [])
+    app.prune_stale_region_ai_patches(record)
+    assert any(p.get("scope") == "area" for p in app._restore_state(record)["patches"])
+
+
+def test_area_redraw_rejects_tiny_or_outside_rects_and_estimates_crop(tmp_path, monkeypatch):
+    client, _record, _calls = _setup(tmp_path, monkeypatch)
+    bad = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[500, 500, 20, 20], [0, 0, 3, 3]]})
+    assert bad.status_code == 400
+    est = client.post("/api/restore/ai-erase/estimate", json={"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[10, 120, 50, 40]], "redraw_original": "ドン"}).json()
+    assert est["original"] == "ドン" and est["presets"][0]["text"] == "쾅" and est["crop_size"][0] <= 160
+
+
+def test_sfx_suggest_accepts_drawn_rects(tmp_path, monkeypatch):
+    client, _record, _calls = _setup(tmp_path, monkeypatch)
+    from pipeline import gemini_ocr_translate_v5 as ocr
+
+    monkeypatch.setattr(ocr, "_run_model_json", lambda paths, prompt, t, model=None, max_retries=4: ({"reading": "ドン", "candidates": [{"text": "쾅"}]}, 0.5))
+    body = client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "rects": [[10, 120, 50, 40]], "original": "ド"}).json()
+    assert body["reading"] == "ドン" and body["original"] == "ド" and body["candidates"][0]["text"] == "쾅"

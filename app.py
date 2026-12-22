@@ -682,13 +682,19 @@ class AiEraseRequest(BaseModel):
     mode: str = "erase"  # erase=글자 지우기, redraw=영역 모드에서 효과음을 한국어로 다시 그리기
     redraw_text: str | None = None  # redraw에서 그릴 한국어. 비우면 영역의 번역문, 그것도 없으면 모델이 옮긴다
     redraw_layout: str | None = None  # redraw에서 글자 배치 지시(예: 받침 ㅇ을 아래로 떨어뜨려). 프롬프트에 덧붙인다
+    # redraw에서 쪽 위에 직접 그린 사각형들([x, y, w, h], 원본 좌표). 효과음은 영역(R)으로 잘 잡히지 않아 영역 대신 이것을 쓴다.
+    # 주면 영역과 무관한 패치(scope=area)가 되고, region_id는 원문·번역문을 가져오는 데만 쓴다.
+    rects: list[list[float]] = []
+    redraw_original: str | None = None  # 지정한 효과음의 일본어 읽기(효과음 찾기 결과나 사용자 입력). 프롬프트와 대응표 맞추기에 쓴다
     engine: str | None = None  # 비우면 지우기=Codex(실패하면 세션 API 모델), 다시 그리기=Vertex NB3(실패하면 Codex). openai / vertex / codex로 고른다
 
 
 class SfxSuggestRequest(BaseModel):
     session_id: str
     image_id: str
-    region_id: int
+    region_id: int | None = None
+    rects: list[list[float]] = []  # 직접 그린 효과음 사각형. 주면 영역 대신 이것을 본다
+    original: str | None = None  # 알고 있는 일본어 읽기(효과음 찾기 결과 등)
     extra_region_ids: list[int] = []  # 한 효과음이 여러 영역으로 나뉘어 잡혔을 때 함께 보낸다(「ギ」와 「ン」처럼)
     ocr_model: str | None = None  # 비우면 프로젝트의 OCR·번역 모델로 묻는다
 
@@ -3658,9 +3664,17 @@ def ai_erase_fallback_model(req: AiEraseRequest) -> str:
 def suggest_sfx_for_region(req: SfxSuggestRequest) -> dict[str, Any]:
     """효과음 다시 그리기의 의성어 후보: 대응표(즉시) + 장면을 본 모델 제안(배치 지시 포함)."""
     from pipeline.ai_erase_region import region_erase_rect, union_rect
-    from pipeline.sfx_suggest import preset_matches, suggest_with_model
 
     record = _restore_record(req.session_id, req.image_id)
+    if req.rects:
+        page = _read_bgr(record["input_path"])
+        area = clean_area_rects(req.rects, page.shape[1], page.shape[0])
+        if not area:
+            raise HTTPException(status_code=400, detail="지정한 사각형이 쪽 밖이거나 너무 작습니다")
+        texts = redraw_texts_for(record, req.region_id, req.extra_region_ids, req.original)
+        return _suggest_for_rect(req, record, area[0] if len(area) == 1 else union_rect(area), texts)
+    if req.region_id is None:
+        raise HTTPException(status_code=400, detail="영역(R)이나 사각형을 지정하세요")
     regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
     ids = list(dict.fromkeys([int(req.region_id)] + [int(i) for i in req.extra_region_ids]))
     rects = []
@@ -3672,6 +3686,14 @@ def suggest_sfx_for_region(req: SfxSuggestRequest) -> dict[str, Any]:
         rects.append(rect)
     rect = rects[0] if len(rects) == 1 else union_rect(rects)
     texts = regions_redraw_texts(record, ids)
+    if (req.original or "").strip():
+        texts["original"] = req.original.strip()
+    return _suggest_for_rect(req, record, rect, texts)
+
+
+def _suggest_for_rect(req: SfxSuggestRequest, record: dict[str, Any], rect: list[int], texts: dict[str, str]) -> dict[str, Any]:
+    from pipeline.sfx_suggest import preset_matches, suggest_with_model
+
     glossary_prompt = session_glossary_snapshot(req.session_id).get("prompt", "")
     try:
         result = suggest_with_model(record["input_path"], rect, texts["original"], req.ocr_model or project_ocr_model(req.session_id), glossary_prompt)
@@ -3702,6 +3724,37 @@ def region_redraw_texts(record: dict[str, Any], region_id: int) -> dict[str, str
     return {"original": original, "korean": korean}
 
 
+AREA_MAX_RECTS = 8
+AREA_MIN_SIDE = 8
+
+
+def clean_area_rects(raw: list[list[float]], w: int, h: int) -> list[list[int]]:
+    """직접 그린 사각형을 쪽 안으로 자르고 너무 작은 것은 뺀다."""
+    rects: list[list[int]] = []
+    for item in raw[:AREA_MAX_RECTS]:
+        if not isinstance(item, (list, tuple)) or len(item) < 4:
+            continue
+        x, y, rw, rh = (int(round(float(v))) for v in item[:4])
+        x1, y1, x2, y2 = max(0, x), max(0, y), min(w, x + rw), min(h, y + rh)
+        if x2 - x1 >= AREA_MIN_SIDE and y2 - y1 >= AREA_MIN_SIDE:
+            rects.append([x1, y1, x2 - x1, y2 - y1])
+    return rects
+
+
+def _ai_erase_area_info(rects: list[list[int]], w: int, h: int) -> dict[str, Any]:
+    from pipeline.ai_erase_region import context_rect, union_rect
+
+    return {"area_rects": rects, "context_rect": context_rect(union_rect(rects), w, h)}
+
+
+def redraw_texts_for(record: dict[str, Any], region_id: int | None, extra_region_ids: list[int], original: str | None) -> dict[str, str]:
+    """다시 그리기의 원문·한국어. 영역을 함께 넘기면 그 원문·번역문을, 읽기를 넘기면 그것을 원문으로 쓴다."""
+    texts = regions_redraw_texts(record, [int(region_id), *[int(i) for i in extra_region_ids]]) if region_id is not None else {"original": "", "korean": ""}
+    if (original or "").strip():
+        texts["original"] = original.strip()
+    return texts
+
+
 def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
     """AI 지우기를 보내기 전 비용 추정. 보낼 크롭 크기와 같은 모델의 지난 기록으로 계산한다(모델 호출 없음)."""
     import cv2
@@ -3716,15 +3769,18 @@ def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
     if page is None:
         raise HTTPException(status_code=404, detail="원본 이미지를 읽을 수 없습니다")
     h, w = page.shape[:2]
-    if req.region_id is not None:
+    area = clean_area_rects(req.rects, w, h) if req.mode == "redraw" else []
+    if area:
+        crop = _ai_erase_area_info(area, w, h)["context_rect"]
+    elif req.region_id is not None:
         crop = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)["context_rect"]
     else:
         crop = [0, 0, w, h]
     texts: dict[str, Any] = {}
-    if req.region_id is not None and req.mode == "redraw":
+    if req.mode == "redraw" and (req.region_id is not None or req.redraw_original):
         from pipeline.sfx_suggest import preset_matches
 
-        texts = regions_redraw_texts(record, [int(req.region_id), *[int(i) for i in req.extra_region_ids]])
+        texts = redraw_texts_for(record, req.region_id, req.extra_region_ids, req.redraw_original)
         texts["presets"] = preset_matches(texts["original"])
     if is_codex_model(model):
         # ChatGPT 요금제 사용량에서 차감되어 API 비용이 없다
@@ -3748,8 +3804,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
 
     if req.mode not in {"erase", "redraw"}:
         raise HTTPException(status_code=400, detail="mode는 erase 또는 redraw 중 하나여야 합니다")
-    if req.mode == "redraw" and req.region_id is None:
-        raise HTTPException(status_code=400, detail="효과음 다시 그리기는 영역(R)을 골라야 합니다")
+    if req.mode == "redraw" and req.region_id is None and not req.rects:
+        raise HTTPException(status_code=400, detail="효과음 다시 그리기는 쪽 위에 사각형을 그려 위치를 지정해야 합니다")
     model = ai_erase_model(req)
     # Gemini 1K가 반투명 말풍선을 주변 색에 더 잘 맞춘다. 다시 그리기는 글자 획이 살도록 2K로 보낸다.
     quality = req.quality or (("medium" if req.mode == "redraw" else "low") if uses_gemini_image(model) else "medium")
@@ -3761,7 +3817,12 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     page = _read_bgr(record["input_path"])  # 이전 지우기 결과가 아니라 원본에서 지운다
     h, w = page.shape[:2]
     region_info: dict[str, Any] | None = None
-    if req.region_id is not None:
+    area = clean_area_rects(req.rects, w, h) if req.mode == "redraw" else []
+    if req.mode == "redraw" and req.rects and not area:
+        raise HTTPException(status_code=400, detail=f"지정한 사각형이 쪽 밖이거나 너무 작습니다(한 변 {AREA_MIN_SIDE}px 이상)")
+    if area:
+        region_info = _ai_erase_area_info(area, w, h)
+    elif req.region_id is not None:
         region_info = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)
     job_id = f"{dt.datetime.now().strftime('%H%M%S')}_{AI_ERASE_ENGINE}_{hashlib.sha1(str(time.time_ns()).encode()).hexdigest()[:6]}"
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
@@ -3845,9 +3906,10 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 context = region_info["context_rect"]
                 cx, cy, cw, ch = context
                 crop = page[cy:cy + ch, cx:cx + cw].copy()
-                targets = region_info.get("region_rects") or [region_info["region_rect"]]
+                targets = region_info.get("area_rects") or region_info.get("region_rects") or [region_info["region_rect"]]
                 if req.mode == "redraw":
-                    texts = regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)])
+                    texts = (redraw_texts_for(record, req.region_id, req.extra_region_ids, req.redraw_original) if area
+                             else regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)]))
                     korean = (req.redraw_text or "").strip() or texts["korean"]
                     redraw_info = {"redraw_text": korean, "redraw_original": texts["original"]}
                     layout = (req.redraw_layout or "").strip()
@@ -3898,6 +3960,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"pending_sfx_rects": [item["rect"] for item in sfx_items]} if req.include_sfx and region_info is None and sfx_items else {}),
                 **({"sfx_error": sfx_error} if sfx_error else {}),
                 **({"mode": "redraw", **redraw_info} if region_info is not None and req.mode == "redraw" else {}),
+                # 직접 그린 사각형 패치는 영역과 무관하다(재분석으로 정리되지 않고, 쪽 전체 패치와도 서로 교체하지 않는다)
+                **({"scope": "area", "area_rects": area} if area else {}),
                 **({"fallback": job["fallback"]} if job.get("fallback") else {}),
             }
             job["result"] = {
@@ -3956,7 +4020,7 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         "source": job.get("source"),
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
         # 영역 모드로 만든 패치는 어느 영역 것인지 남겨 두 가지에 쓴다: 같은 영역을 다시 지울 때 교체, 영역이 지워지면 정리
-        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects", "mode", "redraw_text") if meta.get(k) is not None},
+        **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects", "mode", "redraw_text", "area_rects") if meta.get(k) is not None},
     }
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
@@ -3970,10 +4034,18 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         )
         # 쪽 전체 AI 지움 결과는 이전 쪽 전체 AI 지움을 교체한다(영역 AI 지움은 남긴다).
         same_page_wide = lambda p: (  # noqa: E731
-            patch["engine"] == AI_ERASE_ENGINE and patch.get("region_id") is None
-            and p.get("engine") == AI_ERASE_ENGINE and p.get("region_id") is None
+            patch["engine"] == AI_ERASE_ENGINE and patch.get("region_id") is None and patch.get("scope") != "area"
+            and p.get("engine") == AI_ERASE_ENGINE and p.get("region_id") is None and p.get("scope") != "area"
         )
-        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p) and not same_page_wide(p)] + [patch]
+        # 직접 그린 사각형 패치는 같은 자리(사각형이 절반 이상 겹침)를 다시 그렸을 때만 교체한다.
+        from pipeline.ai_erase_region import overlap_ratio
+
+        same_area = lambda p: (  # noqa: E731
+            patch.get("scope") == "area" and p.get("scope") == "area" and p.get("engine") == patch["engine"]
+            and any(overlap_ratio(old, new) >= 0.5 or overlap_ratio(new, old) >= 0.5
+                    for old in (p.get("area_rects") or []) for new in (patch.get("area_rects") or []))
+        )
+        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p) and not same_page_wide(p) and not same_area(p)] + [patch]
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
     info = restore_info(record)
