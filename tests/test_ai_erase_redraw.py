@@ -228,3 +228,10 @@ def test_redraw_defaults_to_vertex_and_falls_back_to_codex(tmp_path, monkeypatch
     assert job["status"] == "done", job
     assert used == [("vertex:gemini-nano-banana-3", "medium"), (codex_image.CODEX_IMAGE_MODEL, "medium")]
     assert job["meta"]["fallback"]["to"] == codex_image.CODEX_IMAGE_MODEL
+
+
+def test_sfx_presets_api_lists_the_reference_table(tmp_path, monkeypatch):
+    _session_with_image(tmp_path, monkeypatch)
+    body = TestClient(app.create_app()).get("/api/sfx/presets").json()
+    gin = next(e for e in body["entries"] if e["reading"] == "ギン")
+    assert gin["items"][0] == {"text": "챙", "note": "칼끼리 맞부딪힘"}

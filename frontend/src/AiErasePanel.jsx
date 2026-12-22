@@ -53,7 +53,7 @@ function fmtUsage(meta) {
   return [sec != null ? `${Number(sec).toFixed(0)}초` : null, cost != null ? `약 $${Number(cost).toFixed(3)}` : null].filter(Boolean).join(" · ");
 }
 
-export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageModel, confirmOpen, onConfirmClose, onRequestConfirm }) {
+export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageModel, confirmOpen, confirmMode = "erase", onConfirmClose, onRequestConfirm }) {
   const [job, setJob] = useState(null);
   const [applied, setApplied] = useState([]);
   const [error, setError] = useState("");
@@ -76,6 +76,8 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const [engine, setEngineState] = useState(() => { try { return window.localStorage.getItem("ai-erase-engine") || ""; } catch { return ""; } });
   const setEngine = (value) => { setEngineState(value); try { window.localStorage.setItem("ai-erase-engine", value); } catch { /* 이번 화면에서만 유지 */ } };
   useEffect(() => { setExtraIds([]); setMode("erase"); setRedrawText(""); setRedrawLayout(""); setSuggest(null); }, [region?.id, page?.id]);
+  // 확인 창은 연 곳에 맞는 작업으로 시작한다(지우기 줄의 AI=지우기, 효과음 줄=다시 그리기). 창 안에서 바꿀 수 있다.
+  useEffect(() => { if (confirmOpen) setMode(confirmMode === "redraw" ? "redraw" : "erase"); }, [confirmOpen, confirmMode]);
   const redrawing = Boolean(region) && mode === "redraw";
   const pageKey = page ? `${sessionId}:${page.id}` : "";
 
@@ -321,7 +323,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
               <label className="ai-erase-redraw-text">
                 <span>그릴 한국어</span>
                 <input type="text" value={redrawText} onChange={(event) => setRedrawText(event.target.value)}
-                  placeholder={estimate?.korean ? `비우면 번역문 "${estimate.korean}"` : "비우면 모델이 원문을 한국어 의성어로 옮깁니다"} />
+                  placeholder={estimate?.korean ? `비우면 번역문 "${estimate.korean.replace(/\n/g, " ")}"` : "비우면 모델이 원문을 한국어 의성어로 옮깁니다"} />
                 {estimate?.original ? <small>원문: {estimate.original}</small> : null}
               </label>
             ) : null}

@@ -50,6 +50,13 @@ def build_router(app_module) -> APIRouter:
     def restore_ai_erase_estimate(req: app_module.AiEraseRequest) -> dict[str, Any]:
         return app_module.estimate_ai_erase_cost(req)
 
+    @router.get("/api/sfx/presets")
+    def sfx_presets() -> dict[str, Any]:
+        # 오른쪽 패널의 효과음 대응표(참조용). 자동으로 번역에 넣지 않는다.
+        from pipeline.sfx_suggest import PRESETS
+
+        return {"entries": [{"reading": reading, "items": [{"text": ko, "note": note} for ko, note in items]} for reading, items in PRESETS.items()]}
+
     @router.post("/api/restore/ai-erase/sfx-suggest")
     def restore_ai_erase_sfx_suggest(req: app_module.SfxSuggestRequest) -> dict[str, Any]:
         return app_module.suggest_sfx_for_region(req)

@@ -14,6 +14,7 @@ import OcrBatchPrompt, { LastPagePrompt } from "./OcrBatchPrompt.jsx";
 import ImageGenProgress from "./ImageGenProgress.jsx";
 import ImageGenerationPanel from "./ImageGenerationPanel.jsx";
 import AiErasePanel from "./AiErasePanel.jsx";
+import SfxReferencePanel from "./SfxReferencePanel.jsx";
 import ServerStatus from "./ServerStatus.jsx";
 import PagePreparation from "./PagePreparation.jsx";
 import GlossaryPanel from "./GlossaryPanel.jsx";
@@ -108,7 +109,7 @@ const ERASE_OPTIONS = [
   { value: "telea", label: "Telea", hint: "단순하고 조용한 배경에 맞습니다. 변경사항 적용 시 반영됩니다." },
   { value: "stripe", label: "줄무늬", hint: "집중선·줄 톤 같은 규칙적인 평행선 배경을 줄 방향으로 이어 채웁니다. 변경사항 적용 시 반영됩니다." },
   { value: "tone", label: "톤", hint: "균일한 망점(스크린톤) 배경을 망점 간격에 맞춰 이어 채웁니다. 그러데이션 톤도 이어집니다. 망점이 아니면 LaMa로 지웁니다. 변경사항 적용 시 반영됩니다." },
-  { value: "ai", label: "AI", hint: "위 방식으로 안 될 때(점 톤, 그라데이션 위의 선, 인물 위에 얹힌 글자) 이 영역만 이미지 모델로 지웁니다. 확인 후 실행되며 영역당 약 2센트가 듭니다." },
+  { value: "ai", label: "AI", hint: "위 방식으로 안 될 때(점 톤, 그라데이션 위의 선, 인물 위에 얹힌 글자) 이 영역만 이미지 모델로 지웁니다. 확인 후 실행되며 기본 경로는 Codex(ChatGPT 요금제 사용량)입니다. 효과음을 한국어로 바꾸려면 아래 효과음 줄을 쓰세요." },
 ];
 // 그리기 도구를 고르면 캔버스 아래에 띄우는 안내. 도구를 한 번 쓰면 선택 도구로 돌아가며 함께 사라진다.
 const DOTS_BANNER_OFFSET_KEY = "comic-translator-dots-banner-offset";
@@ -320,6 +321,8 @@ export default function App() {
   const [aiEraseConfirmOpen, setAiEraseConfirmOpen] = useState(false);
   // 확인 창이 지우는 대상: 선택한 영역만(region) 또는 쪽 전체(page). 연 곳에 따라 정해진다.
   const [aiEraseTarget, setAiEraseTarget] = useState("region");
+  // 영역 AI 확인 창을 어느 작업으로 열지: erase=글자 지우기(지우기 줄의 AI), redraw=효과음 다시 그리기(효과음 줄)
+  const [aiEraseMode, setAiEraseMode] = useState("erase");
   // 불러온 가로 이미지를 분석 시작 때 나눌지(기본 켜짐). 표지처럼 가운데 한 장인 이미지는 가운데만 남긴다.
   const [splitLandscape, setSplitLandscape] = useState(() => readStored("ct.splitLandscape", true, (v) => typeof v === "boolean"));
   // 좁은 창(영역 분석 1279px 이하, 글자 입히기 1400px 이하)에서 보조 창(비교 미리보기·원본)을 접어 캔버스에 자리를 준다.
@@ -3159,6 +3162,7 @@ export default function App() {
   async function chooseRegionErase(value) {
     if (value === "ai") {
       setAiEraseTarget("region");
+      setAiEraseMode("erase");
       setAiEraseConfirmOpen(true);
       return;
     }
@@ -3308,6 +3312,7 @@ export default function App() {
       ocrModel={effectiveOcrModel}
       imageModel={ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai}
       confirmOpen={aiEraseConfirmOpen}
+      confirmMode={aiEraseTarget === "region" ? aiEraseMode : "erase"}
       onConfirmClose={() => setAiEraseConfirmOpen(false)}
       onRequestConfirm={() => setAiEraseConfirmOpen(true)}
     />
@@ -3326,8 +3331,14 @@ export default function App() {
             );
           })}
         </div>
-        {regionAiPatch ? <small className="inspector-pending">AI로 지운 배경 적용됨 · 다른 방식을 고르면 해제됩니다</small>
+        {regionAiPatch ? <small className="inspector-pending">{regionAiPatch.mode === "redraw" ? `AI로 효과음을 다시 그림${regionAiPatch.redraw_text ? ` 「${regionAiPatch.redraw_text}」` : ""}` : "AI로 지운 배경"} 적용됨 · 다른 방식을 고르면 해제됩니다</small>
           : enginePending !== engineSaved ? <small className="inspector-pending">변경사항 적용 시 반영</small> : null}
+      </div> : null}
+      {selectedGuidanceRegion ? <div className="inspector-row">
+        <span className="inspector-label">효과음</span>
+        <button type="button" className="inspector-wide-button" disabled={anyBusy || selected?.processing_excluded}
+          onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); }}
+          title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 의성어(대응표·모델 제안)와 배치를 고른 뒤 실행합니다.">AI로 한국어 다시 그리기{TOKEN_TAG}</button>
       </div> : null}
       <div className="inspector-row">
         <span className="inspector-label">원문 <small>CV</small></span>
@@ -3563,6 +3574,15 @@ export default function App() {
                         title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "Cloud Vision이 못 잡는 그림 위 효과음의 위치를 모델에게 물어 텍스트 기반 영역으로 추가합니다. 요청할 때만 실행되며 쪽당 1회 호출됩니다."}
                       >
                         <span>효과음 찾기</span>
+                        {TOKEN_TAG}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded || !selectedGuidanceRegion}
+                        onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
+                        title={!selectedGuidanceRegion ? "효과음 영역(R)을 먼저 클릭해 고르세요" : "선택한 영역의 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 의성어(대응표·모델 제안)와 배치를 고릅니다."}
+                      >
+                        <span>{selectedGuidanceRegion ? `R${regionId(selectedGuidanceRegion)} 효과음 다시 그리기` : "효과음 다시 그리기 (영역 선택)"}</span>
                         {TOKEN_TAG}
                       </button>
                       <button
@@ -3947,12 +3967,14 @@ export default function App() {
           {/* 페이지 처리 제외는 영역 분석 ⋯ 메뉴와 파일 이동 줄의 "제외됨" 표시에서 다룬다 */}
           <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
         </div> : null}
+        {activeTab === "overlay" ? <SfxReferencePanel query={selectedRegion?.text || ""} setStatus={setStatus} /> : null}
 
         {guidanceDocked ? (
           <div className="guidance-docked-body">
             {selectedGuidanceRegion ? <div className="docked-region-sub">{regionDetectionLabel(selectedGuidanceRegion)}</div> : null}
             {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 지우기 방식·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
             <div className="guidance-docked-ai">{aiEraseNode}</div>
+            <SfxReferencePanel query={selectedCvText} setStatus={setStatus} />
           </div>
         ) : null}
 
