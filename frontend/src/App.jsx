@@ -12,6 +12,7 @@ import ImagePreview from "./ImagePreview.jsx";
 import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import OcrBatchPrompt, { LastPagePrompt } from "./OcrBatchPrompt.jsx";
 import ImageGenProgress from "./ImageGenProgress.jsx";
+import useImageGenQueue from "./hooks/useImageGenQueue.js";
 import ImageGenerationPanel from "./ImageGenerationPanel.jsx";
 import AiErasePanel from "./AiErasePanel.jsx";
 import ServerStatus from "./ServerStatus.jsx";
@@ -352,8 +353,11 @@ export default function App() {
   // 대사 편집을 ⌘Enter로 확정한 영역. 반영된 새 번역문으로 확인을 다시 기록한다.
   const dialogueConfirmAfterCommitRef = useRef(null);
   const [bgOcr, setBgOcr] = useState({ running: false, total: 0, done: 0, failed: 0, ids: [], finishedIds: [] });
-  // 이미지 생성 모델 통번역 진행(진행 창). 생성 중에도 다른 페이지는 편집할 수 있다.
-  const [imageGen, setImageGen] = useState(null);
+  // AI 통번역 대기열. 만드는 중에도 다른 페이지를 편집하거나 더 의뢰할 수 있다.
+  const genQueue = useImageGenQueue({
+    onPageDone: handleGenPageDone,
+    onLog: (message) => setExportLog((current) => `${current ? `${current}\n` : ""}${message}`),
+  });
   const [autoOverlayPreview, setAutoOverlayPreview] = useState(true);
   // 프로젝트 글자 크기 프리셋(project.json overlay_font_scale_preset). 바꾸면 이미 그린 페이지를 모두 다시 그린다.
   const [fontScalePreset, setFontScalePreset] = useState(DEFAULT_FONT_SCALE_PRESET);
@@ -582,11 +586,11 @@ export default function App() {
   const guidanceBusy = Boolean(busyTasks.guidance);
   const ocrBusy = Boolean(busyTasks.ocr) || bgOcr.running;
   const overlayBusy = Boolean(busyTasks.overlay);
-  const exportBusy = Boolean(busyTasks.export);
+  const exportBusy = genQueue.summary.active;
   // 백그라운드 번역 중에는 번역 중인 페이지만 편집을 잠근다(다른 페이지는 계속 편집할 수 있다).
   // 묶음 번역 중에도 번역이 끝난 페이지는 바로 편집할 수 있다
   const selectedInBackgroundOcr = bgOcr.running && bgOcr.ids.includes(selected?.id) && !(bgOcr.finishedIds || []).includes(selected?.id);
-  const selectedInImageGen = Boolean(imageGen?.running && imageGen.ids.includes(selected?.id));
+  const selectedInImageGen = genQueue.queue.some((item) => item.status === "running" && item.sid === sessionId && item.id === selected?.id);
   // 이미지 생성(export)은 서버에서 오래 돈다. 전체를 막지 않고 생성 중인 페이지만 막는다.
   const anyBusy = routeBusy || Object.entries(busyTasks).some(([kind, value]) => value && kind !== "export") || selectedInBackgroundOcr || selectedInImageGen;
   const currentIndex = selected ? Math.max(0, images.findIndex((img) => img.id === selected.id)) : -1;
@@ -2664,128 +2668,51 @@ export default function App() {
     });
   }
 
-  async function generateMissingFinals(options = {}) {
+  // 통번역을 대기열에 넣는다. 만드는 중에도 더 넣을 수 있고, 진행과 결과는 오른쪽 아래 카드(ImageGenProgress)에 보인다.
+  function generateMissingFinals(options = {}) {
     if (!sessionId) {
       setStatus("세션이 없어 이미지 생성을 시작할 수 없습니다.");
       return;
     }
     const targetIds = options.imageIds || selectedExportMissingIds;
-    const force = Boolean(options.force);
     if (!targetIds.length) {
       setStatus("이미지 생성 후보를 먼저 선택하세요.");
-      setExportLog("이미지 생성 후보를 먼저 선택하세요.");
       return;
     }
-    if (taskLocksRef.current.has("export")) {
-      setStatus("이미지 생성이 진행 중입니다. 끝난 뒤 다시 시도하세요.");
-      return;
-    }
-    setExportLog(`선택된 후보 ${targetIds.length}개 이미지 생성 요청 준비${force ? " (retry)" : ""}`);
-    const requestSid = sessionId;
-    const genModel = exportImageModel || "gpt-image-2.5-sunburst";
-    const genNames = targetIds.map((id) => images.find((img) => img.id === id)?.name || id);
-    setImageGen({ running: true, ids: targetIds, names: genNames, model: genModel, logs: ["요청 보냄 · 모델 응답 대기"], startedAt: Date.now(), finishedAt: null, generated: 0, failed: 0 });
-    startTaskProgress({
-      kind: "image_gen",
-      title: `AI로 통번역 · ${genNames.length === 1 ? genNames[0] : `${genNames.length}장`}`,
-      subtitle: genModel,
-      stage: exportAnalyzeFirst ? "guide" : "generate",
-      steps: [
-        ...(exportAnalyzeFirst ? [{ id: "guide", label: "번역·레이아웃 가이드 추출" }] : []),
-        { id: "generate", label: "이미지 모델로 페이지 다시 그리기" },
-        { id: "register", label: "결과 등록 및 화면 갱신" },
-      ],
-      logs: ["요청 보냄 · 모델 응답 대기"],
-    });
-    const genLog = (line) => {
-      setImageGen((current) => current ? { ...current, logs: [...current.logs, line].slice(-20) } : current);
-      const lower = String(line || "").toLowerCase();
-      const stage = lower.includes("완료") || lower.includes("등록") ? "register"
-        : lower.includes("생성") || lower.includes("편집") || lower.includes("redraw") || lower.includes("image") ? "generate"
-        : lower.includes("가이드") || lower.includes("분석") ? "guide" : null;
-      pushTaskLog(line, stage);
+    const request = {
+      model: exportImageModel || "gpt-image-2.5-sunburst",
+      prompt_guide: exportPromptGuide,
+      analyze_first: exportAnalyzeFirst,
+      text_model: exportTextModel || "gpt-6.1-terra",
+      quality: exportImageQuality,
+      size: exportImageSize,
+      output_format: exportOutputFormat,
+      output_compression: exportOutputCompression,
+      force: Boolean(options.force),
     };
-    let genError = "";
-    let lastGeneratedId = "";
-    let finalGeneratedCount = 0;
-    let finalFailedCount = 0;
-    try {
-    await runTask("export", "Missing final 이미지 생성", async () => {
-      let latestImages = images;
-      let generatedCount = 0;
-      let failedCount = 0;
-      const appendLog = (message) => {
-        if (!message) return;
-        setExportLog((current) => `${current ? `${current}\n` : ""}${message}`);
-      };
-      await apiStream("/api/export/generate-missing/stream", {
-        method: "POST",
-        body: JSON.stringify({
-          session_id: requestSid,
-          image_ids: targetIds,
-          model: exportImageModel || "gpt-image-2.5-sunburst",
-          prompt_guide: exportPromptGuide,
-          analyze_first: exportAnalyzeFirst,
-          text_model: exportTextModel || "gpt-6.1-terra",
-          quality: exportImageQuality,
-          size: exportImageSize,
-          output_format: exportOutputFormat,
-          output_compression: exportOutputCompression,
-          max_workers: analyzeWorkers,
-          force,
-        }),
-      }, (event) => {
-        if (event.type === "log") {
-          appendLog(event.message);
-          if (event.message) genLog(event.message);
-          setStatus(event.message || "이미지 생성 진행 중");
-          return;
-        }
-        if (event.type === "error") {
-          failedCount += 1;
-          finalFailedCount = failedCount;
-          genError = event.message || "이미지 생성 실패";
-          appendLog(`ERROR ${genError}`);
-          genLog(`실패: ${genError}`);
-          setStatus(genError);
-          return;
-        }
-        if (event.type === "complete") {
-          latestImages = event.images || latestImages;
-          generatedCount = event.generated?.length || 0;
-          failedCount = event.failed?.length || failedCount;
-          finalGeneratedCount = generatedCount;
-          finalFailedCount = failedCount;
-          if (event.generated?.length) {
-            lastGeneratedId = event.generated[event.generated.length - 1];
-            setExportFocusedId(lastGeneratedId);
-          }
-          appendLog(`완료. 생성 ${generatedCount}개, 실패 ${failedCount}개`);
-          pushTaskLog(`완료 · 생성 ${generatedCount}개${failedCount ? `, 실패 ${failedCount}개` : ""}`, "register");
-        }
-      });
-      if (sessionIdRef.current === requestSid) {
-        setImages(latestImages || []);
-        setExportGenerateIds([]);
-        if (generatedCount > 0 && targetIds.includes(selectedIdRef.current)) {
-          setGuidanceCompareMode("final");
-          reloadSelectedPage();
-        }
-      }
-      setImageGen((current) => current ? { ...current, generated: generatedCount, failed: failedCount } : current);
-      return { logs: `이미지 생성 완료. 생성 ${generatedCount}개, 실패 ${failedCount}개` };
-    }, { rethrow: true });
-    } catch (err) {
-      genError = genError || String(err?.message || err);
-    } finally {
-      setImageGen((current) => current ? { ...current, running: false, finishedAt: Date.now() } : current);
-      finishTaskProgress({
-        error: genError || (finalFailedCount && !finalGeneratedCount ? `이미지 생성 실패 (${finalFailedCount}건)` : ""),
-        note: finalGeneratedCount ? `통번역 이미지 ${finalGeneratedCount}장이 최종 출력으로 저장되었습니다. 부족하면 다시 시도하세요(이전 이미지는 보관).` : "",
-        actionLabel: finalGeneratedCount && lastGeneratedId ? "결과 보기" : "",
-        actionTargetId: lastGeneratedId,
-      });
-    }
+    const added = genQueue.enqueue(targetIds.map((id) => ({ sid: sessionId, id, name: images.find((img) => img.id === id)?.name || id, request })));
+    if (!options.imageIds) setExportGenerateIds([]);
+    const already = targetIds.length - added.length;
+    setStatus([added.length ? `AI 통번역 ${added.length}장을 대기열에 넣었습니다.` : "", already ? `${already}장은 이미 대기 중이거나 만드는 중입니다.` : ""].filter(Boolean).join(" "));
+  }
+
+  // 한 장이 끝날 때마다 바로 반영한다. 보고 있는 페이지면 새 최종 출력을 보여 준다.
+  function handleGenPageDone(sid, imageId, record) {
+    if (sessionIdRef.current !== sid) return;
+    if (record) applyImageRecord(record);
+    setExportFocusedId(imageId);
+    if (selectedIdRef.current === imageId) setGuidanceCompareMode("final");
+  }
+
+  async function viewGenResult(item) {
+    const image = images.find((img) => img.id === item.id);
+    if (!image) return;
+    await selectImage(image);
+    if (selectedIdRef.current !== item.id) return; // 저장하지 않은 편집 때문에 이동을 취소했다
+    genQueue.markViewed(item.key);
+    if (activeTab === "export") setExportFocusedId(item.id);
+    if (activeTab === "guidance" && secondaryPanes.compare === false) toggleSecondaryPane("compare");
+    setGuidanceCompareMode("final");
   }
 
   // 편집기에서 이 페이지 하나만 이미지 생성 모델로 통번역한다. 설정(모델·품질 등)은 내보내기 탭의 이미지 생성 설정을 따른다.
@@ -2795,9 +2722,9 @@ export default function App() {
     const replace = Boolean(selected.final_url);
     // 이미지 모델은 OCR·번역 모델의 제공자를 따라간다(Gemini면 나노바나나). 어느 설정을 따랐는지 함께 보여 준다.
     const basis = `OCR·번역 모델 ${effectiveOcrModel || "기본"}(${ROUTE_NAMES[ocrProvider] || "OpenAI"})을 따름`;
-    if (!await askConfirm({ title: "AI로 통번역", message: `${selected.name}을(를) ${model}로 통번역합니다(${basis}).${replace ? " 지금 최종 출력을 새 생성 결과로 바꿉니다." : ""} 이미지 생성 비용이 발생합니다. 생성하는 동안 다른 페이지는 계속 편집할 수 있습니다.`, confirmLabel: "통번역 실행" })) return;
+    if (!await askConfirm({ title: "AI로 통번역", message: `${selected.name}을(를) ${model}로 통번역합니다(${basis}).${replace ? " 지금 최종 출력을 새 생성 결과로 바꿉니다." : ""} 이미지 생성 비용이 발생합니다.${genQueue.summary.active ? " 지금 만드는 작업에 이어 대기열에 넣습니다." : " 만드는 동안 다른 페이지를 편집하거나 더 의뢰할 수 있습니다."}`, confirmLabel: "통번역 실행" })) return;
     setGuidanceMenu(null);
-    await generateMissingFinals({ imageIds: [selected.id], force: replace });
+    generateMissingFinals({ imageIds: [selected.id], force: true });
   }
 
   function selectImage(img) {
@@ -3331,13 +3258,13 @@ export default function App() {
 
   const guidanceDocked = activeTab === "guidance" && inspectorDocked && wideViewport;
   const prefetchingName = prefetchingId ? (images.find((img) => img.id === prefetchingId)?.name || prefetchingId) : "";
-  const jobsActive = Boolean(ocrBusy || bgOcr.running || prefetchingId || imageGen?.running);
+  const jobsActive = Boolean(ocrBusy || bgOcr.running || prefetchingId || genQueue.summary.active);
   const jobsChipLabel = bgOcr.running
     ? `번역 중 ${bgOcr.done}/${bgOcr.total}`
     : ocrBusy
       ? "번역 실행 중"
-      : imageGen?.running
-        ? "이미지 생성 중"
+      : genQueue.summary.active
+        ? `AI 통번역 중 ${genQueue.summary.total - genQueue.summary.queued - genQueue.summary.running}/${genQueue.summary.total}`
         : ocrNeedsAttentionImages.length > 0
           ? `번역·작업 · 실패 ${ocrNeedsAttentionImages.length}`
           : ocrReadyImages.length > 0
@@ -4347,7 +4274,7 @@ export default function App() {
         status={status}
         prefetchingName={prefetchingName}
         bgOcr={bgOcr}
-        imageGen={imageGen}
+        genSummary={genQueue.summary}
         ocrReadyImages={ocrReadyImages}
         ocrUnanalyzedImages={ocrUnanalyzedImages}
         ocrQueueImages={ocrQueueImages}
@@ -4399,7 +4326,6 @@ export default function App() {
           setGuidanceCompareMode("final");
           setTaskModalOpen(false);
           setTaskProgress(null);
-          setImageGen(null);
         }}
       />
       <PageCropModal
@@ -4411,10 +4337,14 @@ export default function App() {
         onSplit={handlePageSplit}
       />
       <ImageGenProgress
-        job={taskModalOpen && taskProgress?.kind === "image_gen" ? null : imageGen}
-        selectedLocked={selectedInImageGen}
-        onShow={() => { const id = imageGen?.ids?.[imageGen.ids.length - 1]; const img = images.find((item) => item.id === id); if (img) selectImage(img); setImageGen(null); }}
-        onClose={() => setImageGen(null)}
+        queue={genQueue.queue}
+        summary={genQueue.summary}
+        images={images}
+        sessionId={sessionId}
+        onView={viewGenResult}
+        onRetry={(item) => genQueue.enqueue([{ sid: item.sid, id: item.id, name: item.name, request: item.request }])}
+        onCancel={(item) => genQueue.cancel(item.key)}
+        onClear={genQueue.clearFinished}
       />
       <ShortcutHelp open={helpOpen} activeTab={activeTab} onClose={() => setHelpOpen(false)} />
       {guidanceNotice ? (

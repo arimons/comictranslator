@@ -1,36 +1,85 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-// 이미지 생성 모델 통번역(재생성) 진행 표시. 화면을 가리지 않고(비차단), 생성하는 동안 다른 페이지를 계속 편집할 수 있다.
-// 생성 중인 페이지만 끝날 때까지 편집을 막는다. 끝나면 결과 보기·닫기를 고른다.
-export default function ImageGenProgress({ job, selectedLocked, onShow, onClose }) {
+const STATUS_LABEL = { queued: "대기", running: "만드는 중", done: "완료", skipped: "건너뜀", failed: "실패" };
+
+function clock(ms) {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+// AI 통번역 대기열 카드. 화면을 가리지 않아 만드는 동안 다른 페이지를 편집하거나 더 의뢰할 수 있다.
+// 접어 두어도 한 장이 끝날 때마다 다시 펼쳐지고, 모두 끝나면 결과를 확인할지 묻는다. 포커스는 빼앗지 않는다.
+export default function ImageGenProgress({ queue, summary, images, sessionId, onView, onRetry, onCancel, onClear }) {
+  const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    if (!job?.running) return undefined;
+    if (!summary.running) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [job?.running]);
-  if (!job) return null;
-  const elapsed = Math.max(0, Math.round(((job.running ? now : job.finishedAt || now) - job.startedAt) / 1000));
-  const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const pages = job.names.length === 1 ? job.names[0] : `${job.names.length}장`;
-  const recent = job.logs.slice(-4);
+  }, [summary.running > 0]);
+  const settled = summary.done + summary.failed + summary.skipped;
+  const settledRef = useRef(settled);
+  const totalRef = useRef(summary.total);
+  useEffect(() => {
+    if (settled > settledRef.current || summary.total > totalRef.current) setCollapsed(false);
+    settledRef.current = settled;
+    totalRef.current = summary.total;
+  }, [settled, summary.total]);
+  if (!queue.length) return null;
+
+  const mine = summary.unviewed.filter((item) => item.sid === sessionId);
+  const progress = `${settled}/${summary.total}`;
+  if (collapsed) {
+    return (
+      <button type="button" className="image-gen-chip" onClick={() => setCollapsed(false)} title="AI 통번역 목록을 펼칩니다">
+        {summary.active ? `AI 통번역 중 ${progress}` : mine.length ? `AI 통번역 확인할 결과 ${mine.length}장` : `AI 통번역 ${progress}`}
+      </button>
+    );
+  }
+  const title = summary.active
+    ? `AI 통번역 중 · ${progress}장 끝남`
+    : summary.failed ? `AI 통번역이 끝났습니다 · 완료 ${summary.done}장, 실패 ${summary.failed}장` : `AI 통번역이 끝났습니다 · ${summary.done}장`;
   return (
-    <div className={`ocr-batch-toast image-gen-toast${job.running ? " running" : ""}`} role="status" aria-live="polite">
+    <section className={`ocr-batch-toast image-gen-toast${summary.active ? "" : " finished"}`} role="status" aria-label="AI 통번역 대기열">
       <div className="image-gen-head">
-        <strong>
-          {job.running ? `이미지 통번역 중 · ${pages}` : job.failed ? `이미지 통번역 끝남 · 실패 ${job.failed}` : `이미지 통번역 완료 · ${pages}`}
-        </strong>
-        {!job.running ? <button className="icon-button" onClick={onClose} title="닫기">×</button> : null}
+        <strong>{title}</strong>
+        <button type="button" className="icon-button" onClick={() => setCollapsed(true)} aria-label="AI 통번역 목록 접기" title="작은 칩으로 접습니다. 작업은 계속됩니다.">–</button>
       </div>
-      <small className="image-gen-meta">{job.model} · {clock}{job.running ? "" : ` · 생성 ${job.generated}개`}</small>
-      {recent.length ? <ul className="image-gen-log">{recent.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}</ul> : null}
-      {job.running
-        ? (selectedLocked
-          ? <small>이 페이지는 생성이 끝날 때까지 편집할 수 없습니다. 다른 페이지로 넘어가 편집해도 됩니다.</small>
-          : <small>생성은 서버에서 계속됩니다. 다른 페이지는 계속 편집할 수 있습니다.</small>)
-        : <div className="ocr-batch-actions">
-            {job.generated && job.ids.length ? <button className="primary" onClick={onShow}>결과 보기</button> : null}
-          </div>}
-    </div>
+      <ul className="image-gen-list">
+        {queue.map((item) => {
+          const image = item.sid === sessionId ? images.find((img) => img.id === item.id) : null;
+          const thumb = item.status === "done" ? image?.final_url || image?.input_url : image?.input_url;
+          return (
+            <li key={item.key} className={item.status}>
+              {thumb ? <img src={thumb} alt="" /> : <span className="image-gen-thumb-empty" />}
+              <div>
+                <b>{item.name}</b>
+                <small title={item.detail || undefined}>
+                  <em>{STATUS_LABEL[item.status]}</em>
+                  {item.status === "running" ? ` ${clock(now - item.startedAt)}` : ""}
+                  {item.status === "done" ? ` ${clock(item.finishedAt - item.startedAt)}${item.viewed ? " · 확인함" : ""}` : ""}
+                  {item.detail && item.status !== "done" && item.status !== "queued" ? ` · ${item.detail}` : ""}
+                  {!image && item.sid !== sessionId ? " · 다른 프로젝트" : ""}
+                </small>
+              </div>
+              {item.status === "queued" ? <button type="button" onClick={() => onCancel(item)}>취소</button> : null}
+              {item.status === "done" && image ? <button type="button" onClick={() => onView(item)}>보기</button> : null}
+              {item.status === "failed" ? <button type="button" onClick={() => onRetry(item)}>다시 시도</button> : null}
+            </li>
+          );
+        })}
+      </ul>
+      {summary.active ? (
+        <small>다른 페이지를 편집하거나 통번역을 더 의뢰해도 됩니다.</small>
+      ) : (
+        <>
+          {mine.length ? <p>결과를 확인하시겠어요?</p> : null}
+          <div className="ocr-batch-actions">
+            {mine.length ? <button type="button" className="primary" onClick={() => onView(mine[0])}>{mine.length > 1 ? `차례로 확인 (${mine.length}장)` : "확인하기"}</button> : null}
+            {mine.length ? <button type="button" onClick={() => setCollapsed(true)}>나중에</button> : <button type="button" onClick={onClear}>목록 닫기</button>}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

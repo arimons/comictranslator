@@ -3336,6 +3336,22 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
             emit({"type": "log", "message": f"이미지 생성 worker {workers}개로 실행"})
 
             def process_item(index: int, item: dict[str, Any]) -> tuple[str, str, str]:
+                """한 장을 만들고 끝난 상태를 바로 알린다. 한 장의 오류가 같은 요청의 다른 페이지를 끊지 않는다."""
+                last_message = ""
+                try:
+                    image_id, name, state = generate_item(index, item)
+                except Exception as exc:  # noqa: BLE001 - 페이지별 실패로 돌려준다
+                    image_id, name, state, last_message = item["id"], item.get("name") or item["id"], "failed", str(exc)
+                    emit({"type": "error", "image_id": image_id, "message": f"[{name}] {exc}"})
+                status = {"generated": "done"}.get(state, state)
+                detail = last_message or {"skipped": "이미 최종 출력이 있습니다", "failed": last_logs.get(image_id) or "이미지 생성 실패"}.get(state, "")
+                emit({"type": "image_status", "image_id": image_id, "name": name, "status": status, "detail": detail,
+                      **({"image": page_record(req.session_id, image_id)} if status == "done" else {})})
+                return image_id, name, state
+
+            last_logs: dict[str, str] = {}
+
+            def generate_item(index: int, item: dict[str, Any]) -> tuple[str, str, str]:
                 record = image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"))
                 name = record["name"]
                 if Path(record["final_jpg"]).exists() and not req.force:
@@ -3343,6 +3359,7 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
                     return record["id"], name, "skipped"
 
                 def log_callback(message: str, item_name: str = name, image_id: str = record["id"]) -> None:
+                    last_logs[image_id] = str(message)
                     emit({"type": "log", "image_id": image_id, "message": f"[{item_name}] {message}"})
 
                 emit({"type": "log", "image_id": record["id"], "message": f"[{index}/{total}] {name} 이미지 생성 시작"})

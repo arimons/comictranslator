@@ -1373,6 +1373,36 @@ def test_generate_missing_finals_stream_emits_progress_logs(tmp_path, monkeypatc
     complete = [event for event in events if event.get("type") == "complete"][-1]
     assert complete["generated"] == ["page1"]
     assert complete["images"][0]["final_url"]
+    # 대기열 화면이 한 장씩 반영하도록 페이지별 상태와 레코드를 함께 보낸다
+    status = [event for event in events if event.get("type") == "image_status"]
+    assert [(event["image_id"], event["status"]) for event in status] == [("page1", "done")]
+    assert status[0]["image"]["final_url"]
+
+
+def test_stream_generate_isolates_page_failure(tmp_path, monkeypatch):
+    session_id = "gen_failure"
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    base = tmp_path / "sessions" / session_id / "input"
+    base.mkdir(parents=True)
+    session = app.ensure_session(session_id)
+    session["images"] = []
+    for name in ("page1", "page2"):
+        Image.new("RGB", (40, 60), "white").save(base / f"{name}.jpg")
+        session["images"].append({"id": name, "name": f"{name}.jpg", "input_path": str(base / f"{name}.jpg")})
+    app.save_session(session)
+
+    def fake_redraw(input_path, output_path, **kwargs):
+        if "page1" in str(input_path):
+            raise RuntimeError("quota exceeded")
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(output_path).write_bytes(b"generated")
+        return True
+
+    monkeypatch.setattr(app, "redraw_image_with_openai", fake_redraw)
+    events = [json.loads(line) for line in app.stream_generate_missing_finals(app.GenerateMissingFinalRequest(session_id=session_id, image_ids=["page1", "page2"]))]
+    status = {event["image_id"]: event for event in events if event["type"] == "image_status"}
+    assert status["page1"]["status"] == "failed" and "quota exceeded" in status["page1"]["detail"]
+    assert status["page2"]["status"] == "done"
 
 
 def test_gpt_image_2_size_from_image_uses_nearest_16px_multiple(tmp_path):

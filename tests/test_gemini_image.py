@@ -201,3 +201,31 @@ def test_redraw_needs_vertex_key_for_vertex_model(tmp_path, monkeypatch):
     ok = redraw.redraw_image_with_openai(src, tmp_path / "out.jpg", model_name=gi.VERTEX_IMAGE_MODEL, log_callback=logs.append)
     assert not ok
     assert any("VERTEX_API_KEY" in line for line in logs)
+
+
+def test_redraw_waits_and_retries_only_on_rate_limit(tmp_path, monkeypatch):
+    from pipeline import openai_image_redraw as redraw
+
+    source = tmp_path / "in.png"
+    cv2.imwrite(str(source), np.full((60, 40, 3), 255, np.uint8))
+    monkeypatch.setenv("VERTEX_API_KEY", "x")
+    waits, logs, calls = [], [], []
+    monkeypatch.setattr(redraw.time, "sleep", waits.append)
+
+    def edit(image, prompt, work, model, quality):
+        calls.append(model)
+        if len(calls) < 3:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. Please try again later")
+        return image, {"elapsed_sec": 1, "estimated_cost_usd": 0.1}
+
+    monkeypatch.setattr(redraw.gemini_image, "edit_image", edit)
+    out = tmp_path / "out.jpg"
+    assert redraw.redraw_image_with_openai(source, out, model_name="vertex:gemini-nano-banana-3", log_callback=logs.append)
+    assert waits == list(redraw.RATE_LIMIT_WAITS[:2]) and out.exists()
+    assert any("15초 뒤 다시 시도" in line for line in logs)
+
+    # 한도 초과가 아닌 오류는 기다리지 않고 바로 실패로 알린다
+    waits.clear()
+    monkeypatch.setattr(redraw.gemini_image, "edit_image", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("400 bad request")))
+    assert not redraw.redraw_image_with_openai(source, out, model_name="vertex:gemini-nano-banana-3", log_callback=logs.append)
+    assert waits == []

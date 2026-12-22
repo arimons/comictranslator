@@ -25,7 +25,7 @@ export default function OcrJobsDrawer({
   status,
   prefetchingName,
   bgOcr,
-  imageGen,
+  genSummary,
   ocrReadyImages,
   ocrUnanalyzedImages,
   ocrQueueImages,
@@ -69,7 +69,7 @@ export default function OcrJobsDrawer({
 
   const modelLabel = (ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본 모델").replace(/\s*\(.*\)$/, "");
   const routeName = ROUTE_NAMES[ocrProvider] || "OpenAI";
-  const hasLiveJobs = Boolean(bgOcr?.running || prefetchingName || imageGen?.running);
+  const hasLiveJobs = Boolean(bgOcr?.running || prefetchingName || genSummary?.active);
 
   const dropHandlers = {
     onDragOver: (event) => {
@@ -116,7 +116,7 @@ export default function OcrJobsDrawer({
           <div className="jobs-drawer-live" role="status">
             {bgOcr?.running ? <span className="live-pill ocr">백그라운드 번역 {bgOcr.done}/{bgOcr.total}{bgOcr.failed ? ` (실패 ${bgOcr.failed})` : ""}</span> : null}
             {prefetchingName ? <span className="live-pill prefetch">미리 분석 중: {prefetchingName}</span> : null}
-            {imageGen?.running ? <span className="live-pill gen">AI 이미지 생성 중</span> : null}
+            {genSummary?.active ? <span className="live-pill gen">AI 통번역 중 {genSummary.running}장{genSummary.queued ? ` · 대기 ${genSummary.queued}장` : ""}</span> : null}
           </div>
         ) : null}
 

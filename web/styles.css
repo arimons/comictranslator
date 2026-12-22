@@ -3383,11 +3383,23 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .ocr-batch-toast.running small { color: var(--muted, #64748b); }
 .ocr-batch-failed { color: #b91c1c; }
 /* 이미지 통번역 진행 창: OCR 진행 표시와 겹치지 않게 그 위에 둔다 */
-.image-gen-toast { bottom: 150px; display: grid; gap: 4px; padding: 10px 14px; }
+.image-gen-toast { bottom: 150px; display: grid; gap: 8px; padding: 10px 14px; width: min(380px, calc(100vw - 32px)); }
+.image-gen-toast.finished { border-color: var(--blue, #2563eb); }
+.image-gen-toast p { margin: 0; font-size: 13px; }
 .image-gen-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.image-gen-meta { color: var(--muted, #64748b); font-family: "Nanum Gothic Coding", monospace; }
-.image-gen-log { margin: 4px 0; padding: 0 0 0 16px; max-height: 84px; overflow: hidden; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5; }
 .image-gen-toast small { color: var(--muted, #64748b); }
+.image-gen-list { display: grid; gap: 6px; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; list-style: none; }
+.image-gen-list li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.image-gen-list img, .image-gen-thumb-empty { width: 34px; height: 46px; object-fit: cover; border-radius: 4px; background: var(--panel-2, #f1f5f9); }
+.image-gen-list div { display: grid; gap: 2px; min-width: 0; }
+.image-gen-list b { font-size: 12px; }
+.image-gen-list li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.image-gen-list em { font-style: normal; font-weight: 700; }
+.image-gen-list .running em { color: #2563eb; }
+.image-gen-list .done em { color: #15803d; }
+.image-gen-list .failed em { color: #b91c1c; }
+.image-gen-list button { min-height: 26px; padding: 2px 10px; font-size: 11px; }
+.image-gen-chip { position: fixed; right: 16px; bottom: 150px; z-index: var(--z-toast); min-height: 30px; padding: 4px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
 .ocr-batch-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ocr-batch-size { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted, #64748b); font-size: 12px; }
 .ocr-batch-size span { white-space: nowrap; }

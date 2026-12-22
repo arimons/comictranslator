@@ -7,6 +7,7 @@ import base64
 import logging
 import mimetypes
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -280,6 +281,14 @@ Requirements:
     return True
 
 
+# 요청 한도(429)에 걸리면 이만큼씩 기다렸다가 다시 보낸다(초). 429는 이미지가 만들어지지 않은 응답이라 비용이 들지 않는다.
+RATE_LIMIT_WAITS = (15, 30, 60)
+
+
+def _is_rate_limited(exc: Exception) -> bool:
+    return 429 in (getattr(exc, "code", None), getattr(exc, "status_code", None)) or "RESOURCE_EXHAUSTED" in str(exc)
+
+
 def _redraw_with_gemini(
     image_path: Path,
     output_path: Path,
@@ -303,12 +312,17 @@ def _redraw_with_gemini(
     _emit(f"🎨 Gemini 이미지 생성 시작: {image_path.name}", log_callback)
     _emit(f"🤖 모델: {model_name}", log_callback)
     _emit(f"🖼️ 출력 설정: {gemini_image.IMAGE_SIZE_FOR_QUALITY[level]}, 원본 크기로 맞춤, format={output_format}", log_callback)
-    try:
-        with tempfile.TemporaryDirectory() as work_dir:
-            result, meta = gemini_image.edit_image(image, prompt, Path(work_dir), model=model_name, quality=level)
-    except Exception as exc:
-        _emit(f"❌ Gemini 이미지 생성 실패: {exc}", log_callback)
-        return False
+    for wait in (*RATE_LIMIT_WAITS, None):
+        try:
+            with tempfile.TemporaryDirectory() as work_dir:
+                result, meta = gemini_image.edit_image(image, prompt, Path(work_dir), model=model_name, quality=level)
+            break
+        except Exception as exc:
+            if wait is None or not _is_rate_limited(exc):
+                _emit(f"❌ Gemini 이미지 생성 실패: {exc}", log_callback)
+                return False
+            _emit(f"요청이 몰려 {wait}초 뒤 다시 시도합니다(429)", log_callback)
+            time.sleep(wait)
 
     fmt = (output_format or "jpeg").lower()
     params: list[int] = []
