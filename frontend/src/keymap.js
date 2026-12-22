@@ -38,6 +38,8 @@ export const KEYMAP = [
   { id: "view.fit.mod", context: CANVAS, group: "보기/탐색", label: "화면 맞춤 (브라우저 확대 대신)", kind: "key", keys: [["Ctrl", "0"]], allowInInput: true, match: { code: DIGIT_CODES(0), mod: true, shift: "any" }, action: "view.fit" },
   { id: "view.zoomIn", context: CANVAS, group: "보기/탐색", label: "확대", kind: "key", keys: [["Ctrl", "="]], allowInInput: true, match: { code: ["Equal", "NumpadAdd"], mod: true, shift: "any" }, action: "view.zoomIn" },
   { id: "view.zoomOut", context: CANVAS, group: "보기/탐색", label: "축소", kind: "key", keys: [["Ctrl", "-"]], allowInInput: true, match: { code: ["Minus", "NumpadSubtract"], mod: true, shift: "any" }, action: "view.zoomOut" },
+  { id: "overlay.peek.clean", context: "overlay", group: "보기/탐색", label: "누르는 동안 경계선·번호표를 숨기고 완성된 모습 보기", kind: "key", keys: [["\\"]], passive: true },
+  { id: "overlay.peek.original", context: "overlay", group: "보기/탐색", label: "누르는 동안 같은 자리에 원본 보기", kind: "key", keys: [["Shift", "\\"]], passive: true },
 
   // 탭·페이지: 모든 탭
   { id: "tab.guidance", context: "global", group: "탭·페이지", label: "영역 분석 탭", kind: "key", keys: [["Alt", "1"]], match: { code: DIGIT_CODES(1), alt: true }, action: "tab", arg: "guidance" },

@@ -4250,3 +4250,18 @@ button:disabled .paid-tag { opacity: .55; }
 .area-picker-tag button { width: auto; padding: 0 3px; border: 0; background: transparent; color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
 @media (max-width: 1100px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 320px; } .ai-erase-dialog.xwide .ai-erase-ref { grid-column: 1 / -1; border-left: 0; padding-left: 0; } }
 @media (max-width: 760px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: 1fr; } }
+
+/* 글자 입히기: 원본 접기 버튼은 넓은 화면에서도 보인다(모바일은 위의 !important 규칙으로 계속 숨김). */
+.overlay-grid .secondary-pane-toggle { display: inline-flex; align-items: center; }
+.overlay-grid.secondary-collapsed { grid-template-columns: minmax(0, 1fr); }
+.overlay-grid.secondary-collapsed > .overlay-final-card { display: none; }
+
+/* 누르는 동안 경계선 숨기기·원본 보기. 편집 중인 입력창은 포커스를 잃지 않게 투명하게만 한다. */
+.overlay-peek-hold { position: absolute; right: 12px; bottom: 48px; z-index: var(--z-canvas-hud); display: grid; gap: 4px; justify-items: end; }
+.overlay-peek-hold button { min-height: 28px; padding: 4px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.84); border-color: rgba(255, 255, 255, 0.16); color: #f8fafc; font-size: 11px; font-weight: 600; user-select: none; -webkit-user-select: none; touch-action: none; }
+.overlay-peek-hold button:hover { background: rgba(15, 23, 42, 0.94); color: #ffffff; }
+.overlay-peek-hold button.holding { background: #f59e0b; border-color: #d97706; color: #111827; }
+.overlay-canvas-wrap.peeking .inplace-editor,
+.overlay-canvas-wrap.peeking .source-peek,
+.inplace-toolbar-dock.peeking { opacity: 0; pointer-events: none; }
+.inplace-toolbar-dock.peeking .inplace-toolbar { pointer-events: none; }

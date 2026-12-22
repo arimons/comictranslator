@@ -203,6 +203,13 @@ const DRAG_COMMIT_THRESHOLD_PX = 3;
 // 회전 핸들을 Shift와 함께 끌면 이 각도 단위로 맞춘다.
 const ROTATION_SNAP_DEG = 15;
 
+// 누르고 있는 동안만 보기를 바꾸는 키(\\)를 글자로 받아야 하는 입력칸인지. 체크박스 같은 칸은 해당하지 않는다.
+function typesText(target) {
+  if (!(target instanceof Element)) return false;
+  if (target.tagName === "INPUT") return !["checkbox", "radio", "range", "color", "button"].includes(target.type);
+  return ["TEXTAREA", "SELECT"].includes(target.tagName) || Boolean(target.isContentEditable);
+}
+
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 // 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
@@ -223,6 +230,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const imageObjRef = useRef(null);
   // 글자를 지운 배경(복원 패치 반영본 또는 masked.jpg). 제자리 편집 중 구워진 글자를 가리는 데 쓴다.
   const maskImgRef = useRef(null);
+  // 누르고 있는 동안만 바꾸는 보기. "clean"은 경계선 없이 완성된 모습, "original"은 같은 자리의 원본.
+  const [peek, setPeek] = useState(null);
+  const peekRef = useRef(null);
+  peekRef.current = peek;
+  const originalImgRef = useRef(null);
   const transformRef = useRef({ scale: 1, x: 0, y: 0 });
   const dragRef = useRef(null);
   const dragSeqRef = useRef(0);
@@ -1288,7 +1300,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const view = vpRef.current.ensure(width, height, img);
     transformRef.current = { scale: view.scale, x: view.x, y: view.y };
     setViewTick((tick) => tick + 1);
-    layer.add(new Konva.Image({ image: img, ...toStageRect([0, 0, img.width, img.height]) }));
+    const peekMode = peekRef.current;
+    const base = peekMode === "original" && originalImgRef.current ? originalImgRef.current : img;
+    layer.add(new Konva.Image({ image: base, ...toStageRect([0, 0, img.width, img.height]) }));
+    if (peekMode) {
+      layer.draw();
+      return;
+    }
 
     // 제자리 편집 중에는 미리보기에 구워진 그 영역의 글자를 지운 배경(마스크 이미지)으로 덮는다.
     // 그래야 편집 박스의 글자만 보이고 이중으로 겹치지 않는다.
@@ -1511,7 +1529,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const vp = vpRef.current;
     vp.attach();
     const onDoubleClick = (event) => {
-      if (isFloatingEditorEvent(event)) return;
+      if (isFloatingEditorEvent(event) || peekRef.current) return;
       // 첫 클릭이 방금 확대했으면 화면이 움직인 뒤라 두 번째 클릭 자리가 다른 박스일 수 있다. 확대한 박스를 편집한다.
       const justFocused = floatingEditorStateRef.current;
       if (justFocused && Date.now() - focusOpenedAtRef.current < 600) {
@@ -1533,7 +1551,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       clearPreviewRect();
     };
     const onDown = (event) => {
-      if (isFloatingEditorEvent(event)) return;
+      // 경계선을 숨긴 동안에는 보이지 않는 박스가 눌려 움직이지 않게 한다.
+      if (isFloatingEditorEvent(event) || peekRef.current) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
       // 터치: 누르는 순간 선택이 바뀌어 draw()가 레이어 캔버스를 새로 만들면, 손가락을 댄 캔버스가 DOM에서 빠져
       // touchend가 Konva에 오지 않는다(마우스와 달리 터치 이벤트는 처음 닿은 요소로만 간다). 그 요소에서 직접 받아 onUp을 부른다.
@@ -1846,11 +1865,58 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     };
   }, [maskUrl]);
 
+  const originalUrl = image?.input_url || "";
+  useEffect(() => {
+    originalImgRef.current = null;
+    if (!originalUrl) return undefined;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      originalImgRef.current = img;
+      if (peekRef.current === "original") draw();
+    };
+    img.src = originalUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+    };
+  }, [originalUrl]);
+
+  // \ 를 누르는 동안 경계선을 숨기고, Shift를 함께 누르면 원본을 보여 준다. 글을 입력하는 중에는 글자로 들어간다.
+  useEffect(() => {
+    let held = false;
+    const release = () => {
+      held = false;
+      setPeek(null);
+    };
+    const onKeyDown = (event) => {
+      if (held && event.key === "Shift") { setPeek("original"); return; }
+      if (event.code !== "Backslash" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (typesText(event.target) || dragRef.current) return;
+      held = true;
+      setPeek(event.shiftKey ? "original" : "clean");
+    };
+    const onKeyUp = (event) => {
+      if (!held) return;
+      if (event.code === "Backslash") release();
+      else if (event.key === "Shift") setPeek("clean");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", release);
+    };
+  }, []);
+
   const drawnGuidanceRef = useRef(null);
   const drawDepsRef = useRef(null);
   useEffect(() => {
     // 편집 중 그 영역의 글·글자 스타일만 바뀐 경우에는 캔버스(영역 상자·덮개)가 그대로라 전체 재구성을 건너뛴다.
-    const deps = [image, selectedRegionId, extraSelectedIds, eraserActive, selectedEraser, floatingEditor];
+    const deps = [image, selectedRegionId, extraSelectedIds, eraserActive, selectedEraser, floatingEditor, peek];
     const sameOthers = drawDepsRef.current && deps.every((value, index) => value === drawDepsRef.current[index]);
     const rid = floatingEditorStateRef.current?.rid;
     drawDepsRef.current = deps;
@@ -1858,7 +1924,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     drawnGuidanceRef.current = overlayGuidance;
     if (sameOthers && rid != null && onlyEditorTextStyleChanged(prevGuidance, overlayGuidance, rid)) return;
     draw();
-  }, [image, overlayGuidance, selectedRegionId, extraSelectedIds, eraserActive, selectedEraser, floatingEditor]);
+  }, [image, overlayGuidance, selectedRegionId, extraSelectedIds, eraserActive, selectedEraser, floatingEditor, peek]);
 
   useEffect(() => () => clearTimeout(editorCommitTimerRef.current), []);
 
@@ -1867,7 +1933,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     : null;
 
   return (
-    <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}`}>
+    <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}${peek ? " peeking" : ""}`}>
       {readOnly ? null : <div className="overlay-local-toolbar" aria-label="Overlay tools">
         <button
           type="button"
@@ -1893,6 +1959,25 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         </button>
       </div>}
       <div id="overlayStageHost" ref={hostRef} />
+      {originalUrl ? (
+        <div className="overlay-peek-hold" role="group" aria-label="누르는 동안 보기">
+          {[["clean", "경계선 숨기기 (\\)", "누르고 있는 동안 경계선·번호표·조절 점을 숨기고 완성된 모습만 봅니다 (\\ 키)"], ["original", "원본 보기 (⇧\\)", "누르고 있는 동안 같은 자리에 원본 이미지를 봅니다 (Shift+\\ 키)"]]
+            .filter(([id]) => id === "original" || !readOnly)
+            .map(([id, label, title]) => (
+              <button
+                key={id}
+                type="button"
+                className={peek === id ? "holding" : ""}
+                title={title}
+                onMouseDown={(event) => event.preventDefault()}
+                onPointerDown={() => setPeek(id)}
+                onPointerUp={() => setPeek(null)}
+                onPointerLeave={() => setPeek(null)}
+                onPointerCancel={() => setPeek(null)}
+              >{label}</button>
+            ))}
+        </div>
+      ) : null}
       <label className="focus-on-click" title="켜면 박스를 한 번 눌렀을 때 그 박스로 확대합니다. 끄면 선택만 합니다. 글 편집은 더블클릭이나 Enter입니다.">
         <input
           type="checkbox"
@@ -2069,7 +2154,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         return (
           <>
           {createPortal(<div
-            className="inplace-toolbar-dock"
+            className={`inplace-toolbar-dock${peek ? " peeking" : ""}`}
             style={placement ? { left: placement.left, width: placement.width, top: placement.top } : undefined}
             {...guard}
           >

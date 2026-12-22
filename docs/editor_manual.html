@@ -681,7 +681,7 @@
         Overlay 단계는 최종 결과를 보며 실제 텍스트 배치를 수정하는 화면입니다.
         왼쪽에는 원본 이미지가 있고, 오른쪽 결과 편집기에서 overlay 결과와 safe rect를 조정합니다.
         결과 편집기에서 박스를 누르면 원본도 같은 자리로 따라 확대되어, 원문과 번역을 나란히 놓고 볼 수 있습니다.
-        창 너비가 1400px 이하이면 결과 편집기 머리줄에 <strong>◂ 원본</strong> 버튼이 나타나 원본 창을 접고 캔버스를 넓게 쓸 수 있습니다. 영역 분석 탭도 1280px 미만에서는 <strong>◂ 비교</strong> 버튼으로 비교 미리보기를 접을 수 있습니다. 접은 상태는 이 브라우저에 기억되고, 넓은 창에서는 두 창이 항상 보입니다.
+        결과 편집기 머리줄의 <strong>◂ 원본</strong> 버튼을 누르면 원본 창을 접고 캔버스를 넓게 쓸 수 있습니다. 캔버스 오른쪽 아래의 <strong>경계선 숨기기</strong>와 <strong>원본 보기</strong>는 누르고 있는 동안만 화면을 바꿉니다. 영역 분석 탭도 1280px 미만에서는 <strong>◂ 비교</strong> 버튼으로 비교 미리보기를 접을 수 있습니다. 접은 상태는 이 브라우저에 기억되고, 넓은 창에서는 두 창이 항상 보입니다.
       </p>
 
       <h3 id="overlay-focus">박스를 누르면 어떻게 되나요</h3>
@@ -935,6 +935,8 @@
       <div class="tbl-wrap"><table>
         <thead><tr><th>키·조작</th><th>기능</th></tr></thead>
         <tbody>
+          <tr data-shortcut="overlay.peek.clean"><td><kbd>\</kbd></td><td>누르는 동안 경계선·번호표를 숨기고 완성된 모습 보기</td></tr>
+          <tr data-shortcut="overlay.peek.original"><td><kbd>Shift</kbd> + <kbd>\</kbd></td><td>누르는 동안 같은 자리에 원본 보기</td></tr>
           <tr data-shortcut="overlay.tool.select"><td><kbd>V</kbd></td><td>Select</td></tr>
           <tr data-shortcut="overlay.tool.hand"><td><kbd>H</kbd></td><td>Hand (화면 이동)</td></tr>
           <tr data-shortcut="overlay.tool.eraser"><td><kbd>E</kbd></td><td>지우개 (켜기/끄기)</td></tr>
