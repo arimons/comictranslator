@@ -14,7 +14,6 @@ import OcrBatchPrompt, { LastPagePrompt } from "./OcrBatchPrompt.jsx";
 import ImageGenProgress from "./ImageGenProgress.jsx";
 import ImageGenerationPanel from "./ImageGenerationPanel.jsx";
 import AiErasePanel from "./AiErasePanel.jsx";
-import SfxReferencePanel from "./SfxReferencePanel.jsx";
 import ServerStatus from "./ServerStatus.jsx";
 import PagePreparation from "./PagePreparation.jsx";
 import GlossaryPanel from "./GlossaryPanel.jsx";
@@ -3967,14 +3966,12 @@ export default function App() {
           {/* 페이지 처리 제외는 영역 분석 ⋯ 메뉴와 파일 이동 줄의 "제외됨" 표시에서 다룬다 */}
           <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
         </div> : null}
-        {activeTab === "overlay" ? <SfxReferencePanel query={selectedRegion?.text || ""} setStatus={setStatus} /> : null}
 
         {guidanceDocked ? (
           <div className="guidance-docked-body">
             {selectedGuidanceRegion ? <div className="docked-region-sub">{regionDetectionLabel(selectedGuidanceRegion)}</div> : null}
             {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 지우기 방식·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
             <div className="guidance-docked-ai">{aiEraseNode}</div>
-            <SfxReferencePanel query={selectedCvText} setStatus={setStatus} />
           </div>
         ) : null}
 

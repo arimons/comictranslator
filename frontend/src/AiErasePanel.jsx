@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
+import SfxReferencePanel from "./SfxReferencePanel.jsx";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
 // 영역(R)을 선택해 두었으면 그 영역 둘레만 보내 그 영역만 지우고(영역 모드), 아니면 페이지 전체를 보낸다.
@@ -310,8 +311,10 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       ) : null}
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
-          <div className="ai-erase-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
+          <div className={`ai-erase-dialog${redrawing ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
             <h2 id="ai-erase-title">{redrawing ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 효과음을 한국어로 다시 그릴까요?` : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
+            <div className={redrawing ? "ai-erase-columns" : undefined}>
+            <div className="ai-erase-main">
             {region ? (
               <fieldset className="ai-erase-scope">
                 <legend>작업</legend>
@@ -321,7 +324,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             ) : null}
             {redrawing ? (
               <label className="ai-erase-redraw-text">
-                <span>그릴 한국어</span>
+                <span>그릴 한국어 <small>직접 입력하거나 오른쪽 대응표·제안에서 고르세요. 이 글이 그대로 이미지 모델 지시에 들어갑니다.</small></span>
                 <input type="text" value={redrawText} onChange={(event) => setRedrawText(event.target.value)}
                   placeholder={estimate?.korean ? `비우면 번역문 "${estimate.korean.replace(/\n/g, " ")}"` : "비우면 모델이 원문을 한국어 의성어로 옮깁니다"} />
                 {estimate?.original ? <small>원문: {estimate.original}</small> : null}
@@ -329,14 +332,6 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             ) : null}
             {redrawing ? (
               <div className="ai-erase-suggest">
-                {estimate?.presets?.length ? (
-                  <div className="ai-erase-chips">
-                    <span>대응표</span>
-                    {estimate.presets.map((item) => (
-                      <button type="button" key={`p-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={`${item.reading}: ${item.note}`} onClick={() => pickCandidate(item)}>{item.text}</button>
-                    ))}
-                  </div>
-                ) : null}
                 <div className="ai-erase-chips">
                   <button type="button" onClick={askSuggest} disabled={suggest?.loading}>{suggest?.loading ? "장면 보는 중…" : suggest?.candidates ? "다시 제안 받기" : "의성어 제안 받기"}</button>
                   <small>효과음과 둘레 장면을 번역 모델에 보내 한국어 의성어와 배치를 제안받습니다(1센트 미만, 5초 안팎).</small>
@@ -347,14 +342,6 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                     <span>제안</span>
                     {suggest.candidates.map((item) => (
                       <button type="button" key={`m-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={[item.note, item.layout].filter(Boolean).join(" · ")} onClick={() => pickCandidate(item)}>{item.text}</button>
-                    ))}
-                  </div>
-                ) : null}
-                {suggest?.presets?.length && !estimate?.presets?.length ? (
-                  <div className="ai-erase-chips">
-                    <span>대응표</span>
-                    {suggest.presets.map((item) => (
-                      <button type="button" key={`sp-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={`${item.reading}: ${item.note}`} onClick={() => pickCandidate(item)}>{item.text}</button>
                     ))}
                   </div>
                 ) : null}
@@ -403,6 +390,13 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
               </fieldset>
             ) : null}
             {applied.some((p) => region ? p.region_id === region.id : p.region_id == null) ? <p className="ai-erase-note">{region ? "이 영역에 이미 적용된 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다." : "이미 적용된 쪽 전체 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다."}</p> : null}
+            </div>
+            {redrawing ? (
+              <aside className="ai-erase-ref">
+                <SfxReferencePanel embedded query={suggest?.reading || estimate?.original || ""} selectedText={redrawText} onPick={pickCandidate} />
+              </aside>
+            ) : null}
+            </div>
             <div className="ai-erase-actions">
               <button ref={cancelRef} onClick={() => onConfirmClose?.()}>취소</button>
               <button className="primary" onClick={confirmStart} disabled={disabled || running || busy}>{redrawing ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 효과음 다시 그리기` : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
