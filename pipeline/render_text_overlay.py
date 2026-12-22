@@ -5688,6 +5688,18 @@ def _overlay_is_newer_than_integrated(overlay_path: Path | None, integrated_path
         return True
 
 
+def attach_source_font_sizes(flood_info: dict[int, dict], regions_json: Path | None, source_font_scale: float | None) -> None:
+    """원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 최종 이미지와 PSD가 같은 크기로 그리도록 함께 쓴다.
+
+    화면의 "원문 ×배율" 표시에 쓰고, 크기 프리셋이 있으면 자동 배치가 이 크기의 배수를 넘지 않게 한다.
+    """
+    for anchor_id, glyph_px in source_glyph_px_by_anchor(regions_json).items():
+        if anchor_id in flood_info:
+            flood_info[anchor_id]["source_glyph_px"] = glyph_px
+            if source_font_scale:
+                flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale, minimum=MIN_FIT_FONT_SIZE)
+
+
 def apply_text_overlay(*args, **kwargs):
     """페이지 하나에 번역문을 그린다. 해상도 배율·외곽선 자간 같은 모듈 전역값을 쓰므로 한 번에 한 장만 그린다."""
     with _RENDER_LOCK:
@@ -5767,13 +5779,7 @@ def _apply_text_overlay_unlocked(
                     flood_info[anchor_id]["mask_centroid"] = info["mask_centroid"]
             else:
                 flood_info[anchor_id] = info
-    # 원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 화면의 "원문 ×배율" 표시에 쓰고,
-    # 크기 프리셋이 있으면 자동 배치가 이 크기의 배수를 넘지 않게 한다.
-    for anchor_id, glyph_px in source_glyph_px_by_anchor(regions_json).items():
-        if anchor_id in flood_info:
-            flood_info[anchor_id]["source_glyph_px"] = glyph_px
-            if source_font_scale:
-                flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale, minimum=MIN_FIT_FONT_SIZE)
+    attach_source_font_sizes(flood_info, regions_json, source_font_scale)
     # shared_groups가 없으면 regions.json의 anchor_ids로 동일 버블 그룹핑 보완
     if not shared_groups and regions_json:
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)

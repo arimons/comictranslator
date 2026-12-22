@@ -238,6 +238,7 @@ def test_build_page_psd_with_all_layers_and_jsx(tmp_path):
                 "sentence_id": 1,
                 "source_region_id": 1,
                 "anchor_ids": [1],
+                "matched_cluster": [1],
                 "text": "テスト",
                 "text_translated": "안녕하세요 테스트 대사입니다",
                 "location": "in_bubble",
@@ -300,7 +301,7 @@ def test_api_export_page_psd_and_session_psd_zip(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     (json_dir / "00001_integrated.json").write_text(
-        json.dumps({"clusters": [{"sentence_id": 1, "source_region_id": 1, "anchor_ids": [1], "text": "はい", "text_translated": "네!", "location": "in_bubble"}]}),
+        json.dumps({"clusters": [{"sentence_id": 1, "source_region_id": 1, "anchor_ids": [1], "matched_cluster": [1], "text": "はい", "text_translated": "네!", "location": "in_bubble"}]}),
         encoding="utf-8",
     )
 
@@ -390,3 +391,38 @@ def test_cleaning_layer_png_follows_crop_split_and_renumber(tmp_path):
     )
     assert (masked_dir / "00001_cleaning_layer.png").is_file()
     assert (masked_dir / "00002_cleaning_layer.png").is_file()
+
+
+def test_page_psd_restores_deleted_box_and_uses_project_font_size(tmp_path):
+    orig = np.full((1920, 1350, 3), 235, dtype=np.uint8)
+    cv2.putText(orig, "ABC", (150, 300), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 8)
+    masked = orig.copy()
+    masked[100:500, 100:500] = 255
+    masked[700:1100, 100:500] = 255
+    cv2.imwrite(str(tmp_path / "p.png"), orig)
+    cv2.imwrite(str(tmp_path / "p_masked.png"), masked)
+    rects = {1: [100, 100, 400, 400], 2: [100, 700, 400, 400]}
+    groups = [{"text_group_id": i, "orientation": "vertical", "lines": [{"bbox": [r[0] + 60, r[1] + 60, 30, 200]}, {"bbox": [r[0] + 120, r[1] + 60, 30, 200]}]} for i, r in rects.items()]
+    (tmp_path / "groups.json").write_text(json.dumps(groups), encoding="utf-8")
+    (tmp_path / "p_regions.json").write_text(json.dumps({"clusters": "groups.json", "regions": [
+        {"region_id": i, "type": "bubble", "processing_basis": "boundary_based", "anchor_ids": [i], "bubble_rect": r, "safe_text_rect": r}
+        for i, r in rects.items()]}), encoding="utf-8")
+    (tmp_path / "p_integrated.json").write_text(json.dumps({"clusters": [
+        {"sentence_id": i, "source_region_id": i, "matched_cluster": [i], "text": "x", "text_translated": "좋은 아침이야", "location": "in_bubble",
+         "matched_cluster_details": [{"bounding_rect": r, "lines": [{"bbox": r}]}]}
+        for i, r in rects.items()]}), encoding="utf-8")
+    (tmp_path / "p_overlay.json").write_text(json.dumps({"regions": {"1": {"restore_original": True}}}), encoding="utf-8")
+
+    def export(**kwargs):
+        path, summary = build_page_psd(
+            original_image_path=tmp_path / "p.png", output_psd_path=tmp_path / "p.psd", masked_image_path=tmp_path / "p_masked.png",
+            integrated_json_path=tmp_path / "p_integrated.json", regions_json_path=tmp_path / "p_regions.json",
+            overlay_guidance_path=tmp_path / "p_overlay.json", **kwargs)
+        regions = summary["regions"]
+        regions = list(regions.values()) if isinstance(regions, dict) else regions
+        return [layer["name"] for layer in _parse_psd_layer_names_and_rects(path.read_bytes())], [r["font_size"] for r in regions]
+
+    names, sizes = export()
+    assert names == ["Original", "Cleaning", "Original Restore", "Text"]
+    assert sizes == [33]  # 삭제한 박스는 글자 레이어에서 빠지고, 남은 박스는 원본 30px의 1.1배다
+    assert export(body_font_pt=36)[1] == [36]

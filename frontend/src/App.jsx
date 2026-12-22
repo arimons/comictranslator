@@ -362,7 +362,7 @@ export default function App() {
   // 프로젝트 글자 크기 프리셋(project.json overlay_font_scale_preset). 바꾸면 이미 그린 페이지를 모두 다시 그린다.
   const [fontScalePreset, setFontScalePreset] = useState(DEFAULT_FONT_SCALE_PRESET);
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
-  // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
+  // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 작품마다 다르므로 기본값은 없다. 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
   const [bodyFontPt, setBodyFontPt] = useState("");
   const [bodyFontDraft, setBodyFontDraft] = useState("");
   const bodyFontLoadedRef = useRef("");
@@ -684,9 +684,9 @@ export default function App() {
   }
 
   // 대표 글자 크기를 정하면 자동 크기가 ±20% 안인 대사를 모두 그 크기로 맞춰 다시 그린다. 빈 값이면 끈다.
-  async function applyBodyFontPt() {
+  async function applyBodyFontPt(value = bodyFontDraft) {
     const sid = sessionIdRef.current;
-    const next = bodyFontDraft === "" ? "" : Math.round(Number(bodyFontDraft));
+    const next = value === "" ? "" : Math.round(Number(value));
     if (!sid || fontScaleBusy || next === bodyFontPt) return;
     if (await redrawWithFontSettings(sid, { body_font_pt: next || 0 }, next ? `대표 ${next}pt` : "대표 크기 없음") && sessionIdRef.current === sid) {
       setBodyFontPt(next);
@@ -1760,6 +1760,12 @@ export default function App() {
     "overlay.fontSize": (event, sign) => {
       // 일반 키보드의 + 는 Shift+= 라 1 step, 숫자패드 +/- 는 3 step
       adjustOverlayFontSize(selectedRegionRefValue(), sign * (event.shiftKey ? 1 : 3));
+    },
+    "overlay.align": (_event, align) => {
+      // 버튼과 같은 동작이다. 여러 박스를 골랐으면 모두에 적용한다.
+      updateOverlayStyle({ text_align: align }, "align");
+      const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
+      showShortcutToast(`${label} ${{ left: "왼쪽", center: "가운데", right: "오른쪽" }[align]} 정렬`);
     },
     "overlay.orientation": () => cycleOverlayWritingMode(selectedRegionRefValue()),
     apply: (event) => {
@@ -2874,7 +2880,7 @@ export default function App() {
     const current = isGroupSelection ? groupValue((o) => o.text_align || "center") : (selectedOverlayOverride.text_align || "center");
     return (
       <span className="overlay-align-buttons" role="group" aria-label="글자 정렬">
-        {[["left", "왼쪽 정렬"], ["center", "가운데 정렬"], ["right", "오른쪽 정렬"]].map(([align, label]) => (
+        {[["left", "왼쪽 정렬 (L)"], ["center", "가운데 정렬 (C)"], ["right", "오른쪽 정렬 (R)"]].map(([align, label]) => (
           <button
             key={align}
             type="button"
@@ -4072,6 +4078,17 @@ export default function App() {
                       title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${pxToPt(selectedFontSize, selected)}pt로 맞춥니다 (Ctrl+Z로 되돌리기)`}
                     >전체 맞춤</button>
                   ) : null}
+                  {selectedFontSize > 0 ? (
+                    <div className="project-size-row">
+                      <button
+                        type="button"
+                        onClick={() => applyBodyFontPt(pxToPt(selectedFontSize, selected))}
+                        disabled={fontScaleBusy || Math.round(pxToPt(selectedFontSize, selected)) === Number(bodyFontPt)}
+                        title="이 박스의 크기를 프로젝트 대표 크기로 저장합니다. 모든 페이지와 앞으로 번역할 페이지에서 비슷한 크기(±20%)의 대사를 이 크기로 맞추고, 이미 그린 페이지는 다시 그립니다"
+                      >이 크기를 프로젝트 기준으로</button>
+                      <small>{bodyFontPt ? `현재 기준 ${bodyFontPt}pt` : "아직 기준 크기가 없습니다"}</small>
+                    </div>
+                  ) : null}
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
@@ -4161,7 +4178,7 @@ export default function App() {
                     onChange={(e) => setBodyFontDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) applyBodyFontPt(); }}
                     title="pt 단위(세로 1920px 페이지 기준). 자동 크기가 이 값의 ±20% 안인 대사를 모두 이 크기로 맞춥니다. 더 작거나 큰 글자와 직접 지정한 크기는 그대로입니다. 비우면 끕니다" />
-                  <button type="button" onClick={applyBodyFontPt} disabled={fontScaleBusy || String(bodyFontDraft) === String(bodyFontPt)}>적용</button>
+                  <button type="button" onClick={() => applyBodyFontPt()} disabled={fontScaleBusy || String(bodyFontDraft) === String(bodyFontPt)}>적용</button>
                 </span>
               </div>
               {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) !== "etc" ? (

@@ -10,6 +10,7 @@ PackBits RLE 압축, 타이트 레이어 bbox, Unicode 레이어명 `8BIMluni`, 
   2. Cleaning      — Step 3 비파괴 클리닝 레이어 (말풍선 흰칠 + LaMa + 수동 보정, RGBA)
   3. AI Retouch    — 확정된 AI 글자 지우기·배경 복원 패치 (있을 때만, RGBA)
   4. Manual Eraser — 글자 입히기 수동 지우개 rect (있을 때만, RGBA)
+     Original Restore — 번역하지 않은 영역·삭제한 박스·원본 유지 글자를 되살린 자리 (있을 때만, RGBA)
   5. Text          — 번역 대사 렌더링 레이어 (있을 때만, RGBA)
 """
 from __future__ import annotations
@@ -309,7 +310,7 @@ def _build_manual_eraser_rgba(
     return layer_rgba if np.any(layer_rgba[:, :, 3] > 0) else None
 
 
-def _render_text_layer_rgba(*args, **kwargs) -> tuple[np.ndarray | None, dict[str, Any]]:
+def _render_text_layer_rgba(*args, **kwargs) -> tuple[np.ndarray | None, dict[str, Any], np.ndarray]:
     """PNG 렌더(apply_text_overlay)와 같은 해상도 배율·잠금 아래에서 텍스트 레이어를 그린다."""
     base_cleaned_bgr = args[0] if args else kwargs["base_cleaned_bgr"]
     with rto._RENDER_LOCK:
@@ -328,14 +329,21 @@ def _render_text_layer_rgba_unlocked(
     overlay_guidance: dict[str, Any] | None,
     manual_guidance: dict[str, Any] | None,
     font_path: Path,
-) -> tuple[np.ndarray | None, dict[str, Any]]:
-    """Step 5와 동일한 레이아웃·폰트·스타일로 투명 RGBA 텍스트 레이어를 렌더링한다."""
+    source_font_scale: float | None = rto.SOURCE_FONT_SCALE,
+    body_font_pt: int | None = None,
+    original_bgr: np.ndarray | None = None,
+) -> tuple[np.ndarray | None, dict[str, Any], np.ndarray]:
+    """Step 5와 동일한 레이아웃·폰트·스타일로 투명 RGBA 텍스트 레이어를 렌더링한다.
+
+    세 번째 값은 글자를 뺀 배경이다. 최종 이미지처럼 번역하지 않은 영역·삭제한 박스·원본 유지 글자를 원본으로 되돌린 상태다.
+    """
     h, w = base_cleaned_bgr.shape[:2]
+    background = base_cleaned_bgr.copy()
     if not integrated_json.is_file():
-        return None, {}
+        return None, {}, background
     clusters = rto.load_clusters(integrated_json)
     if not clusters:
-        return None, {}
+        return None, {}, background
 
     ref_context = (
         rto.build_ref_context(clusters, regions_json, overlay_guidance, manual_guidance=manual_guidance)
@@ -350,8 +358,31 @@ def _render_text_layer_rgba_unlocked(
     shared_groups = rto.build_shared_flood_groups_from_regions_json(regions_json) if regions_json and regions_json.is_file() else {}
     region_info_by_id = rto.build_region_info_by_id_from_regions_json(regions_json) if regions_json and regions_json.is_file() else {}
 
+    rto.attach_source_font_sizes(flood_info, regions_json, source_font_scale)
+
+    # 최종 이미지와 같은 순서: 번역하지 않은 영역을 되살리고, 수동 지우개를 다시 덮은 뒤, 삭제한 박스를 되돌린다.
+    rto.restore_untranslated_regions(
+        background,
+        original_bgr,
+        regions_json,
+        clusters,
+        rto.overlay_suppressed_region_ids(overlay_guidance),
+        suppressed_refs=ref_context["suppressed_refs"] if ref_context is not None else None,
+        manual_guidance=manual_guidance,
+        manual_text_keys=rto.overlay_manual_text_keys(overlay_guidance),
+    )
+    rto.apply_overlay_eraser_rects(background, rto.overlay_eraser_rects(overlay_guidance))
+    rto.restore_deleted_overlay_boxes(
+        background,
+        original_bgr,
+        clusters,
+        flood_info,
+        overlay_guidance,
+        ref_context["region_info_by_ref"] if ref_context is not None else None,
+    )
+
     prepared = rto.prepare_page_layouts(
-        base_cleaned_bgr,
+        background,
         clusters,
         shared_groups=shared_groups,
         flood_info_by_anchor=flood_info,
@@ -360,23 +391,32 @@ def _render_text_layer_rgba_unlocked(
         font_path=font_path,
         overlay_guidance=overlay_guidance,
         region_info_by_ref=ref_context["region_info_by_ref"] if ref_context is not None else None,
+        body_font_pt=body_font_pt,
     )
     if not prepared:
-        return None, {}
+        return None, {}, background
 
     overlay_overrides = rto.overlay_region_overrides(overlay_guidance or {})
     text_pil = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw_records: dict[int, dict[str, Any]] = {}
-    rendered = 0
-    for cluster, text, bbox, _bbox_source, layout, _src_lc, cluster_font_path, _is_split, _split_order, *_ in prepared:
+    drawn = []
+    text_background = background.copy()
+    for item in prepared:
+        cluster, text, bbox, _bbox_source, layout, _src_lc, cluster_font_path, _is_split, _split_order, *_ = item
         override = rto.overlay_override_for_cluster(cluster, flood_info, overlay_overrides)
+        if rto.overlay_override_restores_original(override):
+            continue
         if (
             rto._should_preserve_original_cluster(cluster)
             and not rto.overlay_override_disables_automatic_fallback(override)
         ):
+            # 원본 글자를 그대로 두는 효과음: 지운 자리를 원본으로 되돌린다.
+            restore_rect = rto.restore_rect_for_preserved_cluster(cluster, bbox)
+            if original_bgr is not None and len(restore_rect) == 4:
+                background = rto.restore_original_pixels(background, original_bgr, restore_rect)
             continue
         is_unboxed = cluster.get("location") == "unboxed"
-        stroke_w = rto.overlay_override_stroke_width(override, rto.default_stroke_width(cluster, base_cleaned_bgr))
+        stroke_w = rto.overlay_override_stroke_width(override, rto.default_stroke_width(cluster, text_background))
         rto.set_stroke_tracking(stroke_w)
         text_fill = rto.overlay_override_font_color(override, (0, 0, 0))
         stroke_fill = rto.overlay_override_stroke_color(override, (255, 255, 255))
@@ -398,13 +438,13 @@ def _render_text_layer_rgba_unlocked(
             text_align=text_align,
             draw_record=draw_records.setdefault(id(cluster), {}),
         )
-        rendered += 1
+        drawn.append(item)
     rto.set_stroke_tracking(0)
 
-    if rendered == 0:
-        return None, {}
-    layout_summary = rto.overlay_layout_summary(prepared, flood_info, draw_records)
-    return np.array(text_pil, dtype=np.uint8), layout_summary
+    if not drawn:
+        return None, {}, background
+    layout_summary = rto.overlay_layout_summary(drawn, flood_info, draw_records)
+    return np.array(text_pil, dtype=np.uint8), layout_summary, background
 
 
 def build_page_psd(
@@ -422,8 +462,12 @@ def build_page_psd(
     ai_redraw_generated: bool = False,
     processing_excluded: bool = False,
     font_path: str | Path | None = None,
+    source_font_scale: float | None = rto.SOURCE_FONT_SCALE,
+    body_font_pt: int | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """페이지 1장의 비파괴 멀티레이어 PSD를 생성하고 (psd_path, layout_summary)를 반환한다."""
+    """페이지 1장의 비파괴 멀티레이어 PSD를 생성하고 (psd_path, layout_summary)를 반환한다.
+
+    source_font_scale·body_font_pt는 최종 이미지를 그릴 때와 같은 프로젝트 글자 크기 설정이다."""
     orig_path = Path(original_image_path)
     orig_bgr = cv2.imread(str(orig_path), cv2.IMREAD_COLOR)
     if orig_bgr is None:
@@ -494,14 +538,21 @@ def build_page_psd(
     layout_summary: dict[str, Any] = {}
     if integrated_json_path and Path(integrated_json_path).is_file():
         resolved_font = Path(font_path) if font_path else rto.FONT_PATH
-        text_rgba, layout_summary = _render_text_layer_rgba(
+        text_rgba, layout_summary, restored_bgr = _render_text_layer_rgba(
             base_for_text,
             Path(integrated_json_path),
             regions_p,
             overlay_guidance,
             manual_guidance,
             resolved_font,
+            source_font_scale=source_font_scale,
+            body_font_pt=body_font_pt,
+            original_bgr=orig_bgr,
         )
+        restored = np.any(restored_bgr != base_for_text, axis=2)
+        if restored.any():
+            restored_rgba = np.dstack([cv2.cvtColor(restored_bgr, cv2.COLOR_BGR2RGB), restored.astype(np.uint8) * 255])
+            layers.append(PSDLayer(name="Original Restore", rgba=restored_rgba))
         if text_rgba is not None and np.any(text_rgba[:, :, 3] > 0):
             layers.append(PSDLayer(name="Text", rgba=text_rgba))
 
@@ -639,6 +690,7 @@ PSD_EXPORT_README = """Comic Translator — PSD 레이어 내보내기 안내
    - Cleaning      : 자동 말풍선 흰칠 + 텍스트 지우기 (투명 배경)
    - AI Retouch    : 확정한 AI 글자 지우기·배경 복원 패치 (해당 페이지)
    - Manual Eraser : 글자 입히기 수동 지우개 (해당 페이지)
+   - Original Restore : 원본 글자를 그대로 둔 자리 (해당 페이지)
    - Text          : 렌더링된 번역 대사 (투명 배경)
 
 3. Photoshop에서 대사를 텍스트 레이어로 직접 수정하고 싶을 때

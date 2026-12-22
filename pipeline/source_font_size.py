@@ -59,7 +59,9 @@ BODY_FONT_PT_LIMITS = (12, 120)
 
 
 def body_font_pt(session: dict[str, Any] | None) -> int | None:
-    """프로젝트에 저장한 대표 글자 크기(pt). 없거나 범위를 벗어난 값이면 None(맞추지 않음)."""
+    """프로젝트에 저장한 대표 글자 크기(pt). 없거나 범위를 벗어난 값이면 None(맞추지 않음).
+
+    알맞은 크기는 작품과 판형마다 다르므로 공통 기본값을 두지 않고, 첫 글자 입히기에서 정한 값만 쓴다."""
     try:
         value = int((session or {}).get("overlay_body_font_pt") or 0)
     except (TypeError, ValueError):

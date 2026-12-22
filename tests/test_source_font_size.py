@@ -92,8 +92,9 @@ def test_body_font_snaps_only_nearby_sizes():
 
     assert [size for size in (28, 29, 36, 43, 44) if snaps_to_body_font(size, 36)] == [29, 43]
     assert not snaps_to_body_font(30, None)
+    # 정하지 않은 프로젝트는 만든 시점과 상관없이 꺼져 있다(작품마다 알맞은 크기가 다르다)
     assert body_font_pt({"overlay_body_font_pt": 36}) == 36
-    assert body_font_pt({}) is None and body_font_pt({"overlay_body_font_pt": 0}) is None
+    assert body_font_pt({"created_at": "2026-12-23T09:00:00"}) is None and body_font_pt({"overlay_body_font_pt": 0}) is None
 
 
 def test_body_font_unifies_auto_sizes_and_keeps_manual_size():

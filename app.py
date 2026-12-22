@@ -3196,6 +3196,8 @@ def _export_page_psd_for_record(record: dict[str, Any], output_psd_path: Path) -
         final_image_path=record["final_jpg"],
         ai_redraw_generated=ai_redraw,
         processing_excluded=bool(record.get("processing_excluded")),
+        source_font_scale=project_font_scale_for_record(record),
+        body_font_pt=project_body_font_pt_for_record(record),
     )
 
 

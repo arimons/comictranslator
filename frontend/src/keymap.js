@@ -117,6 +117,9 @@ export const KEYMAP = [
   { id: "overlay.style.etc", context: "overlay", group: "스타일", label: "Etc 스타일", kind: "key", when: ["regionSelected"], keys: [["9"]], match: { code: DIGIT_CODES(9) }, action: "overlay.style", arg: "etc" },
   { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: 1 },
   { id: "overlay.fontSmaller", context: "overlay", group: "스타일", label: "글자 크기 -3 (Shift는 -1)", kind: "key", when: ["regionSelected"], keys: [["-"], ["Shift", "-"]], match: { code: ["Minus", "NumpadSubtract"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: -1 },
+  { id: "overlay.align.left", context: "overlay", group: "스타일", label: "글자 왼쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["L"]], match: { code: "KeyL" }, action: "overlay.align", arg: "left" },
+  { id: "overlay.align.center", context: "overlay", group: "스타일", label: "글자 가운데 정렬", kind: "key", when: ["regionSelected"], keys: [["C"]], match: { code: "KeyC" }, action: "overlay.align", arg: "center" },
+  { id: "overlay.align.right", context: "overlay", group: "스타일", label: "글자 오른쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["R"]], match: { code: "KeyR" }, action: "overlay.align", arg: "right" },
   { id: "overlay.orientation", context: "overlay", group: "스타일", label: "쓰기 방향 전환: 가로 ↔ 세로", kind: "key", when: ["regionSelected"], keys: [["O"]], match: { code: "KeyO" }, action: "overlay.orientation" },
 
   // 적용
