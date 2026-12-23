@@ -106,6 +106,11 @@
       "topic": "용어집과 링크 허브",
       "sources": []
     },
+    "docs/PROJECT_STATUS_ARCHIVE.md": {
+      "role": "record",
+      "topic": "2026-11-30부터 2026-12-23까지의 작업 기록 보관본",
+      "sources": []
+    },
     "docs/BATCH_MEMORY_GROWTH_NOTES.md": {
       "role": "record",
       "topic": "2026-10-31 일괄 처리 배치 메모리 증가 조사",
