@@ -7,6 +7,8 @@ export default function LiveNumberInput({ min, max, value, onCommit, ...rest }) 
   const shown = value == null || value === "" ? "" : String(value);
   const [draft, setDraft] = useState(shown);
   const focusedRef = useRef(false);
+  // 직접 입력한 적이 없으면 칸을 벗어날 때 저장하지 않는다(눌러 보기만 해도 자동값이 고정되던 문제).
+  const typedRef = useRef(false);
   useEffect(() => { if (!focusedRef.current) setDraft(shown); }, [shown]);
   const parse = (text) => {
     const number = Math.round(Number(text));
@@ -20,16 +22,22 @@ export default function LiveNumberInput({ min, max, value, onCommit, ...rest }) 
       min={min}
       max={max}
       value={draft}
-      onFocus={() => { focusedRef.current = true; }}
+      onFocus={() => { focusedRef.current = true; typedRef.current = false; }}
       onChange={(event) => {
+        typedRef.current = true;
         setDraft(event.target.value);
         const number = parse(event.target.value);
         if (number != null && differs(number)) onCommit(number);
       }}
-      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); event.stopPropagation(); }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        // 자연수만 받는다. 부호·소수점이 들어가면 값이 비거나 엉뚱하게 바뀐다.
+        if (["+", "-", "e", "E", "."].includes(event.key)) event.preventDefault();
+        event.stopPropagation();
+      }}
       onBlur={() => {
         focusedRef.current = false;
-        const number = parse(draft);
+        const number = typedRef.current ? parse(draft) : null;
         if (number != null && differs(number)) onCommit(number);
         setDraft(number != null ? String(number) : shown);
       }}

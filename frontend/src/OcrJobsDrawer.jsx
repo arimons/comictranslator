@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import useDialogFocus from "./hooks/useDialogFocus.js";
 
 const ROUTE_NAMES = { openai: "OpenAI", gemini: "Gemini API", vertex: "Vertex" };
 
@@ -37,10 +38,14 @@ export default function OcrJobsDrawer({
   images,
   selectImage,
   runFinalStream,
+  retranslatePage,
+  retryFailedOcr,
+  cancelBackgroundOcr,
   runUnfinishedOcr,
   tokenTag,
 }) {
   const [queueTab, setQueueTab] = useState("ready");
+  const drawerRef = useDialogFocus(open);
 
   // 드로어를 열 때 진행 중이거나 실패가 있으면 해당 탭을 먼저 보여 준다.
   useEffect(() => {
@@ -82,9 +87,10 @@ export default function OcrJobsDrawer({
       if (ocrBusy) return;
       const imageId = event.dataTransfer.getData("text/plain");
       const image = images.find((item) => item.id === imageId);
-      if (!image?.indexed_sheet_url) return;
+      // 같은 목록 안에서 잘못 끌어다 놓은 것은 무시한다.
+      if (!image?.indexed_sheet_url || ocrReadyImages.some((item) => item.id === image.id)) return;
       selectImage(image);
-      runFinalStream(image.id, true);
+      retranslatePage(image);
     },
   };
 
@@ -98,7 +104,7 @@ export default function OcrJobsDrawer({
 
   return createPortal(
     <div className="jobs-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside className={`jobs-drawer${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label="번역·작업 드로어">
+      <aside ref={drawerRef} className={`jobs-drawer${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label="번역·작업 드로어">
         <header className="jobs-drawer-head">
           <div className="jobs-drawer-title">
             <h2>번역 · 작업</h2>
@@ -115,6 +121,7 @@ export default function OcrJobsDrawer({
         {hasLiveJobs ? (
           <div className="jobs-drawer-live" role="status">
             {bgOcr?.running ? <span className="live-pill ocr">백그라운드 번역 {bgOcr.done}/{bgOcr.total}{bgOcr.failed ? ` (실패 ${bgOcr.failed})` : ""}</span> : null}
+            {bgOcr?.running ? <button type="button" onClick={cancelBackgroundOcr} disabled={bgOcr.cancelling} title="아직 시작하지 않은 페이지만 멈춥니다. 이미 시작한 페이지는 끝까지 처리합니다.">{bgOcr.cancelling ? "멈추는 중…" : "남은 페이지 중단"}</button> : null}
             {prefetchingName ? <span className="live-pill prefetch">미리 분석 중: {prefetchingName}</span> : null}
             {genSummary?.active ? <span className="live-pill gen">AI 통번역 중 {genSummary.running}장{genSummary.queued ? ` · 대기 ${genSummary.queued}장` : ""}</span> : null}
           </div>
@@ -123,16 +130,16 @@ export default function OcrJobsDrawer({
         <div className="jobs-drawer-actions">
           <div className="jobs-drawer-btn-grid">
             <button className="primary" onClick={runUnfinishedOcr} disabled={ocrBusy || !ocrReadyImages.length} title="이미 결과가 있는 페이지는 건너뛰고 미완료 페이지만 실행합니다. 페이지마다 LLM 호출 비용이 발생합니다.">
-              미완료 {ocrReadyImages.length}장 실행{tokenTag}
+              미완료 {ocrReadyImages.length}장 번역{tokenTag}
             </button>
-            <button className="danger" onClick={() => runFinalStream("failed")} disabled={ocrBusy || !ocrNeedsAttentionImages.length} title="실패한 페이지만 다시 실행합니다. LLM 호출 비용이 발생합니다.">
-              실패 {ocrNeedsAttentionImages.length}장 재시도{tokenTag}
+            <button className="danger" onClick={retryFailedOcr} disabled={ocrBusy || !ocrNeedsAttentionImages.length} title="실패한 페이지만 다시 실행합니다. LLM 호출 비용이 발생합니다.">
+              실패 {ocrNeedsAttentionImages.length}장 다시 시도{tokenTag}
             </button>
             <button onClick={() => selected && runFinalStream(selected.id)} disabled={ocrBusy || !selected || selected.processing_excluded || !selected.indexed_sheet_url} title="현재 페이지의 글자인식·번역을 실행합니다. LLM 호출 비용이 발생합니다.">
-              현재 페이지 실행{tokenTag}
+              이 페이지 번역{tokenTag}
             </button>
-            <button onClick={() => selected && runFinalStream(selected.id, true)} disabled={ocrBusy || !selected || selected.processing_excluded || !selected.indexed_sheet_url} title="현재 페이지의 기존 글자인식·번역 결과를 무시하고 다시 실행합니다. LLM 호출 비용이 발생합니다.">
-              현재 페이지 다시 실행{tokenTag}
+            <button onClick={() => selected && retranslatePage(selected)} disabled={ocrBusy || !selected || selected.processing_excluded || !selected.indexed_sheet_url} title="현재 페이지의 기존 글자인식·번역 결과를 무시하고 다시 실행합니다. LLM 호출 비용이 발생합니다.">
+              이 페이지 다시 번역{tokenTag}
             </button>
           </div>
           <label className="jobs-drawer-workers">

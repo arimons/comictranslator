@@ -16,7 +16,7 @@ export default function useBusyTasks(setStatus) {
       setStatus(result?.logs || `${label} 완료`);
       return result;
     } catch (err) {
-      setStatus(String(err.message || err));
+      setStatus(`${label} 실패: ${err.message || err}`);
       if (rethrow) throw err;
     } finally {
       taskLocksRef.current.delete(kind);

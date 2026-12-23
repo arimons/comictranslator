@@ -9,9 +9,9 @@ function FolderIcon() {
 
 // OCR·번역에 쓸 AI 경로. 키는 서버 .env에 두고, 여기서는 경로와 모델만 고른다.
 const AI_ROUTES = [
-  { id: "openai", name: "OpenAI", note: "기본 경로. OPENAI_API_KEY를 씁니다." },
-  { id: "gemini", name: "Gemini API", note: "AI Studio 경로. GEMINI_API_KEY를 쓰며 선결제 잔액이 필요할 수 있습니다." },
-  { id: "vertex", name: "Vertex", note: "Cloud 청구 경로. VERTEX_API_KEY를 쓰며 체험판 크레딧을 쓸 수 있습니다." },
+  { id: "openai", name: "OpenAI", note: "기본 경로입니다." },
+  { id: "gemini", name: "Gemini API", note: "Google AI Studio로 청구됩니다. 선결제 잔액이 필요할 수 있습니다." },
+  { id: "vertex", name: "Vertex", note: "Google Cloud로 청구됩니다. 체험판 크레딧을 쓸 수 있습니다." },
 ];
 
 function workDate(value) {
@@ -150,12 +150,12 @@ export default function StartScreen({
                     <button type="button" onClick={() => appendFileRef.current?.click()} disabled={busy} title="현재 준비 중인 프로젝트에 낱장 이미지 파일을 덧붙입니다">+ 파일 추가</button>
                   </div>
                   <details className="selected-files">
-                    <summary>선택한 이미지 확인·제외</summary>
+                    <summary>선택한 이미지 확인·삭제</summary>
                     <p className="home-hint">브라우저 파일 선택은 원래 경로를 알 수 없어 프로젝트에 보관합니다. 복사 없이 사용하려면 원본 폴더 경로로 불러오세요.</p><p className="home-hint">파일명의 숫자 순서로 정렬됩니다. 예: 1, 2, 10</p>
                     <div className="loaded-file-list">
                       {images.map((image, index) => <div key={image.id} className="loaded-file-row">
                         <span>{index + 1}</span><strong title={image.name}>{image.name}{image.page_side && <em>{image.page_side}</em>}</strong>
-                        <button className="icon-button" onClick={() => removeLoadedImage(image.id)} disabled={busy} aria-label={`${image.name} 목록에서 제외`} title="작업 목록에서 제외">×</button>
+                        <button className="icon-button" onClick={() => removeLoadedImage(image.id)} disabled={busy} aria-label={`${image.name} 프로젝트에서 삭제`} title="이 프로젝트에서 삭제 (원본 파일은 그대로)">×</button>
                       </div>)}
                     </div>
                   </details>

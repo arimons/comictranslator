@@ -1465,6 +1465,13 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       if (findGuideAt(point) || findTgAt(point) || findRegionAt(point)) return;
       vp.fit();
     });
+    // 캔버스 밖으로 끌고 나가도 그리기가 끝나게, 끝점은 이미지 안으로 맞춘다.
+    const drawPoint = () => {
+      const point = pointerToImage(stage);
+      const img = imageObjRef.current;
+      if (!img) return point;
+      return { x: Math.min(Math.max(0, point.x), img.width), y: Math.min(Math.max(0, point.y), img.height) };
+    };
     stage.on("mousedown touchstart", (evt) => {
       const button = evt.evt?.button;
       if (button === 2) {
@@ -1498,7 +1505,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       dragRef.current = { mode: "draw", start: point, tg: group ? tgId(group) : selectedTgRef.current };
       setDragPreview({ tool: currentTool, start: point, end: point });
     });
-    stage.on("mousemove touchmove", () => {
+    const onDrawMove = () => {
       if (toolRef.current === "mask" && imageObjRef.current && stage.getPointerPosition()) {
         const point = pointerToImage(stage);
         const drag = dragRef.current;
@@ -1513,9 +1520,9 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       if (!dragRef.current) return;
       const currentTool = toolRef.current;
       if (imageRef.current?.processing_excluded || !["tg-split", "wall", "region-split", "ubox"].includes(currentTool)) return;
-      setDragPreview({ tool: currentTool, start: dragRef.current.start, end: pointerToImage(stage) });
-    });
-    stage.on("mouseup touchend", () => {
+      setDragPreview({ tool: currentTool, start: dragRef.current.start, end: drawPoint() });
+    };
+    const onDrawEnd = () => {
       if (!dragRef.current) return;
       if (dragRef.current.mode === "mask") {
         const drag = dragRef.current;
@@ -1532,7 +1539,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         else addCustomMaskShape(drag, end);
         return;
       }
-      const end = pointerToImage(stage);
+      const end = drawPoint();
       const { start, tg } = dragRef.current;
       dragRef.current = null;
       setDragPreview(null);
@@ -1543,7 +1550,21 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       if (currentTool === "region-split") addLine("split", start, end);
       if (currentTool === "ubox") addManualRegion("ubox", start, end);
       if (guidanceRef.current !== before) { skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0); completeTool(); }
-    });
+    };
+    stage.on("mousemove touchmove", onDrawMove);
+    stage.on("mouseup touchend", onDrawEnd);
+    const onWindowMove = (event) => {
+      if (!dragRef.current || host.contains(event.target)) return;
+      stage.setPointersPositions(event);
+      onDrawMove();
+    };
+    const onWindowUp = (event) => {
+      if (!dragRef.current || host.contains(event.target)) return;
+      stage.setPointersPositions(event);
+      onDrawEnd();
+    };
+    window.addEventListener("mousemove", onWindowMove);
+    window.addEventListener("mouseup", onWindowUp);
     stage.on("click tap", (evt) => {
       if (evt.evt?.button === 2) {
         evt.evt.preventDefault();
@@ -1579,6 +1600,8 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       host.removeEventListener("mouseenter", onEnter);
       host.removeEventListener("mouseleave", onLeave);
       host.removeEventListener("contextmenu", preventContextMenu);
+      window.removeEventListener("mousemove", onWindowMove);
+      window.removeEventListener("mouseup", onWindowUp);
       observer.disconnect();
       stage.destroy();
       stageRef.current = null;

@@ -28,12 +28,14 @@ export function ocrDetailForImage(img, imageStatuses) {
   const liveStatus = imageStatuses[img.id];
   const detail = liveStatus?.phase === "ocr" ? liveStatus.detail : "";
   if (detail) return detail;
+  // 예전 서버가 저장한 영어 문구는 화면 문구로 바꾼다
+  if (img.ocr_status?.detail === "final ready") return "번역 완료";
   if (img.ocr_status?.detail) return img.ocr_status.detail;
   if (img.ocr_status?.message) return img.ocr_status.message;
-  if (translationSkipped(img)) return img.integrated_message || img.integrated?.message || "OCR/번역 스킵";
-  if (img.has_integrated_json) return "integrated.json 있음";
-  if (img.final_url) return "final ready";
-  if (img.indexed_sheet_url) return "ready";
+  if (translationSkipped(img)) return img.integrated_message || img.integrated?.message || "번역을 건너뛴 페이지";
+  if (img.has_integrated_json) return "번역 완료";
+  if (img.final_url) return "최종 이미지 있음";
+  if (img.indexed_sheet_url) return "번역 대기";
   return "영역 분석을 마치면 번역할 수 있습니다";
 }
 

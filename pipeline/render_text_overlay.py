@@ -8,7 +8,7 @@ import logging
 import math
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
@@ -5135,6 +5135,162 @@ def _get_split_order_for_cluster(
 _SPLIT_CAP_LAYOUT_CACHE: dict[tuple, "Layout"] = {}
 
 
+# 나뉜 말풍선 형제의 글자가 이보다 가까우면(글자 크기 대비) 붙어 읽히는 것으로 보고 옮긴다.
+SPLIT_SIBLING_NEAR_RATIO = 0.35
+# 옮길 때 벌리는 간격. 넓은 것부터 자리가 나는 값을 쓴다.
+SPLIT_SIBLING_GAP_RATIOS = (0.8, 0.6, 0.4, 0.2)
+# 자리가 없을 때 글자를 줄이는 한도(원래 크기 대비)
+SPLIT_SIBLING_MIN_FONT_RATIO = 0.7
+
+
+def layout_line_boxes(
+    draw: ImageDraw.ImageDraw,
+    layout: Layout,
+    font_path: Path,
+    text_align: str = "center",
+) -> list[list[int]]:
+    """가로쓰기 글을 그렸을 때 줄마다 차지하는 사각형. draw_text_block_pil과 같은 자리 계산을 쓴다."""
+    font = load_font(font_path, layout.font_size)
+    ix, iy, iw, ih = layout.inner_rect
+    top, bottom = layout_visual_y_bounds(draw, font, layout, vertical_dot_run=False)
+    y = centered_draw_y_for_visual_bounds(float(iy), float(ih), top, bottom)
+    y = clamp_draw_y_to_visual_bounds(y, float(iy), float(ih), top, bottom)
+    boxes: list[list[int]] = []
+    for idx, line in enumerate(layout.lines):
+        width, _ = text_size(draw, font, line, vertical_dot_run=False)
+        line_top, line_bottom = text_visual_y_bounds(draw, font, line, vertical_dot_run=False)
+        x = ix if text_align == "left" else ix + iw - width if text_align == "right" else ix + (iw - width) / 2
+        line_y = y + idx * layout.line_height
+        boxes.append([
+            int(math.floor(x)), int(math.floor(line_y + line_top)),
+            int(math.ceil(width)), int(math.ceil(line_bottom - line_top)),
+        ])
+    return boxes
+
+
+def _line_boxes_collide(first: list[list[int]], second: list[list[int]], gap: float) -> bool:
+    return any(
+        a[0] < b[0] + b[2] + gap and b[0] < a[0] + a[2] + gap
+        and a[1] < b[1] + b[3] + gap and b[1] < a[1] + a[3] + gap
+        for a in first for b in second
+    )
+
+
+def _shift_into_region(
+    boxes: list[list[int]],
+    region: dict,
+    obstacles: list[list[int]],
+    gap: float,
+) -> tuple[int, int] | None:
+    """줄 사각형이 모두 영역 윤곽 안에 들고 obstacles와 겹치지 않는 가장 가까운 이동량. 없으면 None."""
+    outline = np.array(region.get("polygon") or region.get("contour") or [], dtype=np.int32).reshape(-1, 2)
+    if len(outline) < 3 or not boxes:
+        return None
+    rx, ry = outline.min(axis=0)
+    rw, rh = outline.max(axis=0) - (rx, ry) + 1
+    free = np.zeros((int(rh), int(rw)), dtype=np.uint8)
+    cv2.fillPoly(free, [outline - (rx, ry)], 1)
+    for ox, oy, ow, oh in obstacles:
+        x1, y1 = max(0, int(ox - gap - rx)), max(0, int(oy - gap - ry))
+        x2, y2 = int(math.ceil(ox + ow + gap - rx)), int(math.ceil(oy + oh + gap - ry))
+        if x2 > 0 and y2 > 0:
+            free[y1:y2, x1:x2] = 0
+    blocked = cv2.integral((1 - free).astype(np.uint8))
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
+    xs = np.arange(int(rx - left), int(rx + rw - right) + 1)
+    ys = np.arange(int(ry - top), int(ry + rh - bottom) + 1)
+    if not len(xs) or not len(ys):
+        return None
+    cost = np.zeros((len(ys), len(xs)), dtype=np.int64)
+    for bx, by, bw, bh in boxes:
+        x0, y0 = xs + int(bx - rx), (ys + int(by - ry))[:, None]
+        cost += blocked[y0 + bh, x0 + bw] - blocked[y0, x0 + bw] - blocked[y0 + bh, x0] + blocked[y0, x0]
+    fits = cost == 0
+    if not fits.any():
+        return None
+    distance = np.where(fits, xs[None, :] ** 2 + ys[:, None] ** 2, np.iinfo(np.int64).max)
+    row, col = np.unravel_index(int(distance.argmin()), distance.shape)
+    return int(xs[col]), int(ys[row])
+
+
+def separate_split_siblings(
+    draw: ImageDraw.ImageDraw,
+    prepared: list[tuple],
+    image: np.ndarray,
+    region_info_by_ref: dict[str, dict] | None,
+    flood_info_by_anchor: dict[int, dict],
+    overlay_overrides: dict,
+) -> None:
+    """한 말풍선을 나눈 형제끼리 글자가 겹치면 각자 자기 칸 안에서 옮긴다(prepared를 직접 고친다).
+
+    칸을 가르는 선이 비스듬하면 두 칸의 사각형이 서로 겹쳐, 사각형 가운데에 놓은 글이 붙는다.
+    그대로 두고도 안 겹치는 글은 건드리지 않는다. 자리나 크기를 직접 정한 글은 옮기지 않고 피할 대상으로만 쓴다.
+    """
+    groups: dict[tuple, list[int]] = {}
+    for idx, item in enumerate(prepared):
+        region = (region_info_by_ref or {}).get(str(item[0].get("overlay_ref") or ""))
+        parent = (region or {}).get("split_parent_rect")
+        if not parent or len(parent) < 4 or item[4] is None or item[0].get("location") == "unboxed":
+            continue
+        if layout_columns(item[4]) or layout_uses_vertical_dot_runs(item[4]):
+            continue
+        groups.setdefault(tuple(int(v) for v in parent[:4]), []).append(idx)
+
+    for indices in groups.values():
+        if len(indices) < 2:
+            continue
+        overrides = {i: overlay_override_for_cluster(prepared[i][0], flood_info_by_anchor, overlay_overrides) for i in indices}
+        active = [i for i in indices if not overlay_override_restores_original(overrides[i])]
+
+        def boxes_of(i: int, layout: Layout | None = None) -> list[list[int]]:
+            set_stroke_tracking(overlay_override_stroke_width(overrides[i], default_stroke_width(prepared[i][0], image)))
+            return layout_line_boxes(draw, layout or prepared[i][4], prepared[i][6], overlay_override_text_align(overrides[i]))
+
+        boxes = {i: boxes_of(i) for i in active}
+        # 글이 적은 쪽부터 옮긴다. 긴 글보다 움직일 자리가 많다.
+        for i in sorted(active, key=lambda n: sum(b[2] * b[3] for b in boxes[n])):
+            others = [b for j in active if j != i for b in boxes[j]]
+            if overrides[i].get("safe_text_rect") or overlay_override_rotation_deg(overrides[i]):
+                continue
+            if not _line_boxes_collide(boxes[i], others, prepared[i][4].font_size * SPLIT_SIBLING_NEAR_RATIO):
+                continue
+            item = prepared[i]
+            region = region_info_by_ref[str(item[0]["overlay_ref"])]
+            layout = item[4]
+            sizes = [layout.font_size]
+            if not (overrides[i].get("font_size") or item[13]):
+                sizes += range(layout.font_size - 2, int(layout.font_size * SPLIT_SIBLING_MIN_FONT_RATIO) - 1, -2)
+            for size in sizes:
+                candidate = layout
+                if size != layout.font_size:
+                    candidate = choose_layout(
+                        draw, item[1], item[2], (image.shape[1], image.shape[0]), item[6],
+                        max_font_size=size, src_line_count=item[5], is_split_rect=item[7], split_order=item[8],
+                        mask_centroid=item[9], round_score=item[10],
+                        force_horizontal_layout=True,
+                        preserve_explicit_lines=isinstance(overrides[i].get("text_override"), str),
+                        strict_max_font_size=True,
+                    )
+                if candidate is None:
+                    continue
+                candidate_boxes = boxes_of(i, candidate)
+                shift = next(
+                    (
+                        found for ratio in SPLIT_SIBLING_GAP_RATIOS
+                        if (found := _shift_into_region(candidate_boxes, region, others, candidate.font_size * ratio)) is not None
+                    ),
+                    None,
+                )
+                if shift is None:
+                    continue
+                ix, iy, iw, ih = candidate.inner_rect
+                moved = replace(candidate, inner_rect=(ix + shift[0], iy + shift[1], iw, ih))
+                prepared[i] = (*item[:4], moved, *item[5:])
+                boxes[i] = boxes_of(i)
+                break
+
+
 def prepare_page_layouts(
     image: np.ndarray,
     clusters: list[dict],
@@ -5605,6 +5761,7 @@ def prepare_page_layouts(
                                  src_lc_i, fp_i, is_split_i, so_i, mc_i, rs_i, fvs_i, fvt_i,
                                  font_size_delta_i, split_cap_font_size_i, manual_layout_override_i)
 
+    separate_split_siblings(draw, prepared, image, region_info_by_ref, flood_info_by_anchor, overlay_overrides)
     set_stroke_tracking(0)
     return prepared
 

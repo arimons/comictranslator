@@ -272,8 +272,11 @@ const SOURCE_PEEK_GAP = 10;
 // 원문 조각 여백(원본 이미지 px): 영역 긴 변의 12%, 최소 16px. 영역 사각형이 글자에 딱 붙어 가장자리 글자가 잘려 보이지 않게 한다.
 const SOURCE_PEEK_PAD_RATIO = 0.12;
 const SOURCE_PEEK_PAD_MIN = 16;
-// 편집 툴바 배치: 박스와의 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
-const TOOLBAR_GAP = 8;
+// 박스 위 회전 손잡이까지의 거리(화면 px)
+const ROTATION_HANDLE_OFFSET = 30;
+// 편집 툴바 배치: 박스 위 간격(회전 손잡이를 가리지 않는 값), 박스 아래 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
+const TOOLBAR_GAP_ABOVE = ROTATION_HANDLE_OFFSET + 14;
+const TOOLBAR_GAP_BELOW = 10;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
 const TOOLBAR_HEIGHT_GUESS = 300;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
@@ -583,7 +586,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   function rotationHandlePoint(rect, angleDeg = 0) {
     const [x, y, w] = rect;
-    const offset = Math.max(24, 30 / Math.max(0.1, transformRef.current.scale || 1));
+    const offset = ROTATION_HANDLE_OFFSET / Math.max(0.1, transformRef.current.scale || 1);
     return rotatedPoint([x + w / 2, y - offset], rect, angleDeg);
   }
 
@@ -1116,7 +1119,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   function toolbarInsetTop() {
     const hostTop = hostRef.current?.getBoundingClientRect().top ?? 0;
-    return Math.max(0, toolbarHeight + TOOLBAR_GAP + TOOLBAR_VIEWPORT_MARGIN - hostTop);
+    return Math.max(0, toolbarHeight + TOOLBAR_GAP_ABOVE + TOOLBAR_VIEWPORT_MARGIN - hostTop);
   }
 
   // 툴바 자리(화면 좌표): 박스 바로 위. 위쪽 화면이 모자라면 박스 아래, 둘 다 안 되면 화면 맨 위.
@@ -1125,10 +1128,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!wrapBounds) return null;
     const boxTop = wrapBounds.top + box.top;
     const boxBottom = boxTop + box.height;
-    let top = boxTop - TOOLBAR_GAP - toolbarHeight;
+    let top = boxTop - TOOLBAR_GAP_ABOVE - toolbarHeight;
     if (top < TOOLBAR_VIEWPORT_MARGIN) {
-      if (boxBottom + TOOLBAR_GAP + toolbarHeight <= window.innerHeight - TOOLBAR_VIEWPORT_MARGIN) {
-        top = boxBottom + TOOLBAR_GAP;
+      if (boxBottom + TOOLBAR_GAP_BELOW + toolbarHeight <= window.innerHeight - TOOLBAR_VIEWPORT_MARGIN) {
+        top = boxBottom + TOOLBAR_GAP_BELOW;
       } else {
         top = TOOLBAR_VIEWPORT_MARGIN;
       }
@@ -1151,6 +1154,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const region = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === key);
     const rect = region ? regionDisplayRect(region) : null;
     if (!region || !rect) return;
+    // 다른 박스를 고치던 중이면 모아 둔 입력부터 그 박스에 반영한다.
+    commitEditorText();
     const override = overlayRegionValue(overlayRef.current, key);
     suppressStagePointerUntilRef.current = Date.now() + 350;
     dragRef.current = null;
@@ -1231,7 +1236,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!floatingEditor?.rid) return false;
     const region = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === String(floatingEditor.rid));
     closeFloatingEditor({ fit: true });
-    setStatus(`${region ? overlayItemLabel(region) : floatingEditor.rid} text 적용`);
+    setStatus(`${region ? overlayItemLabel(region) : floatingEditor.rid} 대사 적용`);
     return true;
   }
 
@@ -1246,6 +1251,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     }
     if (open?.rid === key) return;
     openFloatingEditor(key, false);
+  }
+
+  function selectedBoxLabel() {
+    const region = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === String(selectedRegionRef.current));
+    return region ? overlayItemLabel(region) : selectedRegionRef.current;
   }
 
   function regionRectByKey(key) {
@@ -1267,16 +1277,26 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     zoomToSelection: () => {
       const rect = regionRectByKey(selectedRegionRef.current);
       if (!rect) {
-        setStatus("확대할 선택 region 없음");
+        setStatus("확대할 박스를 먼저 고르세요");
         return false;
       }
       return vpRef.current.zoomToRect(rect);
     },
     ensureRegionVisible: (key) => {
+      const open = floatingEditorStateRef.current;
+      if (key != null && open && open.rid !== String(key)) {
+        // 다른 대사로 넘어가면 서식 툴바와 확대도 따라간다. 이전 박스에 남으면 엉뚱한 박스를 고치게 된다.
+        if (focusOnClickRef.current) { openFloatingEditor(String(key), false); return true; }
+        closeFloatingEditor({ fit: true });
+      }
       const rect = regionRectByKey(key);
       return rect ? vpRef.current.ensureVisible(rect) : false;
     },
     isEditorOpen: () => Boolean(floatingEditor),
+    isTextEditing: () => Boolean(floatingEditorStateRef.current?.editing),
+    // 입력을 잠깐 모아 두므로, 저장하기 전에 아직 반영하지 않은 글이 있는지 확인하고 반영한다.
+    hasDraft: () => editorPendingTextRef.current != null,
+    flushDraft: () => commitEditorText(),
     // 박스를 지우기 전에 부른다. 모아 둔 입력을 반영하지 않고 닫아, 지운 키가 글만 가진 채 되살아나지 않게 한다.
     discardEditor: () => closeFloatingEditor({ discard: true }),
     openEditorFor: (key) => { if (key == null) return false; openFloatingEditor(String(key), true); return true; },
@@ -1364,7 +1384,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const img = imageObjRef.current;
     if (!img || !imageRef.current) {
       const message = canRenderOverlayImage(imageRef.current)
-        ? "Overlay preview 생성 중..."
+        ? "최종 이미지를 그리는 중입니다…"
         : "이미지를 불러오세요";
       layer.add(new Konva.Text({ text: message, x: 24, y: 24, fill: "#6b7280", fontSize: 14 }));
       layer.draw();
@@ -1631,6 +1651,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       // 경계선을 숨긴 동안에는 보이지 않는 박스가 눌려 움직이지 않게 한다.
       if (isFloatingEditorEvent(event) || peekRef.current) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
+      // 오른쪽·가운데 버튼으로는 박스를 고르거나 옮기지 않는다.
+      if (event?.evt?.button) return;
       // 터치: 누르는 순간 선택이 바뀌어 draw()가 레이어 캔버스를 새로 만들면, 손가락을 댄 캔버스가 DOM에서 빠져
       // touchend가 Konva에 오지 않는다(마우스와 달리 터치 이벤트는 처음 닿은 요소로만 간다). 그 요소에서 직접 받아 onUp을 부른다.
       const rawTouch = event?.evt;
@@ -1760,8 +1782,15 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       return rect;
     };
     const onMove = (event) => {
-      if (isFloatingEditorEvent(event)) return;
+      // 끌고 있는 동안에는 입력창이나 툴바 위를 지나가도 계속 따라간다.
+      if (isFloatingEditorEvent(event) && !dragRef.current?.active) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
+      if (dragRef.current && (event?.evt || event)?.buttons === 0) {
+        // 창 밖에서 버튼을 놓아 mouseup을 받지 못했다. 버튼 없이 따라다니지 않게 끝낸다.
+        dragRef.current = null;
+        clearPreviewRect();
+        return;
+      }
       const drag = dragRef.current;
       // move/resize/rotate는 화면 기준 3px 이상 움직인 뒤부터 반영한다.
       if (drag?.active && drag.mode !== "eraser" && drag.mode !== "textbox" && !drag.moved) {
@@ -1779,11 +1808,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         drag.lastAngle = angle;
         // 한 번의 회전 드래그는 실행 취소 기록 한 칸으로 묶는다.
         updateRegionOverride(selectedRegionRef.current, { rotation_deg: angle }, `rotate:${drag.id}`);
-        setStatus(`${selectedRegionRef.current} rotation ${angle}°`);
+        setStatus(`${selectedBoxLabel()} 회전 ${angle}°`);
       }
     };
     const onUp = (event) => {
-      if (isFloatingEditorEvent(event)) return;
+      if (isFloatingEditorEvent(event) && !dragRef.current?.active) return;
       if (Date.now() < suppressStagePointerUntilRef.current) {
         dragRef.current = null;
         clearPreviewRect();
@@ -1792,7 +1821,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const end = eventToImage(event) || pointerToImage(stage);
       const drag = dragRef.current;
       const rect = drag?.active ? dragRectAt(end) : null;
-      // 클릭/더블클릭(이동 없음)은 safe rect·회전을 manual override로 저장하지 않는다.
+      // 클릭/더블클릭(이동 없음)은 글자 상자·회전을 수동값으로 저장하지 않는다.
       const moved = Boolean(drag?.moved || (drag?.active && dragMovedEnough(drag, event)));
       if (drag?.mode === "eraser") {
         if (rect && rect[2] >= 4 && rect[3] >= 4 && moved) {
@@ -1828,7 +1857,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const angle = rotationAngleForPoint(end, drag.startRect, Boolean((event?.evt || event)?.shiftKey));
           if (angle !== drag.lastAngle) {
             updateRegionOverride(selectedRegionRef.current, { rotation_deg: angle }, `rotate:${drag.id}`);
-            setStatus(`${selectedRegionRef.current} rotation ${angle}°`);
+            setStatus(`${selectedBoxLabel()} 회전 ${angle}°`);
           }
         }
       } else if (
@@ -1840,9 +1869,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         && !rectsApproximatelyEqual(rect, drag.startRect, 0)
       ) {
         updateRegionOverride(selectedRegionRef.current, { safe_text_rect: rect });
-        const region = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === String(selectedRegionRef.current));
-        const labelText = region ? overlayItemLabel(region) : selectedRegionRef.current;
-        setStatus(`${labelText} safe rect ${drag?.mode === "resize" ? "크기 조절" : drag?.mode === "move" ? "이동" : "조정"}`);
+        setStatus(`${selectedBoxLabel()} 글자 상자 ${drag?.mode === "resize" ? "크기 조절" : drag?.mode === "move" ? "이동" : "조정"}`);
       }
       dragRef.current = null;
       clearPreviewRect();
@@ -1853,15 +1880,35 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     stage.on("mouseup touchend", onUp);
     const resize = () => draw();
     const onWindowMove = (event) => {
-      if (isFloatingEditorEvent(event)) return;
       if (!dragRef.current?.active) return;
       onMove(event);
     };
     const onWindowUp = (event) => {
-      if (isFloatingEditorEvent(event)) return;
       if (!dragRef.current?.active) return;
       onUp(event);
     };
+    // 첫 클릭이 화면을 확대하고 캔버스를 새로 만들어, 캔버스의 dblclick은 첫 더블클릭에 오지 않는다. 같은 자리를 잇달아 누른 것을 직접 센다.
+    let lastTap = null;
+    let secondTap = false;
+    const onTapDown = (event) => {
+      secondTap = Boolean(lastTap && !event.button && Date.now() - lastTap.at < 500
+        && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 8
+        && Date.now() - focusOpenedAtRef.current < 600);
+    };
+    const onTapUp = (event) => {
+      const open = floatingEditorStateRef.current;
+      if (secondTap && open && !open.editing && !peekRef.current) {
+        openFloatingEditor(open.rid, true);
+        dragRef.current = null;
+        clearPreviewRect();
+        lastTap = null;
+      } else {
+        lastTap = event.button ? null : { at: Date.now(), x: event.clientX, y: event.clientY };
+      }
+      secondTap = false;
+    };
+    host.addEventListener("pointerdown", onTapDown);
+    host.addEventListener("pointerup", onTapUp);
     window.addEventListener("resize", resize);
     // 창 크기는 그대로인데 원본 창을 접거나 패널 폭이 바뀌어 캔버스 자리만 달라져도 다시 맞춘다.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => resize());
@@ -1871,6 +1918,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return () => {
       vp.detach();
       observer?.disconnect();
+      host.removeEventListener("pointerdown", onTapDown);
+      host.removeEventListener("pointerup", onTapUp);
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", onWindowMove, true);
       window.removeEventListener("mouseup", onWindowUp, true);
@@ -2011,7 +2060,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   return (
     <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}${peek ? " peeking" : ""}`}>
-      {readOnly ? null : <div className="overlay-local-toolbar" aria-label="Overlay tools">
+      {readOnly ? null : <div className="overlay-local-toolbar" aria-label="글자 입히기 도구">
         <button
           type="button"
           className={textBoxActive ? "active" : ""}
@@ -2048,14 +2097,15 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       ) : null}
       {originalUrl ? (
         <div className="overlay-peek-hold" role="group" aria-label="누르는 동안 보기">
-          {[["clean", "경계선 숨기기 (\\)", "누르고 있는 동안 경계선·번호표·조절 점을 숨기고 완성된 모습만 봅니다 (\\ 키)"], ["original", "원본 보기 (⇧\\)", "누르고 있는 동안 같은 자리에 원본 이미지를 봅니다 (Shift+\\ 키)"]]
+          {[["clean", "선 숨김", "경계선 숨기기", "누르고 있는 동안 경계선·번호표·조절 점을 숨기고 완성된 모습만 봅니다 (\\ 키)"], ["original", "원본", "원본 보기", "누르고 있는 동안 같은 자리에 원본 이미지를 봅니다 (Shift+\\ 키)"]]
             .filter(([id]) => id === "original" || !readOnly)
-            .map(([id, label, title]) => (
+            .map(([id, label, name, title]) => (
               <button
                 key={id}
                 type="button"
                 className={peek === id ? "holding" : ""}
-                title={title}
+                aria-label={name}
+                title={`${name}. ${title}`}
                 onMouseDown={(event) => event.preventDefault()}
                 onPointerDown={() => setPeek(id)}
                 onPointerUp={() => setPeek(null)}

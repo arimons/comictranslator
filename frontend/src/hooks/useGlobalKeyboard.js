@@ -24,7 +24,7 @@ export default function useGlobalKeyboard(keyHandlerRef) {
     const onPointerDown = (event) => {
       if (!event.target?.closest?.("#stageHost, #overlayStageHost")) return;
       const active = document.activeElement;
-      if (!active || active === document.body || active.closest?.(".floating-text-editor")) return;
+      if (!active || active === document.body || active.closest?.(".inplace-editor")) return;
       const tag = active.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || active.isContentEditable) active.blur();
     };

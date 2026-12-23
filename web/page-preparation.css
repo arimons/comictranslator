@@ -15,7 +15,7 @@
 .home-page-preparation { margin-top: 14px; }
 /* 확대 조절은 별도 줄 대신 좌측 하단에 떠 있는 작은 바로 둔다(패널 높이를 아끼려고) */
 .scalable-preview { position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
-.image-view-controls { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); flex-wrap: wrap; max-width: calc(100% - 16px); }
+.image-view-controls { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-float); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); flex-wrap: wrap; max-width: calc(100% - 16px); }
 .image-view-controls > input[type="range"] { width: 96px; margin: 0; }
 .image-view-controls button { min-height: 22px; padding: 1px 7px; font-size: 11px; }
 .image-view-controls span { font-size: 11px; color: var(--muted); min-width: 35px; text-align: center; font-variant-numeric: tabular-nums; }

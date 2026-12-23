@@ -3,8 +3,10 @@
 처리기는 app.py 전역을 app_module.X로 호출 시점에 찾는다. 이유는 routers/__init__.py에 적었다.
 """
 
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -15,6 +17,15 @@ class GenerationResultRequest(BaseModel):
     session_id: str
     image_id: str
     result_id: str
+
+
+class ExportPrepareRequest(BaseModel):
+    kind: Literal["images", "psd", "page_psd"] = "images"
+    image_id: str = ""
+
+
+class CancelRunRequest(BaseModel):
+    session_id: str
 
 
 class ExportRecoveryRevertRequest(BaseModel):
@@ -112,6 +123,8 @@ def build_router(app_module) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         source = app_module.get_image(req.session_id, req.image_id)
+        if not app_module.RUNNING_PAGES.claim(req.session_id, req.image_id, "ocr", "running"):
+            raise HTTPException(status_code=409, detail="이 페이지는 이미 번역하거나 이미지를 만드는 중입니다. 끝난 뒤 다시 시도하세요.")
         try:
             refreshed = app_module.run_final_for_item(
                 req.session_id,
@@ -129,11 +142,23 @@ def build_router(app_module) -> APIRouter:
             record = app_module.image_record(req.session_id, Path(source["input_path"]), source.get("image_sha256"))
             app_module.mark_ocr_status(record, "failed", "실패", str(exc))
             raise
+        finally:
+            app_module.RUNNING_PAGES.release(req.session_id, req.image_id)
         return {"ok": True, "image": refreshed}
 
     @router.post("/api/run-final-stream")
     def run_final_stream(req: app_module.RunFinalRequest) -> StreamingResponse:
         return StreamingResponse(app_module.stream_run_final(req), media_type="application/x-ndjson")
+
+    @router.get("/api/session/{session_id}/running")
+    def running_pages(session_id: str) -> dict[str, Any]:
+        """서버가 지금 처리 중인 페이지. 새로고침한 화면이 진행 상태를 다시 알아낼 때 쓴다."""
+        return {"pages": app_module.RUNNING_PAGES.active(session_id)}
+
+    @router.post("/api/run-final/cancel")
+    def cancel_run_final(req: CancelRunRequest) -> dict[str, Any]:
+        """아직 시작하지 않은 번역만 멈춘다. 이미 모델을 부른 페이지는 끝까지 처리한다."""
+        return {"ok": True, "cancelled_batches": app_module.RUNNING_PAGES.cancel(req.session_id)}
 
     @router.post("/api/overlay/apply")
     def apply_overlay(req: app_module.OverlayRequest) -> dict[str, Any]:
@@ -145,6 +170,39 @@ def build_router(app_module) -> APIRouter:
         app_module.store_overlay_guidance(record, req.overlay_guidance, req.replace)
         app_module.render_overlay_for_record(record, req.font_path, req.tracking_offset)
         return {"ok": True, "image": app_module.page_record(req.session_id, req.image_id)}
+
+    # 같은 프로젝트의 내보내기 파일을 두 요청이 겹쳐 쓰지 않게 한다.
+    export_locks: dict[str, threading.Lock] = {}
+
+    @router.post("/api/session/{session_id}/export/prepare")
+    def prepare_export(session_id: str, req: ExportPrepareRequest) -> dict[str, Any]:
+        """내보낼 파일을 먼저 만들고 내려받을 주소를 준다. 화면이 진행과 실패를 앱 안에서 보여 줄 수 있게 받기와 나눴다."""
+        lock = export_locks.setdefault(session_id, threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="이 프로젝트의 내보내기 파일을 이미 만들고 있습니다.")
+        try:
+            if req.kind == "psd":
+                path = app_module.build_session_psd_export_zip(session_id)
+            elif req.kind == "page_psd":
+                path = app_module.build_page_psd_file(session_id, req.image_id)
+            else:
+                path = app_module.build_session_export_zip(session_id)
+        finally:
+            lock.release()
+        base = app_module.export_directory() / app_module.load_session(session_id)["session_id"]
+        relative = Path(path).resolve().relative_to(base.resolve()).as_posix()
+        return {"name": Path(path).name, "url": f"/api/session/{quote(session_id)}/export-file?path={quote(relative)}"}
+
+    @router.get("/api/session/{session_id}/export-file")
+    def download_export(session_id: str, path: str) -> FileResponse:
+        base = (app_module.export_directory() / app_module.load_session(session_id)["session_id"]).resolve()
+        target = (base / path).resolve()
+        if not target.is_relative_to(base) or target.suffix.lower() not in {".zip", ".psd"}:
+            raise HTTPException(status_code=403, detail="내보내기 폴더 밖의 파일은 받을 수 없습니다.")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="내보낸 파일이 없습니다. 다시 내보내 주세요.")
+        media = "application/zip" if target.suffix.lower() == ".zip" else "image/vnd.adobe.photoshop"
+        return FileResponse(target, media_type=media, filename=target.name)
 
     @router.get("/api/session/{session_id}/export")
     def export_session(session_id: str) -> FileResponse:

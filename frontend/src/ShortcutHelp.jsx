@@ -1,3 +1,4 @@
+import useDialogFocus from "./hooks/useDialogFocus.js";
 import { KEYMAP_GROUPS, formatCombo, helpEntriesFor } from "./keymap.js";
 
 const TAB_TITLES = {
@@ -8,6 +9,7 @@ const TAB_TITLES = {
 
 // ? 키로 여는 단축키 도움말. keymap.js에서 현재 탭에 해당하는 항목만 묶어 보여 준다.
 export default function ShortcutHelp({ open, activeTab, onClose }) {
+  const dialogRef = useDialogFocus(open);
   if (!open) return null;
   const entries = helpEntriesFor(activeTab);
   const groups = KEYMAP_GROUPS
@@ -15,10 +17,10 @@ export default function ShortcutHelp({ open, activeTab, onClose }) {
     .filter(([, items]) => items.length);
   return (
     <div className="notice-backdrop shortcut-help-backdrop" role="presentation" onClick={onClose}>
-      <div className="shortcut-help" role="dialog" aria-modal="true" aria-label="단축키 도움말" onClick={(event) => event.stopPropagation()}>
+      <div ref={dialogRef} className="shortcut-help" role="dialog" aria-modal="true" aria-label="단축키 도움말" onClick={(event) => event.stopPropagation()}>
         <div className="notice-head">
           <strong>단축키 · {TAB_TITLES[activeTab] || activeTab}</strong>
-          <button className="icon-button" onClick={onClose} title="닫기 (Esc)">×</button>
+          <button className="icon-button" onClick={onClose} aria-label="단축키 도움말 닫기" title="닫기 (Esc)">×</button>
         </div>
         <div className="shortcut-help-groups">
           {groups.map(([group, items]) => (

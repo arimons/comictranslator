@@ -141,7 +141,9 @@ def test_app_forwards_ocr_model_to_step4() -> None:
 
     import app
 
-    source = inspect.getsource(app.run_final_for_item)
+    # 모델 호출은 run_final_for_item이 부르는 실행부(_translate_and_render)에 있다.
+    assert "ocr_model=ocr_model" in inspect.getsource(app.run_final_for_item)
+    source = inspect.getsource(app._translate_and_render)
     assert '"--model", ocr_model' in source, "Step 4 호출에 --model 전달이 없습니다"
     assert "ocr_model" in inspect.signature(app.run_final_for_item).parameters
     assert "ocr_model" in app.RunFinalRequest.model_fields

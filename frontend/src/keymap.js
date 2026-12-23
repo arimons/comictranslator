@@ -48,8 +48,8 @@ export const KEYMAP = [
   { id: "tab.toggle", context: "global", group: "탭·페이지", label: "영역 분석 ↔ 글자 입히기 오가기 (내보내기 탭에서는 영역 분석으로)", kind: "key", keys: [["`"]], match: { code: "Backquote" }, action: "tab.toggle" },
   { id: "drawer.jobs", context: "global", group: "탭·페이지", label: "번역·작업 드로어 열기/닫기", kind: "key", keys: [["Alt", "4"]], match: { code: DIGIT_CODES(4), alt: true }, action: "drawer.jobs" },
   { id: "page.prev", context: "global", group: "탭·페이지", label: "이전 페이지", kind: "key", keys: [["PgUp"], ["Alt", "←"]], match: [{ code: "PageUp" }, { code: "ArrowLeft", alt: true }], action: "page.prev" },
-  { id: "page.prev.arrow", context: "global", group: "탭·페이지", label: "이전 페이지 (선택한 region·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["←"]], match: { code: "ArrowLeft" }, action: "page.prev" },
-  { id: "page.next.arrow", context: "global", group: "탭·페이지", label: "다음 페이지 (선택한 region·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["→"]], match: { code: "ArrowRight" }, action: "page.next" },
+  { id: "page.prev.arrow", context: "global", group: "탭·페이지", label: "이전 페이지 (선택한 영역·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["←"]], match: { code: "ArrowLeft" }, action: "page.prev" },
+  { id: "page.next.arrow", context: "global", group: "탭·페이지", label: "다음 페이지 (선택한 영역·TG가 없을 때)", kind: "key", when: ["nothingSelected"], keys: [["→"]], match: { code: "ArrowRight" }, action: "page.next" },
   { id: "page.next", context: "global", group: "탭·페이지", label: "다음 페이지", kind: "key", keys: [["PgDn"], ["Alt", "→"]], match: [{ code: "PageDown" }, { code: "ArrowRight", alt: true }], action: "page.next" },
 
   // 도구
@@ -78,7 +78,7 @@ export const KEYMAP = [
   { id: "edit.undo", context: CANVAS, group: "편집", label: "실행 취소", kind: "key", keys: [["Ctrl", "Z"]], match: { code: "KeyZ", mod: true }, action: "undo" },
   { id: "edit.redo", context: CANVAS, group: "편집", label: "다시 실행", kind: "key", keys: [["Ctrl", "Shift", "Z"]], match: { code: "KeyZ", mod: true, shift: true }, action: "redo" },
   { id: "edit.redo.y", context: CANVAS, group: "편집", label: "다시 실행 (Windows·Linux)", kind: "key", platform: "nonMac", keys: [["Ctrl", "Y"]], match: { code: "KeyY", mod: true }, action: "redo" },
-  { id: "guidance.delete", context: "guidance", group: "편집", label: "선택한 TG/R 제외. 선택이 없으면 포인터 아래 guide/TG/region 삭제", kind: "key", keys: [["Delete"], ["Backspace"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
+  { id: "guidance.delete", context: "guidance", group: "편집", label: "선택한 TG/R 제외. 선택이 없으면 포인터 아래 가이드/TG/영역 삭제", kind: "key", keys: [["Delete"], ["Backspace"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
   { id: "guidance.nextRegion", context: "guidance", group: "화자", label: "다음 영역 선택 (읽는 순서)", kind: "key", keys: [["Tab"]], match: { code: "Tab" }, action: "guidance.cycleRegion", arg: 1 },
   { id: "guidance.prevRegion", context: "guidance", group: "화자", label: "이전 영역 선택", kind: "key", keys: [["Shift", "Tab"]], match: { code: "Tab", shift: true }, action: "guidance.cycleRegion", arg: -1 },
   // 비교 미리보기 전환: 선택이 없을 때만 동작한다(선택이 있으면 같은 숫자키가 화자 지정). 화자 항목보다 앞에 둬야 먼저 판정된다.
@@ -91,19 +91,19 @@ export const KEYMAP = [
   { id: "guidance.speaker.narration", context: "guidance", group: "화자", label: "선택 영역을 내레이션으로 지정 (중립 서술체)", kind: "key", keys: [["N"]], match: { code: "KeyN" }, action: "guidance.speaker", arg: "narration" },
   { id: "guidance.speaker.clear", context: "guidance", group: "화자", label: "화자 지정 해제 (텍스트 기반 영역은 주인공 기본값으로 돌아감)", kind: "key", keys: [["0"]], match: { code: DIGIT_CODES(0) }, action: "guidance.speaker", arg: 0 },
   { id: "guidance.rightClick", context: "guidance", group: "편집", label: "우클릭 메뉴: TG 제외·이 처리 영역 제외·가이드 삭제", kind: "pointer", keys: [["우클릭"]] },
-  { id: "overlay.nudge", context: "overlay", group: "편집", label: "선택한 safe rect 1px 이동 (선택이 없으면 ←/→는 페이지 이동)", kind: "key", when: ["regionSelected"], keys: [["←"], ["→"], ["↑"], ["↓"]], match: { code: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] }, action: "overlay.nudge", arg: 1 },
-  { id: "overlay.nudge.big", context: "overlay", group: "편집", label: "선택한 safe rect 10px 이동", kind: "key", when: ["regionSelected"], keys: [["Shift", "←"], ["Shift", "→"], ["Shift", "↑"], ["Shift", "↓"]], match: { code: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], shift: true }, action: "overlay.nudge", arg: 10 },
-  { id: "overlay.nextRegion", context: "overlay", group: "편집", label: "다음 region 선택 (읽는 순서)", kind: "key", keys: [["Tab"]], match: { code: "Tab" }, action: "overlay.cycleRegion", arg: 1 },
-  { id: "overlay.prevRegion", context: "overlay", group: "편집", label: "이전 region 선택", kind: "key", keys: [["Shift", "Tab"]], match: { code: "Tab", shift: true }, action: "overlay.cycleRegion", arg: -1 },
+  { id: "overlay.nudge", context: "overlay", group: "편집", label: "선택한 글자 상자 1px 이동 (선택이 없으면 ←/→는 페이지 이동)", kind: "key", when: ["regionSelected"], keys: [["←"], ["→"], ["↑"], ["↓"]], match: { code: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] }, action: "overlay.nudge", arg: 1 },
+  { id: "overlay.nudge.big", context: "overlay", group: "편집", label: "선택한 글자 상자 10px 이동", kind: "key", when: ["regionSelected"], keys: [["Shift", "←"], ["Shift", "→"], ["Shift", "↑"], ["Shift", "↓"]], match: { code: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], shift: true }, action: "overlay.nudge", arg: 10 },
+  { id: "overlay.nextRegion", context: "overlay", group: "편집", label: "다음 박스 선택 (읽는 순서)", kind: "key", keys: [["Tab"]], match: { code: "Tab" }, action: "overlay.cycleRegion", arg: 1 },
+  { id: "overlay.prevRegion", context: "overlay", group: "편집", label: "이전 박스 선택", kind: "key", keys: [["Shift", "Tab"]], match: { code: "Tab", shift: true }, action: "overlay.cycleRegion", arg: -1 },
   { id: "overlay.dialogue.next", context: "overlay", group: "편집", label: "다음 대사 (대사 리스트 필터 적용)", kind: "key", keys: [["J"]], match: { code: "KeyJ" }, action: "overlay.dialogue", arg: 1 },
   { id: "overlay.dialogue.prev", context: "overlay", group: "편집", label: "이전 대사", kind: "key", keys: [["K"]], match: { code: "KeyK" }, action: "overlay.dialogue", arg: -1 },
   { id: "overlay.dialogue.confirm", context: "overlay", group: "편집", label: "대사를 확인으로 표시하고 다음 대사로", kind: "key", when: ["regionSelected"], keys: [["Y"]], match: { code: "KeyY" }, action: "overlay.dialogue.confirm" },
   { id: "overlay.dialogue.ask", context: "overlay", group: "편집", label: "대사를 질문으로 표시 (다시 누르면 해제)", kind: "key", when: ["regionSelected"], keys: [["Q"]], match: { code: "KeyQ" }, action: "overlay.dialogue.ask" },
-  { id: "overlay.openEditor", context: "overlay", group: "편집", label: "선택한 region의 글 편집 시작", kind: "key", when: ["regionSelected"], keys: [["Enter"]], match: { code: ["Enter", "NumpadEnter"] }, action: "overlay.openEditor" },
+  { id: "overlay.openEditor", context: "overlay", group: "편집", label: "선택한 박스의 글 편집 시작", kind: "key", when: ["regionSelected"], keys: [["Enter"]], match: { code: ["Enter", "NumpadEnter"] }, action: "overlay.openEditor" },
   { id: "overlay.delete", context: "overlay", group: "편집", label: "선택한 지우개 영역 삭제. 없으면 선택한 박스 삭제: 직접 추가한 텍스트 박스는 지우고, 번역 박스는 번역문을 빼고 원본으로 되돌림 (다시 누르면 되살림). Backspace는 지우개 영역만 지움", kind: "key", keys: [["Delete"]], match: { code: ["Delete", "Backspace"] }, action: "delete" },
-  { id: "overlay.resetLayout", context: "overlay", group: "편집", label: "선택 region의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)", kind: "key", when: ["regionSelected"], keys: [["Shift", "Delete"], ["Shift", "Backspace"]], match: { code: ["Delete", "Backspace"], shift: true }, action: "overlay.resetLayout" },
+  { id: "overlay.resetLayout", context: "overlay", group: "편집", label: "선택한 박스의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)", kind: "key", when: ["regionSelected"], keys: [["Shift", "Delete"], ["Shift", "Backspace"]], match: { code: ["Delete", "Backspace"], shift: true }, action: "overlay.resetLayout" },
   { id: "overlay.rotateSnap", context: "overlay", group: "편집", label: "회전 핸들 드래그 중 15° 단위로 맞춤", kind: "pointer", keys: [["Shift", "회전 드래그"]] },
-  { id: "overlay.editor.dblclick", context: "overlay", group: "편집", label: "region 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)", kind: "pointer", keys: [["region 더블클릭"]] },
+  { id: "overlay.editor.dblclick", context: "overlay", group: "편집", label: "박스 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)", kind: "pointer", keys: [["박스 더블클릭"]] },
 
   // 스타일 (글자 입히기)
   { id: "overlay.style.normal", context: "overlay", group: "스타일", label: "Normal 스타일", kind: "key", when: ["regionSelected"], keys: [["1"]], match: { code: DIGIT_CODES(1) }, action: "overlay.style", arg: "normal" },
@@ -115,8 +115,8 @@ export const KEYMAP = [
   { id: "overlay.style.handwritten", context: "overlay", group: "스타일", label: "Hand 스타일", kind: "key", when: ["regionSelected"], keys: [["7"]], match: { code: DIGIT_CODES(7) }, action: "overlay.style", arg: "handwritten" },
   { id: "overlay.style.serif_emphasis", context: "overlay", group: "스타일", label: "EFX 스타일", kind: "key", when: ["regionSelected"], keys: [["8"]], match: { code: DIGIT_CODES(8) }, action: "overlay.style", arg: "serif_emphasis" },
   { id: "overlay.style.etc", context: "overlay", group: "스타일", label: "Etc 스타일", kind: "key", when: ["regionSelected"], keys: [["9"]], match: { code: DIGIT_CODES(9) }, action: "overlay.style", arg: "etc" },
-  { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: 1 },
-  { id: "overlay.fontSmaller", context: "overlay", group: "스타일", label: "글자 크기 -3 (Shift는 -1)", kind: "key", when: ["regionSelected"], keys: [["-"], ["Shift", "-"]], match: { code: ["Minus", "NumpadSubtract"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: -1 },
+  { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, action: "overlay.fontSize", arg: 1 },
+  { id: "overlay.fontSmaller", context: "overlay", group: "스타일", label: "글자 크기 -3 (Shift는 -1)", kind: "key", when: ["regionSelected"], keys: [["-"], ["Shift", "-"]], match: { code: ["Minus", "NumpadSubtract"], shift: "any" }, action: "overlay.fontSize", arg: -1 },
   { id: "overlay.align.left", context: "overlay", group: "스타일", label: "글자 왼쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["L"]], match: { code: "KeyL" }, action: "overlay.align", arg: "left" },
   { id: "overlay.align.center", context: "overlay", group: "스타일", label: "글자 가운데 정렬", kind: "key", when: ["regionSelected"], keys: [["C"]], match: { code: "KeyC" }, action: "overlay.align", arg: "center" },
   { id: "overlay.align.right", context: "overlay", group: "스타일", label: "글자 오른쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["R"]], match: { code: "KeyR" }, action: "overlay.align", arg: "right" },
@@ -131,7 +131,7 @@ export const KEYMAP = [
   { id: "overlay.apply", context: "overlay", group: "적용", label: "글자 입히기 적용", kind: "key", keys: [["Ctrl", "Enter"]], allowInInput: true, when: ["notInFloatingEditor"], match: { code: ["Enter", "NumpadEnter"], mod: true }, action: "apply" },
 
   // 대사 편집 팝업
-  { id: "editor.commit", context: "floatingEditor", group: "대사 편집", label: "대사 반영 후 overlay render, 확인으로 표시하고 다음 대사로", kind: "key", keys: [["Ctrl", "Enter"]], allowInInput: true, when: ["inFloatingEditor"], match: { code: ["Enter", "NumpadEnter"], mod: true }, action: "editor.commit" },
+  { id: "editor.commit", context: "floatingEditor", group: "대사 편집", label: "대사 저장 후 다시 그리기, 확인으로 표시하고 다음 대사로", kind: "key", keys: [["Ctrl", "Enter"]], allowInInput: true, when: ["inFloatingEditor"], match: { code: ["Enter", "NumpadEnter"], mod: true }, action: "editor.commit" },
   { id: "editor.cancel", context: "floatingEditor", group: "대사 편집", label: "편집 끝내기 (입력은 이미 반영됨, 확대는 유지. 한 번 더 누르면 확대 닫기)", kind: "key", keys: [["Esc"]], allowInInput: true, match: { code: "Escape", shift: "any" }, action: "editor.cancel" },
 
   // 도움말

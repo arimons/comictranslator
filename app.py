@@ -61,6 +61,7 @@ from pipeline.openai_image_redraw import redraw_image_with_openai
 from pipeline.openai_tasks import IMAGE_MODEL
 from pipeline.pipeline_runner import DEFAULT_FONT, run_single_image, stream_subprocess
 from pipeline.render_text_overlay import apply_text_overlay
+from pipeline.running_pages import OutputBackup, RunningPages
 from pipeline.work_glossary import (GlossaryStore, cv_page_text, glossary_snapshot, match_works, series_for_folder,
                                     page_region_contexts, page_speakers, region_context_prompt, speaker_prompt)
 from pipeline.work_glossary import NARRATION, REGION_CONTEXT_LIMIT, character_map  # noqa: F401 (routers가 app_module로 쓴다)
@@ -486,8 +487,18 @@ class SessionRenumberRequest(BaseModel):
     digits: int = 5
 
 
+def refuse_while_running(session_id: str, action: str, image_id: str | None = None) -> None:
+    """처리 중인 페이지의 파일을 옮기거나 지우면 결과가 엉뚱한 이름으로 저장된다. 끝날 때까지 막는다."""
+    active = RUNNING_PAGES.active(session_id)
+    if image_id is not None:
+        active = {key: value for key, value in active.items() if key == image_id}
+    if active:
+        raise HTTPException(status_code=409, detail=f"번역·이미지 생성이 진행 중인 페이지가 {len(active)}장 있어 {action} 수 없습니다. 끝난 뒤 다시 시도하세요.")
+
+
 def renumber_session_in_place(session_id: str, digits: int = 5) -> dict[str, Any]:
     """프로젝트의 모든 페이지와 연관 작업 파일을 현재 정렬 순서대로 5자리 순번(00001…)으로 통일한다."""
+    refuse_while_running(session_id, "순번을 정리할")
     data = load_session(session_id)
     summary = renumber_session_pages(
         session_base=session_dir(session_id),
@@ -2146,6 +2157,13 @@ def integrated_skip_detail(integrated: Any) -> str | None:
 
 
 def mark_ocr_status(record: dict[str, Any], status: str, detail: str = "", message: str = "") -> None:
+    signature = None
+    if status == "done":
+        signature = regions_signature(load_json(Path(record["regions_json"]), default={}))
+    elif status == "failed" and Path(record["integrated_json"]).exists():
+        # 다시 번역하다 실패해 이전 번역을 되살린 페이지다. 그 번역이 어느 영역 기준인지는 잃지 않는다.
+        previous = load_json(Path(record["ocr_status_json"]), default={})
+        signature = previous.get("regions_signature") if isinstance(previous, dict) else None
     write_json(
         Path(record["ocr_status_json"]),
         {
@@ -2154,7 +2172,7 @@ def mark_ocr_status(record: dict[str, Any], status: str, detail: str = "", messa
             "message": message or detail,
             "has_integrated_json": Path(record["integrated_json"]).exists(),
             "has_final": Path(record["final_jpg"]).exists(),
-            "regions_signature": regions_signature(load_json(Path(record["regions_json"]), default={})) if status == "done" else None,
+            "regions_signature": signature,
             "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
         },
     )
@@ -2170,6 +2188,9 @@ def ocr_completed_for_record(record: dict[str, Any]) -> bool:
         return False
     if isinstance(status, dict) and status.get("status") in {"done", "skipped"}:
         return True
+    if isinstance(status, dict) and status.get("status") == "failed":
+        # 다시 번역하다 실패하면 이전 번역이 남아 있다. 그래도 재시도 대상이다.
+        return False
     integrated_path = Path(record["integrated_json"])
     if not integrated_path.exists():
         return False
@@ -2512,6 +2533,7 @@ def get_image(session_id: str, image_id: str) -> dict[str, Any]:
 
 
 def remove_session_image(session_id: str, image_id: str) -> list[dict[str, Any]]:
+    refuse_while_running(session_id, "이 페이지를 지울", image_id)
     data = load_session(session_id)
     images = data.get("images", [])
     target = next((item for item in images if item.get("id") == image_id), None)
@@ -2676,7 +2698,7 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
     if record.get("processing_excluded"):
         return
     if not Path(record["integrated_json"]).exists():
-        raise HTTPException(status_code=400, detail="OCR/translation result is missing. Run OCR/Final first.")
+        raise HTTPException(status_code=400, detail="아직 번역하지 않은 페이지라 글자 편집을 저장할 수 없습니다. 먼저 이 페이지를 번역하세요.")
     skip_detail = integrated_skip_detail(load_json(record["integrated_json"], default={}))
     if skip_detail:
         raise HTTPException(status_code=400, detail=skip_detail)
@@ -2948,6 +2970,32 @@ def sync_overlay_guidance_for_record(record: dict[str, Any], log_callback=None) 
     return report
 
 
+# 번역이 다시 쓰는 파일. 실패하면 이 파일들을 시작 전 상태로 되돌린다.
+RETRANSLATE_OUTPUT_KEYS = (
+    "integrated_json", "final_jpg", "overlay_layout_json", "ocr_status_json", "export_recovery_json", "overlay_guidance_json",
+)
+RUNNING_PAGES = RunningPages()
+
+
+def retranslate_backup(record: dict[str, Any]) -> OutputBackup:
+    folder = Path(record["work_dir"]) / "retranslate_backup" / record["id"]
+    return OutputBackup(folder, [Path(record[key]) for key in RETRANSLATE_OUTPUT_KEYS])
+
+
+def recover_interrupted_retranslations() -> int:
+    """번역 중에 서버가 꺼진 페이지의 이전 결과를 되살린다. 서버를 시작할 때 한 번 부른다."""
+    recovered = 0
+    for listing in SESSION_ROOT.glob("*/work/retranslate_backup/*/targets.txt"):
+        session_id, image_id = listing.parents[3].name, listing.parent.name
+        try:
+            item = get_image(session_id, image_id)
+            record = image_record(session_id, Path(item["input_path"]), item.get("image_sha256"), item, probe_image=False, include_detail=False)
+            recovered += bool(retranslate_backup(record).restore())
+        except (HTTPException, OSError, ValueError, KeyError) as exc:
+            logger.warning(f"[ocr] {session_id}/{image_id} 이전 번역을 되살리지 못했습니다: {exc}")
+    return recovered
+
+
 def run_final_for_item(
     session_id: str,
     item: dict[str, Any],
@@ -2981,12 +3029,43 @@ def run_final_for_item(
     else:
         # OCR이 번역 번호를 새로 매기기 전에, 지금 영역 기준으로 수동값을 영역 참조로 고정해 둔다(force가 integrated를 지우기 전).
         sync_overlay_guidance_for_record(record)
+    # 모델 호출이 실패해도 지금 번역과 최종 이미지를 잃지 않게 보관해 둔다.
+    backup = retranslate_backup(record)
+    backup.save()
     if force:
         for key in ("integrated_json", "final_jpg", "overlay_layout_json", "ocr_status_json", "export_recovery_json"):
             path = Path(record[key])
             if path.exists() or path.is_symlink():
                 path.unlink()
+    try:
+        refreshed = _translate_and_render(
+            session_id, item, record, context, speakers, region_contexts, translation_prompt, clusters, font,
+            tracking_offset=tracking_offset, log_callback=log_callback, ocr_model=ocr_model,
+        )
+    except BaseException:
+        if backup.restore() and log_callback is not None:
+            log_callback("실패해서 이전 번역과 최종 이미지를 그대로 되돌렸습니다")
+        raise
+    backup.discard()
+    return refreshed
 
+
+def _translate_and_render(
+    session_id: str,
+    item: dict[str, Any],
+    record: dict[str, Any],
+    context: dict[str, Any],
+    speakers: Any,
+    region_contexts: Any,
+    translation_prompt: str,
+    clusters: Path,
+    font: str,
+    *,
+    tracking_offset: int | None,
+    log_callback,
+    ocr_model: str | None,
+) -> dict[str, Any]:
+    """run_final_for_item의 실행부: 모델 호출 → 번역 저장 → 글자 입히기."""
     analysis_state = analysis_state_from_record(record)
     skip_reason = analysis_state.get("reason")
     if skip_reason:
@@ -3047,6 +3126,12 @@ def stream_run_final(req: RunFinalRequest):
             if detail:
                 emit({"type": "image_status", "image_id": image_id, "name": name, "status": "running", "detail": detail[:120]})
 
+        if cancelled.is_set():
+            # 아직 모델을 부르지 않은 페이지다. 화면은 이 상태를 받아 다시 대기로 돌린다.
+            RUNNING_PAGES.release(req.session_id, image_id)
+            emit({"type": "image_status", "image_id": image_id, "name": name, "status": "cancelled", "detail": "중단함"})
+            return True
+        RUNNING_PAGES.mark_running(req.session_id, image_id)
         try:
             emit({"type": "image_status", "image_id": image_id, "name": name, "status": "running", "detail": "OCR/번역 실행"})
             emit({"type": "log", "image_id": image_id, "message": f"[{index}/{total}] {name} OCR/번역 시작"})
@@ -3081,7 +3166,7 @@ def stream_run_final(req: RunFinalRequest):
                 "image_id": image_id,
                 "name": name,
                 "status": "done",
-                "detail": "final ready",
+                "detail": "번역 완료",
                 "image": refreshed,
             })
             emit({"type": "log", "image_id": image_id, "message": f"[{name}] OCR/번역 완료"})
@@ -3092,6 +3177,11 @@ def stream_run_final(req: RunFinalRequest):
             emit({"type": "image_status", "image_id": image_id, "name": name, "status": "failed", "detail": "실패"})
             emit({"type": "final_error", "image_id": image_id, "message": f"[{name}] {exc}"})
             return False
+        finally:
+            RUNNING_PAGES.release(req.session_id, image_id)
+
+    cancelled = RUNNING_PAGES.register_batch(req.session_id)
+    claimed: list[str] = []
 
     def run() -> None:
         nonlocal glossary_context
@@ -3138,6 +3228,15 @@ def stream_run_final(req: RunFinalRequest):
                     emit({"type": "log", "message": f"영역 분석 전인 {total - len(analyzed)}개 파일은 대상에서 뺍니다."})
                 targets = analyzed
                 total = len(targets)
+            # 새로고침이나 다른 창에서 같은 페이지를 또 보내면 유료 호출이 겹친다. 이미 처리 중인 페이지는 뺀다.
+            available = [item for item in targets if RUNNING_PAGES.claim(req.session_id, item["id"], "ocr")]
+            claimed.extend(item["id"] for item in available)
+            if len(available) < total:
+                if len(targets) == 1 and not multi_target and req.image_id != "failed":
+                    raise RuntimeError("이 페이지는 이미 번역하거나 이미지를 만드는 중입니다. 끝난 뒤 다시 시도하세요.")
+                emit({"type": "log", "message": f"이미 처리 중인 {total - len(available)}개 파일은 대상에서 뺍니다."})
+                targets = available
+                total = len(targets)
             if total == 0:
                 emit({"type": "log", "message": "OCR/번역할 이미지가 없습니다."})
                 emit({"type": "complete", "ok": True, "images": session_image_summaries(req.session_id)})
@@ -3158,6 +3257,9 @@ def stream_run_final(req: RunFinalRequest):
         except Exception as exc:
             emit({"type": "error", "message": str(exc)})
         finally:
+            for image_id in claimed:
+                RUNNING_PAGES.release(req.session_id, image_id)
+            RUNNING_PAGES.unregister_batch(req.session_id, cancelled)
             event_queue.put(None)
 
     threading.Thread(target=run, daemon=True).start()
@@ -3418,11 +3520,17 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
             def process_item(index: int, item: dict[str, Any]) -> tuple[str, str, str]:
                 """한 장을 만들고 끝난 상태를 바로 알린다. 한 장의 오류가 같은 요청의 다른 페이지를 끊지 않는다."""
                 last_message = ""
+                if not RUNNING_PAGES.claim(req.session_id, item["id"], "image", "running"):
+                    name = item.get("name") or item["id"]
+                    emit({"type": "image_status", "image_id": item["id"], "name": name, "status": "failed", "detail": "이미 처리 중인 페이지입니다"})
+                    return item["id"], name, "failed"
                 try:
                     image_id, name, state = generate_item(index, item)
                 except Exception as exc:  # noqa: BLE001 - 페이지별 실패로 돌려준다
                     image_id, name, state, last_message = item["id"], item.get("name") or item["id"], "failed", str(exc)
                     emit({"type": "error", "image_id": image_id, "message": f"[{name}] {exc}"})
+                finally:
+                    RUNNING_PAGES.release(req.session_id, item["id"])
                 status = {"generated": "done"}.get(state, state)
                 detail = last_message or {"skipped": "이미 최종 출력이 있습니다", "failed": last_logs.get(image_id) or "이미지 생성 실패"}.get(state, "")
                 emit({"type": "image_status", "image_id": image_id, "name": name, "status": status, "detail": detail,
@@ -4531,6 +4639,10 @@ def main() -> None:
     configure_logging(SERVER_FORMAT)
 
     import uvicorn
+
+    recovered = recover_interrupted_retranslations()
+    if recovered:
+        logger.info(f"[ocr] 번역 중에 서버가 꺼진 {recovered}쪽의 이전 번역을 되살렸습니다")
 
     url = f"http://{args.host}:{args.port}"
     # 앱 안에서 재시작한 경우에는 브라우저 탭을 새로 열지 않는다.

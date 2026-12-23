@@ -679,7 +679,7 @@
       <h2>Overlay Result Editor</h2>
       <p>
         Overlay 단계는 최종 결과를 보며 실제 텍스트 배치를 수정하는 화면입니다.
-        왼쪽에는 원본 이미지가 있고, 오른쪽 결과 편집기에서 overlay 결과와 safe rect를 조정합니다.
+        왼쪽에는 원본 이미지가 있고, 오른쪽 결과 편집기에서 완성 화면과 글자 상자를 조정합니다.
         결과 편집기에서 박스를 누르면 원본도 같은 자리로 따라 확대되어, 원문과 번역을 나란히 놓고 볼 수 있습니다.
         결과 편집기 머리줄의 <strong>◂ 원본</strong> 버튼을 누르면 원본 창을 접고 캔버스를 넓게 쓸 수 있습니다. 캔버스 오른쪽 아래의 <strong>경계선 숨기기</strong>와 <strong>원본 보기</strong>는 누르고 있는 동안만 화면을 바꿉니다. 영역 분석 탭도 1280px 미만에서는 <strong>◂ 비교</strong> 버튼으로 비교 미리보기를 접을 수 있습니다. 접은 상태는 이 브라우저에 기억되고, 넓은 창에서는 두 창이 항상 보입니다.
       </p>
@@ -704,7 +704,7 @@
         글 편집은 더블클릭이나 <kbd>Enter</kbd>로 합니다. 이 설정은 지금 쓰는 브라우저에 기억됩니다.
       </p>
 
-      <h3>safe rect 편집</h3>
+      <h3>글자 상자 편집</h3>
       <div class="tbl-wrap"><table>
         <thead>
           <tr><th>동작</th><th>결과</th><th>메모</th></tr>
@@ -722,7 +722,7 @@
           </tr>
           <tr>
             <td>선택된 박스 내부 드래그</td>
-            <td>safe rect 위치를 이동합니다.</td>
+            <td>글자 상자 위치를 이동합니다.</td>
             <td>마우스로 대략 이동한 뒤 방향키로 미세 조정합니다.</td>
           </tr>
           <tr>
@@ -748,7 +748,7 @@
         <article class="card">
           <h3>글 직접 고치기</h3>
           <p>박스를 더블클릭하거나 region을 고른 채 <kbd>Enter</kbd>를 누르면, 선택 박스 자체가 글을 고치는 칸이 됩니다. 별도 창이 뜨지 않고, 편집하는 동안에도 글자의 위치·줄바꿈·크기·굵기가 최종 렌더와 같습니다. 편집 화면과 결과가 다르면 고치는 보람이 없기 때문입니다.
-          입력하는 대로 곧바로 반영되고 Apply 버튼은 없습니다. <kbd>Ctrl</kbd> + <kbd>Enter</kbd>는 대사를 확정하고 overlay render를 실행한 뒤 다음 대사로 넘어갑니다. 다른 render가 진행 중이면 그것이 끝난 뒤 한 번 실행합니다. <kbd>Esc</kbd>는 편집만 끝냅니다.</p>
+          입력하는 대로 곧바로 반영되고 Apply 버튼은 없습니다. <kbd>Ctrl</kbd> + <kbd>Enter</kbd>는 대사를 저장하고 화면을 다시 그린 뒤 다음 대사로 넘어갑니다. 다른 render가 진행 중이면 그것이 끝난 뒤 한 번 실행합니다. <kbd>Esc</kbd>는 편집만 끝냅니다.</p>
         </article>
         <article class="card">
           <h3>자동 배치는 처음 한 번만</h3>
@@ -764,7 +764,7 @@
         </article>
         <article class="card">
           <h3>Font Style</h3>
-          <p>툴바의 샘플 버튼으로 Normal, Bold, Impact, Light, Serif, Serif Bold, Handwritten, EFX를 고르고, 숫자키(1-9)나 오른쪽 글자 스타일에서는 Etc까지 고를 수 있습니다. Serif와 Serif Bold는 나눔스퀘어라운드 R·B로 그립니다. EFX는 내부 이름이 serif emphasis인 강조 서체입니다. Etc는 직접 폰트 파일을 지정하는 용도입니다.</p>
+          <p>툴바의 샘플 버튼으로 Normal, Bold, Shout, 궁서, Round, Serif, Hand, EFX를 고르고, 숫자키(1-9)나 오른쪽 글자 스타일에서는 Etc까지 고를 수 있습니다. EFX는 내부 이름이 serif emphasis인 강조 서체입니다. Etc는 직접 폰트 파일을 지정하는 용도입니다.</p>
         </article>
         <article class="card">
           <h3>Writing Mode</h3>
@@ -802,7 +802,7 @@
       <h3>수동 지우개</h3>
       <p>
         <kbd>E</kbd>를 누르거나 캔버스 왼쪽 위 ⌫ 버튼을 누르면 지우개 도구가 켜지고, 한 번 더 누르면 꺼집니다.
-        지우개 도구로 드래그하면 흰색 eraser rect가 생성되고, 다음 overlay render에서 텍스트를 다시 얹기 전에 해당 영역을 흰색으로 채웁니다.
+        지우개 도구로 드래그하면 흰색 지우개 영역이 생기고, 다음에 화면을 다시 그릴 때 텍스트를 다시 얹기 전에 해당 영역을 흰색으로 채웁니다.
         끌지 않고 이미 있는 eraser rect를 클릭하면 그 영역이 선택되고, <kbd>Delete</kbd>로 지울 수 있습니다.
       </p>
       <p class="note warning">
@@ -878,8 +878,8 @@
           <tr data-shortcut="tab.toggle"><td><kbd>`</kbd></td><td>영역 분석 ↔ 글자 입히기 오가기 (내보내기 탭에서는 영역 분석으로)</td></tr>
           <tr data-shortcut="drawer.jobs"><td><kbd>Alt</kbd> + <kbd>4</kbd></td><td>번역·작업 드로어 열기/닫기</td></tr>
           <tr data-shortcut="page.prev"><td><kbd>PgUp</kbd>, <kbd>Alt</kbd> + <kbd>←</kbd></td><td>이전 페이지</td></tr>
-          <tr data-shortcut="page.prev.arrow"><td><kbd>←</kbd></td><td>이전 페이지 (선택한 region·TG가 없을 때)</td></tr>
-          <tr data-shortcut="page.next.arrow"><td><kbd>→</kbd></td><td>다음 페이지 (선택한 region·TG가 없을 때)</td></tr>
+          <tr data-shortcut="page.prev.arrow"><td><kbd>←</kbd></td><td>이전 페이지 (선택한 영역·TG가 없을 때)</td></tr>
+          <tr data-shortcut="page.next.arrow"><td><kbd>→</kbd></td><td>다음 페이지 (선택한 영역·TG가 없을 때)</td></tr>
           <tr data-shortcut="page.next"><td><kbd>PgDn</kbd>, <kbd>Alt</kbd> + <kbd>→</kbd></td><td>다음 페이지</td></tr>
           <tr data-shortcut="edit.undo"><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>실행 취소</td></tr>
           <tr data-shortcut="edit.redo"><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td><td>다시 실행</td></tr>
@@ -889,7 +889,7 @@
       </table>
       <p>상단 오른쪽의 <strong>[ 번호 ] / 전체 쪽수</strong> 칸에 쪽 번호를 쓰고 Enter를 누르면 그 쪽으로 바로 이동합니다. 범위를 벗어난 번호는 가장 가까운 쪽으로 맞춰지고, Esc는 입력을 취소합니다.</p></div>
       <p class="note">
-        <kbd>←</kbd>, <kbd>→</kbd>는 선택한 것이 없을 때만 페이지를 넘깁니다. 글자 입히기에서 region을 골랐다면 safe rect를 움직이고, 영역 분석에서 TG를 골랐다면 아무 일도 하지 않습니다.
+        <kbd>←</kbd>, <kbd>→</kbd>는 선택한 것이 없을 때만 페이지를 넘깁니다. 글자 입히기에서 박스를 골랐다면 글자 상자를 움직이고, 영역 분석에서 TG를 골랐다면 아무 일도 하지 않습니다.
         선택과 상관없이 페이지를 넘기려면 <kbd>PgUp</kbd>/<kbd>PgDn</kbd>이나 <kbd>Alt</kbd> + 방향키를 씁니다.
         브라우저 탭 전환 키(<kbd>Ctrl</kbd> + 숫자)는 이제 쓰지 않습니다.
       </p>
@@ -915,7 +915,7 @@
 <tr data-shortcut="guidance.mask.polygon"><td><kbd>Shift</kbd>+<kbd>클릭</kbd></td><td>지우기 보정: 경계를 따라 찍어 다각형으로 칠하기 (찍는 중에는 클릭마다 꼭짓점, 첫 점을 다시 누르면 닫힘)</td></tr>
           <tr data-shortcut="guidance.mask.polygonClose"><td><kbd>Enter</kbd></td><td>지우기 보정: 찍던 다각형 닫기 (Esc는 취소)</td></tr>
           <tr data-shortcut="edit.escape.guidance"><td><kbd>Esc</kbd></td><td>단계별 해제: 찍던 다각형 취소 → 선택 해제 → Select 도구</td></tr>
-          <tr data-shortcut="guidance.delete"><td><kbd>Delete</kbd>, <kbd>Backspace</kbd></td><td>선택한 TG/R 제외. 선택이 없으면 포인터 아래 guide/TG/region 삭제</td></tr>
+          <tr data-shortcut="guidance.delete"><td><kbd>Delete</kbd>, <kbd>Backspace</kbd></td><td>선택한 TG/R 제외. 선택이 없으면 포인터 아래 가이드/TG/영역 삭제</td></tr>
           <tr data-shortcut="guidance.nextRegion"><td><kbd>Tab</kbd></td><td>다음 영역 선택 (읽는 순서)</td></tr>
           <tr data-shortcut="guidance.prevRegion"><td><kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>이전 영역 선택</td></tr>
           <tr data-shortcut="guidance.compare.masked"><td><kbd>1</kbd></td><td>비교 미리보기를 마스크로 전환 (선택한 영역·TG가 없을 때)</td></tr>
@@ -937,28 +937,26 @@
         <tbody>
           <tr data-shortcut="overlay.peek.clean"><td><kbd>\</kbd></td><td>누르는 동안 경계선·번호표를 숨기고 완성된 모습 보기</td></tr>
           <tr data-shortcut="overlay.peek.original"><td><kbd>Shift</kbd> + <kbd>\</kbd></td><td>누르는 동안 같은 자리에 원본 보기</td></tr>
-          <tr data-shortcut="overlay.tool.select"><td><kbd>V</kbd></td><td>Select</td></tr>
-          <tr data-shortcut="overlay.tool.hand"><td><kbd>H</kbd></td><td>Hand (화면 이동)</td></tr>
           <tr data-shortcut="overlay.tool.eraser"><td><kbd>E</kbd></td><td>지우개 (켜기/끄기)</td></tr>
           <tr data-shortcut="overlay.tool.textbox"><td><kbd>T</kbd></td><td>텍스트 박스 추가 (켜기/끄기): 번역문이 없는 자리에 드래그해 박스를 그리고 글 입력</td></tr>
           <tr data-shortcut="edit.escape.overlay"><td><kbd>Esc</kbd></td><td>단계별 해제: 대사 편집 끝내기 → 박스 확대 닫기 → 선택 해제 → Select 도구</td></tr>
-          <tr data-shortcut="overlay.nudge"><td><kbd>←</kbd>, <kbd>→</kbd>, <kbd>↑</kbd>, <kbd>↓</kbd></td><td>선택한 safe rect 1px 이동 (선택이 없으면 ←/→는 페이지 이동)</td></tr>
-          <tr data-shortcut="overlay.nudge.big"><td><kbd>Shift</kbd> + <kbd>←</kbd>, <kbd>Shift</kbd> + <kbd>→</kbd>, <kbd>Shift</kbd> + <kbd>↑</kbd>, <kbd>Shift</kbd> + <kbd>↓</kbd></td><td>선택한 safe rect 10px 이동</td></tr>
-          <tr data-shortcut="overlay.nextRegion"><td><kbd>Tab</kbd></td><td>다음 region 선택 (읽는 순서)</td></tr>
-          <tr data-shortcut="overlay.prevRegion"><td><kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>이전 region 선택</td></tr>
+          <tr data-shortcut="overlay.nudge"><td><kbd>←</kbd>, <kbd>→</kbd>, <kbd>↑</kbd>, <kbd>↓</kbd></td><td>선택한 글자 상자 1px 이동 (선택이 없으면 ←/→는 페이지 이동)</td></tr>
+          <tr data-shortcut="overlay.nudge.big"><td><kbd>Shift</kbd> + <kbd>←</kbd>, <kbd>Shift</kbd> + <kbd>→</kbd>, <kbd>Shift</kbd> + <kbd>↑</kbd>, <kbd>Shift</kbd> + <kbd>↓</kbd></td><td>선택한 글자 상자 10px 이동</td></tr>
+          <tr data-shortcut="overlay.nextRegion"><td><kbd>Tab</kbd></td><td>다음 박스 선택 (읽는 순서)</td></tr>
+          <tr data-shortcut="overlay.prevRegion"><td><kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>이전 박스 선택</td></tr>
           <tr data-shortcut="overlay.dialogue.next"><td><kbd>J</kbd></td><td>다음 대사 (대사 리스트 필터 적용)</td></tr>
           <tr data-shortcut="overlay.dialogue.prev"><td><kbd>K</kbd></td><td>이전 대사</td></tr>
           <tr data-shortcut="overlay.dialogue.confirm"><td><kbd>Y</kbd></td><td>대사를 확인으로 표시하고 다음 대사로</td></tr>
           <tr data-shortcut="overlay.dialogue.ask"><td><kbd>Q</kbd></td><td>대사를 질문으로 표시 (다시 누르면 해제)</td></tr>
-          <tr data-shortcut="overlay.openEditor"><td><kbd>Enter</kbd></td><td>선택한 region의 글 편집 시작</td></tr>
+          <tr data-shortcut="overlay.openEditor"><td><kbd>Enter</kbd></td><td>선택한 박스의 글 편집 시작</td></tr>
           <tr data-shortcut="overlay.delete"><td><kbd>Delete</kbd></td><td>선택한 지우개 영역 삭제. 없으면 선택한 박스 삭제: 직접 추가한 텍스트 박스는 지우고, 번역 박스는 번역문을 빼고 원본으로 되돌림 (다시 누르면 되살림). Backspace는 지우개 영역만 지움</td></tr>
-          <tr data-shortcut="overlay.resetLayout"><td><kbd>Shift</kbd> + <kbd>Delete</kbd>, <kbd>Shift</kbd> + <kbd>Backspace</kbd></td><td>선택 region의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)</td></tr>
+          <tr data-shortcut="overlay.resetLayout"><td><kbd>Shift</kbd> + <kbd>Delete</kbd>, <kbd>Shift</kbd> + <kbd>Backspace</kbd></td><td>선택한 박스의 위치·크기·회전 수동값 초기화 (대사·스타일은 유지)</td></tr>
           <tr data-shortcut="overlay.rotateSnap"><td><kbd>Shift</kbd> + <kbd>회전 드래그</kbd></td><td>회전 핸들 드래그 중 15° 단위로 맞춤</td></tr>
-          <tr data-shortcut="overlay.editor.dblclick"><td><kbd>region 더블클릭</kbd></td><td>region 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)</td></tr>
+          <tr data-shortcut="overlay.editor.dblclick"><td><kbd>박스 더블클릭</kbd></td><td>박스 더블클릭: 글 편집 시작 (한 번 클릭은 확대와 툴바만)</td></tr>
           <tr data-shortcut="overlay.style.normal"><td><kbd>1</kbd></td><td>Normal 스타일</td></tr>
           <tr data-shortcut="overlay.style.bold"><td><kbd>2</kbd></td><td>Bold 스타일</td></tr>
           <tr data-shortcut="overlay.style.impact"><td><kbd>3</kbd></td><td>Impact 스타일</td></tr>
-          <tr data-shortcut="overlay.style.light"><td><kbd>4</kbd></td><td>Light 스타일</td></tr>
+          <tr data-shortcut="overlay.style.gungseo"><td><kbd>4</kbd></td><td>궁서 스타일</td></tr>
           <tr data-shortcut="overlay.style.memory_serif"><td><kbd>5</kbd></td><td>Serif 스타일</td></tr>
           <tr data-shortcut="overlay.style.serif_bold"><td><kbd>6</kbd></td><td>Serif Bold 스타일</td></tr>
           <tr data-shortcut="overlay.style.handwritten"><td><kbd>7</kbd></td><td>Handwritten 스타일</td></tr>
@@ -969,6 +967,10 @@
           <tr data-shortcut="overlay.align.left"><td><kbd>L</kbd></td><td>글자 왼쪽 정렬</td></tr>
           <tr data-shortcut="overlay.align.center"><td><kbd>C</kbd></td><td>글자 가운데 정렬</td></tr>
           <tr data-shortcut="overlay.align.right"><td><kbd>R</kbd></td><td>글자 오른쪽 정렬</td></tr>
+          <tr data-shortcut="overlay.style.boldToggle"><td><kbd>B</kbd></td><td>굵게 (Bold) 켜기/끄기</td></tr>
+          <tr data-shortcut="overlay.style.italicToggle"><td><kbd>I</kbd></td><td>기울임 (Italic) 켜기/끄기</td></tr>
+          <tr data-shortcut="overlay.writing.horizontal"><td><kbd>H</kbd></td><td>가로쓰기</td></tr>
+          <tr data-shortcut="overlay.writing.vertical"><td><kbd>V</kbd></td><td>세로쓰기</td></tr>
           <tr data-shortcut="overlay.orientation"><td><kbd>O</kbd></td><td>쓰기 방향 전환: 가로 ↔ 세로</td></tr>
           <tr data-shortcut="overlay.apply"><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td><td>글자 입히기 적용. Overlay 탭 오른쪽 패널의 ↶ ↷ 버튼은 실행 취소·다시 실행과 같습니다</td></tr>
         </tbody>
@@ -983,7 +985,7 @@
       <div class="tbl-wrap"><table>
         <thead><tr><th>키·조작</th><th>기능</th></tr></thead>
         <tbody>
-          <tr data-shortcut="editor.commit"><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td><td>대사 반영 후 overlay render, 확인으로 표시하고 다음 대사로</td></tr>
+          <tr data-shortcut="editor.commit"><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td><td>대사 저장 후 다시 그리기, 확인으로 표시하고 다음 대사로</td></tr>
           <tr data-shortcut="editor.cancel"><td><kbd>Esc</kbd></td><td>편집 끝내기 (입력은 이미 반영됨, 확대는 유지. 한 번 더 누르면 확대 닫기)</td></tr>
         </tbody>
       </table></div>
@@ -1011,15 +1013,15 @@
         </article>
         <article class="card">
           <h3>분할된 경계 기반 영역의 인접 영역 영향</h3>
-          <p>수동 폰트, safe rect, 세로쓰기, 텍스트 override가 들어간 region은 자동 split sibling 보정에서 격리됩니다. 한 region 수정이 이웃 font를 바꾸면 버그로 보면 됩니다.</p>
+          <p>수동 폰트, 글자 상자, 세로쓰기, 텍스트 override가 들어간 region은 자동 split sibling 보정에서 격리됩니다. 한 region 수정이 이웃 font를 바꾸면 버그로 보면 됩니다.</p>
         </article>
         <article class="card">
           <h3>줄바꿈이 중요한 대사</h3>
-          <p>박스를 더블클릭해 직접 줄바꿈을 넣으면 renderer가 그 줄바꿈을 우선 보존합니다. 너무 좁은 rect에서는 font size를 조금 낮추거나 safe rect 폭을 늘립니다.</p>
+          <p>박스를 더블클릭해 직접 줄바꿈을 넣으면 renderer가 그 줄바꿈을 우선 보존합니다. 너무 좁은 rect에서는 font size를 조금 낮추거나 글자 상자 폭을 늘립니다.</p>
         </article>
         <article class="card">
           <h3>최종 확인 순서</h3>
-          <p>원본 이미지에서 폰트 분위기를 보고, 오른쪽 overlay 결과에서 safe rect와 줄바꿈을 조정한 뒤, 지우개로 잔상만 마지막에 정리합니다.</p>
+          <p>원본 이미지에서 폰트 분위기를 보고, 오른쪽 overlay 결과에서 글자 상자와 줄바꿈을 조정한 뒤, 지우개로 잔상만 마지막에 정리합니다.</p>
         </article>
       </div>
     </section>

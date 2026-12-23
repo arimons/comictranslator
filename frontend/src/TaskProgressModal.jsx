@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import useDialogFocus from "./hooks/useDialogFocus.js";
 
 function fmtElapsed(seconds) {
   const sec = Math.max(0, Math.round(seconds));
@@ -10,6 +11,7 @@ function fmtElapsed(seconds) {
 // 단계·경과 시간·최근 서버 로그를 보여 주며, 창을 닫아도 작업은 서버에서 계속된다.
 export default function TaskProgressModal({ task, open, onHide, onClose, onAction }) {
   const [now, setNow] = useState(Date.now());
+  const dialogRef = useDialogFocus(Boolean(open && task));
 
   useEffect(() => {
     if (!task?.running) return undefined;
@@ -42,7 +44,7 @@ export default function TaskProgressModal({ task, open, onHide, onClose, onActio
 
   return createPortal(
     <div className="task-progress-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
-      <section className="task-progress-dialog" role="dialog" aria-modal="true" aria-labelledby="task-progress-title">
+      <section ref={dialogRef} className="task-progress-dialog" role="dialog" aria-modal="true" aria-labelledby="task-progress-title">
         <div className="task-progress-body">
           {task.running ? (
             <span className="task-spinner" aria-hidden="true" />

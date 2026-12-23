@@ -99,7 +99,7 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
             <p className="dialogue-translation">{row.translation || "번역 없음"}</p>
           </div>
         );
-      }) : <div className="empty compact-empty">조건에 맞는 대사 없음</div>}
+      }) : <div className="empty compact-empty">{rows.length ? "조건에 맞는 대사가 없습니다" : "이 페이지에는 아직 번역한 대사가 없습니다"}</div>}
     </div>
   );
 }

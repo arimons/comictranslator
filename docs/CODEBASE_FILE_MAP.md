@@ -129,6 +129,7 @@ NEW_COMIC_TRANSLATOR/
     ├── paths.py                # 데이터 홈(`~/ComicTranslator`, `COMIC_TRANSLATOR_HOME`) 경로 정의
     ├── project_paths.py        # 프로젝트 JSON 상대 경로 저장·실행 시 절대 경로 해석
     ├── source_library.py       # 원본 폴더 직접 참조 및 호스트별 해시 재연결
+    ├── running_pages.py        # 처리 중인 페이지 기록(중복 실행 방지·중단)과 다시 번역 전 결과 보관
     ├── geometry.py             # 사각형 좌표 유틸
     ├── gemini_ocr_translate_v5.py  # Step 4 (GPT-6.1 Terra 기본, OpenAI Responses API · Gemini generate_content 선택)
     ├── openai_tasks.py        # OpenAI 작업별 Terra/Sol/Luna 라우팅·JSON 출력·제한 승격
@@ -292,6 +293,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/App.jsx` | 세션 관리, 이미지 목록·페이지 선택, 워크플로우 탭(분석/OCR/오버레이/내보내기)의 편집 상태와 화면 조립. 탭끼리 함께 쓰는 상태(선택 페이지, guidance·overlayGuidance, 편집 버전, 단축키 디스패처)는 여기 두고, 따로 떼어 낼 수 있는 상태 묶음은 아래 `hooks/` 훅이 맡는다. Action History의 텍스트 기반 줄에서 LaMa 강제 토글(`manual_regions[].inpaint_engine = "lama"`). 선택한 텍스트 기반 영역(자동·수동 모두)은 도구 모음 LaMa 버튼·오른쪽 패널로 영역 키에 고정하며(`guidance.inpaint_engine_overrides = [{target_key, engine: "lama"}]`), 분석 적용 때 Step 3가 반영한다 |
 | `frontend/src/main.jsx` | React 엔트리포인트 |
 | `frontend/src/hooks/useRecentSessions.js` | 홈 최근 프로젝트 목록: 정렬(브라우저에 기억), 12개씩 이어 받기, 프로젝트 메뉴 열림 상태 |
+| `frontend/src/hooks/useDialogFocus.js` | 창이 열려 있는 동안 초점을 창 안에 두고, 닫으면 원래 자리로 되돌림 |
 | `frontend/src/hooks/useBusyTasks.js` | 화면을 잠그는 작업 종류별 진행 표시(`busyTasks`)와 중복 실행 잠금, `runTask` |
 | `frontend/src/hooks/useAutoAnalysis.js` | 영역 분석 탭에서 보고 있는 페이지 자동 분석과 다음 페이지 미리 분석(설정, 기본 켜짐, 뒤 5장까지). 두 effect의 실행 순서(자동 분석 → 미리 분석)는 App이 훅을 부르는 자리로 지킨다 |
 | `frontend/src/hooks/useWorkspaceResume.js` | 서버 재시작·새로고침 뒤 보던 프로젝트·페이지·탭으로 돌아가기, 프로젝트별 마지막 페이지 기억 |

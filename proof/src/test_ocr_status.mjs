@@ -18,7 +18,7 @@ assert.equal(ocrStateForImage({ id: "a", indexed_sheet_url: "s" }, { a: { phase:
 assert.equal(ocrStateForImage({ id: "a", indexed_sheet_url: "s" }, { a: { phase: "ocr", status: "done" } }), "idle");
 
 assert.equal(ocrDetailForImage({ id: "a" }, { a: { phase: "ocr", detail: "3/5" } }), "3/5");
-assert.equal(ocrDetailForImage({ id: "a", indexed_sheet_url: "s" }, none), "ready");
+assert.equal(ocrDetailForImage({ id: "a", indexed_sheet_url: "s" }, none), "번역 대기");
 assert.equal(ocrDetailForImage({ id: "a" }, none), "영역 분석을 마치면 번역할 수 있습니다");
 
 // 진행률: 퍼센트 → 그대로, n/m → 비율, 실행 중인데 단서가 없으면 38

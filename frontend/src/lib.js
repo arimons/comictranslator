@@ -81,13 +81,31 @@ export const FONT_STYLES = [
 export const FONT_STYLE_IDS = FONT_STYLES.map(([id]) => id);
 export const ETC_DEFAULT_FONT_NAME = "Cafe24Dongdong";
 
+// 서버 오류 응답 본문을 화면에 보일 문장으로 바꾼다. FastAPI는 {"detail": "..."}로 보낸다.
+export function serverErrorMessage(text, status) {
+  let detail = "";
+  try { detail = JSON.parse(text)?.detail ?? ""; } catch { /* JSON이 아니면 본문을 그대로 본다 */ }
+  if (Array.isArray(detail)) detail = detail.map((item) => item?.msg).filter(Boolean).join(", ");
+  if (typeof detail === "string" && detail.trim()) return detail.trim();
+  const plain = String(text || "").trim();
+  if (!plain || plain.startsWith("<") || plain.startsWith("{") || plain === "Internal Server Error") return `서버 오류 (HTTP ${status})`;
+  return plain;
+}
+
+// fetch 자체가 실패하면(서버 꺼짐·연결 끊김) 브라우저 문구가 영어라 한국어로 바꾼다.
+function request(path, options) {
+  return fetch(path, options).catch((err) => {
+    if (err?.name === "AbortError") throw err;
+    throw Object.assign(new Error("서버에 연결하지 못했습니다. 서버가 켜져 있는지, 네트워크가 연결됐는지 확인하세요."), { cause: err });
+  });
+}
+
 export function api(path, options = {}) {
   const headers = options.body instanceof FormData ? {} : { "Content-Type": "application/json" };
-  return fetch(path, { ...options, headers: { ...headers, ...(options.headers || {}) } }).then(async (res) => {
+  return request(path, { ...options, headers: { ...headers, ...(options.headers || {}) } }).then(async (res) => {
     if (!res.ok) {
-      const text = await res.text();
       // 404(없는 프로젝트 등)를 구분할 수 있게 상태 코드를 붙인다
-      throw Object.assign(new Error(text), { status: res.status });
+      throw Object.assign(new Error(serverErrorMessage(await res.text(), res.status)), { status: res.status });
     }
     return res.json();
   });
@@ -95,10 +113,9 @@ export function api(path, options = {}) {
 
 export async function apiStream(path, options, onEvent) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  const res = await fetch(path, { ...options, headers });
+  const res = await request(path, { ...options, headers });
   if (!res.ok || !res.body) {
-    const text = await res.text();
-    throw new Error(text);
+    throw Object.assign(new Error(serverErrorMessage(await res.text(), res.status)), { status: res.status });
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

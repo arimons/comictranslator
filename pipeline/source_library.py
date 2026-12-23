@@ -46,7 +46,8 @@ def atomic_link(target,alias):
     try:
         if alias.is_symlink() and alias.resolve()==target.resolve():return
     except OSError:pass
-    if alias.exists() and not alias.is_symlink():raise ValueError('프로젝트 소유 입력은 먼저 보존해야 합니다')
+    # 링크인지 먼저 본다. exists()는 링크를 따라가므로, 동시에 온 요청이 링크를 바꾸는 순간 OSError가 날 수 있다.
+    if not alias.is_symlink() and alias.exists():raise ValueError('프로젝트 소유 입력은 먼저 보존해야 합니다')
     temporary=alias.with_name('.'+alias.name+'.'+uuid4().hex+'.source-link')
     try:
         temporary.symlink_to(os.path.relpath(target.resolve(),alias.parent.resolve()))
