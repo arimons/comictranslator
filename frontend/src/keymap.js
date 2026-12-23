@@ -69,8 +69,6 @@ export const KEYMAP = [
   { id: "guidance.mask.dot", context: "guidance", group: "도구", label: "지우기 보정: 누른 자리에 붓 굵기만큼 점 칠하기", kind: "pointer", keys: [["클릭"]] },
   { id: "guidance.mask.polygon", context: "guidance", group: "도구", label: "지우기 보정: 경계를 따라 찍어 다각형으로 칠하기 (찍는 중에는 클릭마다 꼭짓점, 첫 점을 다시 누르면 닫힘)", kind: "pointer", keys: [["Shift", "클릭"]] },
   { id: "guidance.mask.polygonClose", context: "guidance", group: "도구", label: "지우기 보정: 찍던 다각형 닫기 (Esc는 취소)", kind: "key", when: ["maskPolygon"], keys: [["Enter"]], match: { code: ["Enter", "NumpadEnter"] }, action: "guidance.maskPolygonClose" },
-  { id: "overlay.tool.select", context: "overlay", group: "도구", label: "선택", kind: "key", keys: [["V"]], match: { code: "KeyV" }, action: "tool", arg: "select" },
-  { id: "overlay.tool.hand", context: "overlay", group: "도구", label: "화면 이동", kind: "key", keys: [["H"]], match: { code: "KeyH" }, action: "tool", arg: "hand" },
   { id: "overlay.tool.eraser", context: "overlay", group: "도구", label: "지우개 (켜기/끄기)", kind: "key", keys: [["E"]], match: { code: "KeyE" }, action: "tool", arg: "eraser" },
   { id: "overlay.tool.textbox", context: "overlay", group: "도구", label: "텍스트 박스 추가 (켜기/끄기): 번역문이 없는 자리에 드래그해 박스를 그리고 글 입력", kind: "key", keys: [["T"]], match: { code: "KeyT" }, action: "tool", arg: "textbox" },
 
@@ -110,11 +108,11 @@ export const KEYMAP = [
   // 스타일 (글자 입히기)
   { id: "overlay.style.normal", context: "overlay", group: "스타일", label: "Normal 스타일", kind: "key", when: ["regionSelected"], keys: [["1"]], match: { code: DIGIT_CODES(1) }, action: "overlay.style", arg: "normal" },
   { id: "overlay.style.bold", context: "overlay", group: "스타일", label: "Bold 스타일", kind: "key", when: ["regionSelected"], keys: [["2"]], match: { code: DIGIT_CODES(2) }, action: "overlay.style", arg: "bold" },
-  { id: "overlay.style.impact", context: "overlay", group: "스타일", label: "Impact 스타일", kind: "key", when: ["regionSelected"], keys: [["3"]], match: { code: DIGIT_CODES(3) }, action: "overlay.style", arg: "impact" },
-  { id: "overlay.style.light", context: "overlay", group: "스타일", label: "Light 스타일", kind: "key", when: ["regionSelected"], keys: [["4"]], match: { code: DIGIT_CODES(4) }, action: "overlay.style", arg: "light" },
-  { id: "overlay.style.memory_serif", context: "overlay", group: "스타일", label: "Serif 스타일", kind: "key", when: ["regionSelected"], keys: [["5"]], match: { code: DIGIT_CODES(5) }, action: "overlay.style", arg: "memory_serif" },
-  { id: "overlay.style.serif_bold", context: "overlay", group: "스타일", label: "Serif Bold 스타일", kind: "key", when: ["regionSelected"], keys: [["6"]], match: { code: DIGIT_CODES(6) }, action: "overlay.style", arg: "serif_bold" },
-  { id: "overlay.style.handwritten", context: "overlay", group: "스타일", label: "Handwritten 스타일", kind: "key", when: ["regionSelected"], keys: [["7"]], match: { code: DIGIT_CODES(7) }, action: "overlay.style", arg: "handwritten" },
+  { id: "overlay.style.impact", context: "overlay", group: "스타일", label: "Shout 스타일", kind: "key", when: ["regionSelected"], keys: [["3"]], match: { code: DIGIT_CODES(3) }, action: "overlay.style", arg: "impact" },
+  { id: "overlay.style.gungseo", context: "overlay", group: "스타일", label: "궁서 스타일", kind: "key", when: ["regionSelected"], keys: [["4"]], match: { code: DIGIT_CODES(4) }, action: "overlay.style", arg: "gungseo" },
+  { id: "overlay.style.memory_serif", context: "overlay", group: "스타일", label: "Round 스타일", kind: "key", when: ["regionSelected"], keys: [["5"]], match: { code: DIGIT_CODES(5) }, action: "overlay.style", arg: "memory_serif" },
+  { id: "overlay.style.serif_bold", context: "overlay", group: "스타일", label: "Serif 스타일", kind: "key", when: ["regionSelected"], keys: [["6"]], match: { code: DIGIT_CODES(6) }, action: "overlay.style", arg: "serif_bold" },
+  { id: "overlay.style.handwritten", context: "overlay", group: "스타일", label: "Hand 스타일", kind: "key", when: ["regionSelected"], keys: [["7"]], match: { code: DIGIT_CODES(7) }, action: "overlay.style", arg: "handwritten" },
   { id: "overlay.style.serif_emphasis", context: "overlay", group: "스타일", label: "EFX 스타일", kind: "key", when: ["regionSelected"], keys: [["8"]], match: { code: DIGIT_CODES(8) }, action: "overlay.style", arg: "serif_emphasis" },
   { id: "overlay.style.etc", context: "overlay", group: "스타일", label: "Etc 스타일", kind: "key", when: ["regionSelected"], keys: [["9"]], match: { code: DIGIT_CODES(9) }, action: "overlay.style", arg: "etc" },
   { id: "overlay.fontBigger", context: "overlay", group: "스타일", label: "글자 크기 +3 (Shift는 +1)", kind: "key", when: ["regionSelected"], keys: [["="], ["Shift", "="]], match: { code: ["Equal", "NumpadAdd"], shift: "any" }, allowInNumberInput: true, action: "overlay.fontSize", arg: 1 },
@@ -122,6 +120,10 @@ export const KEYMAP = [
   { id: "overlay.align.left", context: "overlay", group: "스타일", label: "글자 왼쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["L"]], match: { code: "KeyL" }, action: "overlay.align", arg: "left" },
   { id: "overlay.align.center", context: "overlay", group: "스타일", label: "글자 가운데 정렬", kind: "key", when: ["regionSelected"], keys: [["C"]], match: { code: "KeyC" }, action: "overlay.align", arg: "center" },
   { id: "overlay.align.right", context: "overlay", group: "스타일", label: "글자 오른쪽 정렬", kind: "key", when: ["regionSelected"], keys: [["R"]], match: { code: "KeyR" }, action: "overlay.align", arg: "right" },
+  { id: "overlay.style.boldToggle", context: "overlay", group: "스타일", label: "굵게 (Bold) 켜기/끄기", kind: "key", when: ["regionSelected"], keys: [["B"]], match: { code: "KeyB" }, action: "overlay.boldToggle" },
+  { id: "overlay.style.italicToggle", context: "overlay", group: "스타일", label: "기울임 (Italic) 켜기/끄기", kind: "key", when: ["regionSelected"], keys: [["I"]], match: { code: "KeyI" }, action: "overlay.italicToggle" },
+  { id: "overlay.writing.horizontal", context: "overlay", group: "스타일", label: "가로쓰기", kind: "key", when: ["regionSelected"], keys: [["H"]], match: { code: "KeyH" }, action: "overlay.writingMode", arg: "horizontal" },
+  { id: "overlay.writing.vertical", context: "overlay", group: "스타일", label: "세로쓰기", kind: "key", when: ["regionSelected"], keys: [["V"]], match: { code: "KeyV" }, action: "overlay.writingMode", arg: "vertical" },
   { id: "overlay.orientation", context: "overlay", group: "스타일", label: "쓰기 방향 전환: 가로 ↔ 세로", kind: "key", when: ["regionSelected"], keys: [["O"]], match: { code: "KeyO" }, action: "overlay.orientation" },
 
   // 적용

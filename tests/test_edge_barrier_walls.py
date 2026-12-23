@@ -114,3 +114,61 @@ def test_manual_split_on_polygon_only_region_stays_inside_polygon():
     for child in out:
         assert not np.any((child["mask"] > 0) & (ellipse == 0))
         assert child["polygon"] != polygon
+
+
+def test_closed_radial_bubble_passes_mid_round_edge_reject():
+    import cv2
+    from pipeline.bubble_detector import _edge_rescue_reject_reason
+
+    gray = np.full((240, 200), 255, dtype=np.uint8)
+    cv2.ellipse(gray, (100, 120), (50, 75), 0, 0, 360, 0, 10)
+    mask = np.zeros((240, 200), dtype=np.uint8)
+    cv2.ellipse(mask, (100, 120), (45, 70), 0, 0, 360, 255, -1)
+    black = (gray < 128).astype(np.uint8) * 255
+    base_rescue = {
+        "success": True,
+        "guard_mode": "none",
+        "rescue_rect": [55, 50, 90, 140],
+        "mask": mask,
+        "score": {
+            "mask_page_ratio": 0.006,
+            "rect_anchor_ratio": 2.2,
+            "shape_score": 1.0,
+            "roundness": 0.56,
+            "anchor_coverage": 0.98,
+        },
+    }
+
+    # 전형적 방사형 (raw_solid=0.89, raw_round=0.18 및 raw_solid=0.92, raw_round=0.16)은 통과
+    for raw_solid, raw_round in ((0.89, 0.18), (0.92, 0.16)):
+        region = {
+            "quality_flags": [
+                f"raw_solid={raw_solid}, raw_round={raw_round}, shape=0.55, border=N",
+                "boundary=sides=4,t=0.90,b=0.86,l=0.79,r=0.85",
+            ],
+        }
+        assert _edge_rescue_reject_reason(gray, lambda: black, region, base_rescue) is None
+
+    # guard_mode=all 이면 기존대로 기각
+    region_strong = {
+        "quality_flags": [
+            "raw_solid=0.89, raw_round=0.18, shape=0.55, border=N",
+            "boundary=sides=4,t=0.60,b=0.60,l=0.60,r=0.60",
+        ],
+    }
+    assert (
+        _edge_rescue_reject_reason(gray, lambda: black, region_strong, {**base_rescue, "guard_mode": "all"})
+        == "edge_reject_simple_mid_round_unboxed_like"
+    )
+
+    # 원본 4면 경계 최소값이 0.33 미만이면 기존대로 기각
+    region_weak = {
+        "quality_flags": [
+            "raw_solid=0.89, raw_round=0.18, shape=0.55, border=N",
+            "boundary=sides=4,t=0.60,b=0.20,l=0.60,r=0.60",
+        ],
+    }
+    assert (
+        _edge_rescue_reject_reason(gray, lambda: black, region_weak, base_rescue)
+        == "edge_reject_simple_mid_round_unboxed_like"
+    )

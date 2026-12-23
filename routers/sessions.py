@@ -106,6 +106,7 @@ def build_router(app_module) -> APIRouter:
     @router.get("/api/session/{session_id}")
     def read_session(session_id: str) -> dict[str, Any]:
         # 목록용 요약만 돌려준다. 페이지 상세(regions, integrated 등)는 /page/{image_id}로 받는다.
+        from pipeline.font_sets import effective_font_set
         from pipeline.source_font_size import effective_font_scale_preset
 
         data = app_module.load_session(session_id)
@@ -116,6 +117,7 @@ def build_router(app_module) -> APIRouter:
             "images": images,
             "hydration_pending": app_module.load_hydration_pending(session_id),
             "font_scale_preset": effective_font_scale_preset(data),
+            "font_set": effective_font_set(data),
             "last_image_id": app_module.load_last_page(session_id).get("image_id"),
         }
 
@@ -137,7 +139,11 @@ def build_router(app_module) -> APIRouter:
 
     @router.post("/api/session/overlay-font-scale")
     def update_session_font_scale(req: app_module.SessionFontScaleRequest) -> StreamingResponse:
-        # 프리셋을 먼저 저장하고(잘못된 값이면 여기서 400), 이미 그린 페이지를 다시 그리며 진행을 줄 단위로 보낸다.
+        # 프리셋·폰트 세트를 먼저 저장하고(잘못된 값이면 여기서 400), 이미 그린 페이지를 다시 그리며 진행을 줄 단위로 보낸다.
+        return StreamingResponse(app_module.stream_overlay_font_scale(req), media_type="application/x-ndjson")
+
+    @router.post("/api/session/overlay-font-set")
+    def update_session_font_set(req: app_module.SessionFontScaleRequest) -> StreamingResponse:
         return StreamingResponse(app_module.stream_overlay_font_scale(req), media_type="application/x-ndjson")
 
     @router.post("/api/session/ocr-model")

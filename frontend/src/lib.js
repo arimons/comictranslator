@@ -10,6 +10,14 @@ export const FONT_SCALE_PRESETS = [
 ];
 export const DEFAULT_FONT_SCALE_PRESET = "commercial";
 
+// 프로젝트 폰트 세트 프리셋. 서버 pipeline/font_sets.py의 FONT_SETS와 같은 id를 쓴다.
+export const FONT_SET_PRESETS = [
+  { id: "editorial_light", label: "정발 얇은 톤 (기본)", note: "에스코어 3 Light → 4 Regular → 5 Medium · 공식 정발 만화 굵기" },
+  { id: "editorial_regular", label: "진한 고딕 톤", note: "에스코어 4 Regular → 5 Medium → 6 Bold · 액션·굵은 대사 톤" },
+  { id: "legacy_freesentation", label: "기존 Freesentation", note: "Freesentation 5 Medium → 7 Bold → Pretendard Black · 이전 기본 세트" },
+];
+export const DEFAULT_FONT_SET = "editorial_light";
+
 export const TOOL_LABELS = [
   ["select", "선택"],
   ["hand", "화면 이동"],
@@ -62,16 +70,16 @@ export const WORKFLOW_TABS = [
 export const FONT_STYLES = [
   ["normal", "N", "Normal", "가"],
   ["bold", "B", "Bold", "가"],
-  ["impact", "I", "Impact", "가"],
-  ["light", "L", "Light", "가"],
-  ["memory_serif", "R", "Serif", "가"],
-  ["serif_bold", "SB", "Serif Bold", "가"],
-  ["handwritten", "H", "Handwritten", "가"],
+  ["impact", "S", "Shout", "가"],
+  ["gungseo", "G", "궁서", "가"],
+  ["memory_serif", "R", "Round", "가"],
+  ["serif_bold", "M", "Serif", "가"],
+  ["handwritten", "H", "Hand", "가"],
   ["serif_emphasis", "E", "EFX", "가"],
   ["etc", "T", "Etc", "가"],
 ];
 export const FONT_STYLE_IDS = FONT_STYLES.map(([id]) => id);
-export const ETC_DEFAULT_FONT_NAME = "NanumBarunpenB";
+export const ETC_DEFAULT_FONT_NAME = "Cafe24Dongdong";
 
 export function api(path, options = {}) {
   const headers = options.body instanceof FormData ? {} : { "Content-Type": "application/json" };

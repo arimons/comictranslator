@@ -1,8 +1,7 @@
 import { KEYMAP_GROUPS, formatCombo, helpEntriesFor } from "./keymap.js";
 
 const TAB_TITLES = {
-  guidance: "말풍선 분석",
-  ocr: "글자인식/번역",
+  guidance: "영역 분석",
   overlay: "글자 입히기",
   export: "내보내기",
 };

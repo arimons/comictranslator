@@ -313,13 +313,16 @@ def _build_manual_eraser_rgba(
 def _render_text_layer_rgba(*args, **kwargs) -> tuple[np.ndarray | None, dict[str, Any], np.ndarray]:
     """PNG 렌더(apply_text_overlay)와 같은 해상도 배율·잠금 아래에서 텍스트 레이어를 그린다."""
     base_cleaned_bgr = args[0] if args else kwargs["base_cleaned_bgr"]
+    font_set = kwargs.pop("font_set", None)
     with rto._RENDER_LOCK:
         try:
             rto.set_page_scale(base_cleaned_bgr.shape[0])
+            rto.set_active_font_set(font_set)
             return _render_text_layer_rgba_unlocked(*args, **kwargs)
         finally:
             rto.set_page_scale(None)
             rto.set_stroke_tracking(0)
+            rto.set_active_font_set(None)
 
 
 def _render_text_layer_rgba_unlocked(
@@ -423,6 +426,7 @@ def _render_text_layer_rgba_unlocked(
         rotation_deg = rto.overlay_override_rotation_deg(override)
         font_weight = rto.overlay_override_font_weight(override)
         text_align = rto.overlay_override_text_align(override)
+        _, faux_bold = rto.resolve_overlay_font(override, font_path, cluster)
         text_pil, _layout = rto.draw_text_block_pil(
             text_pil,
             text,
@@ -437,6 +441,10 @@ def _render_text_layer_rgba_unlocked(
             font_weight=font_weight,
             text_align=text_align,
             draw_record=draw_records.setdefault(id(cluster), {}),
+            text_tremble=rto.overlay_override_text_tremble(override),
+            char_size_jitter=rto.overlay_override_char_size_jitter(override),
+            faux_bold=faux_bold,
+            font_italic=rto.overlay_override_font_italic(override),
         )
         drawn.append(item)
     rto.set_stroke_tracking(0)
@@ -464,6 +472,7 @@ def build_page_psd(
     font_path: str | Path | None = None,
     source_font_scale: float | None = rto.SOURCE_FONT_SCALE,
     body_font_pt: int | None = None,
+    font_set: str | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """페이지 1장의 비파괴 멀티레이어 PSD를 생성하고 (psd_path, layout_summary)를 반환한다.
 
@@ -548,6 +557,7 @@ def build_page_psd(
             source_font_scale=source_font_scale,
             body_font_pt=body_font_pt,
             original_bgr=orig_bgr,
+            font_set=font_set,
         )
         restored = np.any(restored_bgr != base_for_text, axis=2)
         if restored.any():

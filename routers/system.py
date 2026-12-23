@@ -63,18 +63,39 @@ def build_router(app_module) -> APIRouter:
                 "image_models": {"openai": app_module.IMAGE_MODEL, "gemini": GEMINI_IMAGE_MODEL, "translate": TRANSLATE_IMAGE_MODEL}}
 
     @router.get("/api/fonts")
-    def list_fonts() -> dict[str, Any]:
+    def list_fonts(font_set: str | None = None) -> dict[str, Any]:
         fonts_dir = app_module.ROOT / "Fonts"
         fonts = sorted([*fonts_dir.glob("*.ttf"), *fonts_dir.glob("*.otf")]) if fonts_dir.exists() else []
-        # 편집기가 렌더와 같은 글꼴로 제자리 편집하도록 스타일별 실제 폰트 파일 이름도 알려 준다(/fonts/<이름>).
-        from pipeline.render_text_overlay import font_path_for_style
+        # 편집기가 렌더와 같은 글꼴·시각 크기로 제자리 편집하도록 스타일별 폰트 파일 이름과 시각 크기 배율도 함께 돌려준다.
+        from pipeline.font_sets import (
+            DEFAULT_FONT_SET,
+            TRUE_BOLD_NEXT_BY_FILENAME,
+            font_path_for_set_style,
+            font_set_bold_style_filenames,
+            font_set_style_filenames,
+            list_font_set_metadata,
+            normalize_font_set_id,
+            visual_scale_for_font,
+        )
 
-        default_path = Path(app_module.DEFAULT_FONT)
-        style_ids = ("normal", "bold", "impact", "light", "memory_serif", "serif_bold", "handwritten", "serif_emphasis")
+        active_set = normalize_font_set_id(font_set)
+        scales = {path.name: visual_scale_for_font(path) for path in fonts}
+        existing_names = set(scales)
+        bold_next = {
+            src: dst
+            for src, dst in TRUE_BOLD_NEXT_BY_FILENAME.items()
+            if src in existing_names and dst in existing_names
+        }
         return {
-            "default": app_module.DEFAULT_FONT,
-            "fonts": [{"name": path.stem, "path": str(path)} for path in fonts],
-            "styles": {style: font_path_for_style(style, default_path).name for style in style_ids},
+            "default": str(font_path_for_set_style(active_set, "normal")),
+            "default_font_set": DEFAULT_FONT_SET,
+            "font_set": active_set,
+            "font_sets": list_font_set_metadata(),
+            "fonts": [{"name": path.stem, "path": str(path), "scale": scales[path.name]} for path in fonts],
+            "styles": font_set_style_filenames(active_set),
+            "bold_styles": font_set_bold_style_filenames(active_set),
+            "bold_next": bold_next,
+            "scales": scales,
         }
 
     @router.get("/manual")

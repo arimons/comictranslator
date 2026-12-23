@@ -17,7 +17,7 @@ export function subscribeDialog(listener) {
 }
 
 function open(options) {
-  if (current) current.resolve(current.kind === "text" ? null : false);
+  if (current) current.resolve(current.kind === "text" || current.kind === "choice" ? null : false);
   return new Promise((resolve) => {
     publish({ ...options, resolve: (value) => { publish(null); resolve(value); } });
   });
@@ -27,6 +27,12 @@ function open(options) {
 // options: { title, message, confirmLabel, cancelLabel, danger }
 export function askConfirm(options) {
   return open({ kind: "confirm", ...options });
+}
+
+// 여러 선택지 중 하나를 고른다. 고른 항목의 value를 돌려주고, 취소·Esc·바깥 클릭이면 null.
+// options: { title, message, choices: [{ value, label, primary?, danger?, cancel? }] }
+export function askChoice(options) {
+  return open({ kind: "choice", ...options });
 }
 
 // 입력값(문자열)을 돌려주고, 취소하면 null.

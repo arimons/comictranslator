@@ -82,7 +82,32 @@ const STYLE_PRESETS = [
 ];
 // 직전에 쓴 글꼴·색·외곽선 조합을 기억해 다른 박스에 한 번에 붙인다. 브라우저에 저장하며 프로젝트와 무관하다.
 const LAST_STYLE_KEY = "overlay-last-style";
-const LAST_STYLE_KEYS = ["font_style", "font_path", "custom_font_path", "font_weight", "font_color", "stroke_color", "stroke_width"];
+const LAST_STYLE_KEYS = ["font_style", "font_path", "custom_font_path", "font_weight", "font_bold", "font_italic", "font_color", "stroke_color", "stroke_width", "text_tremble", "char_size_jitter"];
+
+const TREMBLE_STEPS = [
+  { value: 0, label: "떨림" },
+  { value: 0.35, label: "떨림 · 약" },
+  { value: 0.55, label: "떨림 · 중" },
+  { value: 0.9, label: "떨림 · 강" },
+];
+const JITTER_STEPS = [
+  { value: 0, label: "크기변주" },
+  { value: 0.12, label: "크기변주 · 약" },
+  { value: 0.22, label: "크기변주 · 강" },
+];
+
+function nextEffectStep(steps, currentValue) {
+  const num = Number(currentValue || 0);
+  const idx = steps.findIndex((step) => Math.abs(step.value - num) < 0.03);
+  return steps[(idx >= 0 ? idx + 1 : 1) % steps.length];
+}
+
+function currentEffectLabel(steps, currentValue) {
+  const num = Number(currentValue || 0);
+  if (num <= 0.01) return steps[0].label;
+  const hit = steps.find((step) => Math.abs(step.value - num) < 0.03);
+  return hit ? hit.label : `${steps[0].label} · ${num}`;
+}
 
 function readLastStyle() {
   try {
@@ -111,9 +136,27 @@ function describeLastStyle(style) {
 const editorFontFaces = new Map();
 const editorFontListeners = new Set();
 let editorStyleFonts = null;
+let editorFontSetsMap = null;
+let editorFontScales = null;
+let editorBoldNext = null;
+
+function editorFontFilename(fontPath) {
+  return String(fontPath || "").replace(/\\/g, "/").split("/").pop() || "";
+}
+
+function editorStyleFontsForSet(fontSet) {
+  if (fontSet && editorFontSetsMap?.[fontSet]) return editorFontSetsMap[fontSet];
+  return editorStyleFonts || {};
+}
+
+function editorFontVisualScale(fontPath) {
+  const name = editorFontFilename(fontPath);
+  const scale = name ? Number(editorFontScales?.[name]) : NaN;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
 
 function editorFontFamily(fontPath) {
-  const name = String(fontPath || "").replace(/\\/g, "/").split("/").pop();
+  const name = editorFontFilename(fontPath);
   if (!name || typeof FontFace === "undefined") return null;
   let entry = editorFontFaces.get(name);
   if (!entry) {
@@ -132,8 +175,18 @@ function editorFontFamily(fontPath) {
 function loadEditorStyleFonts() {
   if (editorStyleFonts) return;
   editorStyleFonts = {};
+  editorFontSetsMap = {};
+  editorFontScales = {};
+  editorBoldNext = {};
   fetch("/api/fonts").then((res) => res.json()).then((data) => {
     editorStyleFonts = data?.styles || {};
+    editorFontScales = data?.scales || {};
+    editorBoldNext = data?.bold_next || {};
+    const setsMap = {};
+    for (const item of (data?.font_sets || [])) {
+      if (item?.id && item?.styles) setsMap[item.id] = item.styles;
+    }
+    editorFontSetsMap = setsMap;
     editorFontListeners.forEach((fn) => fn());
   }).catch(() => {});
 }
@@ -172,7 +225,9 @@ const EDITOR_COMMIT_DELAY_MS = 120;
 // 편집 중에도 캔버스를 다시 그릴 필요가 없는 영역 값(글·글자 스타일). 이것만 바뀌면 Konva 재구성을 건너뛴다.
 const EDITOR_TEXT_STYLE_KEYS = new Set([
   "text_override", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
+  "font_bold", "font_italic",
   "font_color", "stroke_color", "stroke_width", "text_align", "force_horizontal", "force_vertical",
+  "text_tremble", "char_size_jitter",
 ]);
 
 function onlyEditorTextStyleChanged(prev, next, rid) {
@@ -224,7 +279,7 @@ const TOOLBAR_HEIGHT_GUESS = 300;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light" }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -331,6 +386,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const suppressStagePointerUntilRef = useRef(0);
   const setStatusRef = useRef(setStatus);
   setStatusRef.current = setStatus;
+  const [zoomHud, setZoomHud] = useState({ percent: 100, isFit: true, ready: false });
   const vpRef = useRef(null);
   if (!vpRef.current) {
     vpRef.current = createViewport({
@@ -843,12 +899,28 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const s = t.scale || 1;
     const draw = snapshot?.draw || null;
     const rendered = snapshot?.renderedOverride || {};
-    const styleFonts = editorStyleFonts || {};
+    const styleFonts = editorStyleFontsForSet(fontSet);
+    const isBold = override.font_bold === true;
+    const isItalic = override.font_italic === true;
     let fontPath = snapshot?.fontPath;
     const customFont = override.custom_font_path || override.font_path;
-    if (customFont && customFont !== (rendered.custom_font_path || rendered.font_path)) fontPath = customFont;
-    else if (override.font_style && override.font_style !== rendered.font_style && styleFonts[override.font_style]) fontPath = styleFonts[override.font_style];
+    const styleChanged = Boolean(override.font_style && override.font_style !== rendered.font_style && styleFonts[override.font_style]);
+    const customChanged = Boolean(customFont && customFont !== (rendered.custom_font_path || rendered.font_path));
+    if (customChanged) fontPath = customFont;
+    else if (styleChanged) fontPath = styleFonts[override.font_style];
+    else if (!isBold && rendered.font_bold === true) {
+      if (customFont) fontPath = customFont;
+      else if (override.font_style && styleFonts[override.font_style]) fontPath = styleFonts[override.font_style];
+    }
+    let fauxCssBold = false;
+    if (isBold) {
+      const needsResolveBold = customChanged || styleChanged || rendered.font_bold !== true;
+      const boldTarget = editorBoldNext?.[editorFontFilename(fontPath)];
+      if (needsResolveBold && boldTarget) fontPath = boldTarget;
+      else if (!boldTarget) fauxCssBold = true;
+    }
     const family = editorFontFamily(fontPath);
+    const visualScale = editorFontVisualScale(fontPath);
     const renderedSize = Number(snapshot?.fontSize) || 0;
     const fontImg = Number(override.font_size) || renderedSize || fallbackFontImg || 24;
     const sizeRatio = fontImg / (Number(draw?.font_size) || fontImg);
@@ -874,7 +946,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const n = Math.max(1, lines.length);
     const inner = snapshot?.inner || innerFallback || [0, 0, 100, 100];
 
-    const fontPx = fontImg * s;
+    const fontPx = fontImg * visualScale * s;
     const lhPx = lineImg * s;
     const trackPx = trackingImg * s;
     const strokePx = strokeImg * s;
@@ -923,8 +995,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           fontFamily: familyCss,
           fontSize: fontPx,
           lineHeight: `${pitchPx}px`,
-          fontWeight: weight || "normal",
+          fontWeight: weight || (fauxCssBold ? 700 : "normal"),
           fontVariationSettings: weight ? `"wght" ${weight}` : undefined,
+          transform: isItalic ? "skewX(-11deg)" : undefined,
           letterSpacing: `${Math.max(0, stepPx - fontPx)}px`,
           whiteSpace: "pre",
           overflow: "hidden",
@@ -1007,8 +1080,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         fontFamily: familyCss,
         fontSize: fontPx,
         lineHeight: `${lhPx}px`,
-        fontWeight: weight || "normal",
+        fontWeight: weight || (fauxCssBold ? 700 : "normal"),
         fontVariationSettings: weight ? `"wght" ${weight}` : undefined,
+        transform: isItalic ? "skewX(-11deg)" : undefined,
         letterSpacing: trackPx ? `${trackPx}px` : undefined,
         textAlign: align,
         whiteSpace: "pre",
@@ -1299,6 +1373,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
     const view = vpRef.current.ensure(width, height, img);
     transformRef.current = { scale: view.scale, x: view.x, y: view.y };
+    const percent = Math.round(view.scale * 100);
+    const isFit = view.mode === "fit";
+    setZoomHud((cur) => (cur.ready && cur.percent === percent && cur.isFit === isFit ? cur : { percent, isFit, ready: true }));
     setViewTick((tick) => tick + 1);
     const peekMode = peekRef.current;
     const base = peekMode === "original" && originalImgRef.current ? originalImgRef.current : img;
@@ -1959,6 +2036,16 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         </button>
       </div>}
       <div id="overlayStageHost" ref={hostRef} />
+      {zoomHud.ready ? (
+        <div className="canvas-zoom-hud overlay-zoom-hud" role="group" aria-label="캔버스 배율 조작">
+          <button type="button" onClick={() => vpRef.current?.zoomBy(1 / 1.25)} title="축소 (⌘-)">−</button>
+          <button type="button" className="zoom-readout" onClick={() => (zoomHud.isFit ? vpRef.current?.zoom100() : vpRef.current?.fit())} title={zoomHud.isFit ? "100% 실제 크기로 보기 (Shift+0)" : "화면 맞춤 (Shift+1 / ⌘0)"}>
+            {zoomHud.percent}%
+          </button>
+          <button type="button" onClick={() => vpRef.current?.zoomBy(1.25)} title="확대 (⌘+)">+</button>
+          {!zoomHud.isFit ? <button type="button" className="zoom-fit-btn" onClick={() => vpRef.current?.fit()} title="화면 맞춤 (Shift+1 / ⌘0)">맞춤</button> : null}
+        </div>
+      ) : null}
       {originalUrl ? (
         <div className="overlay-peek-hold" role="group" aria-label="누르는 동안 보기">
           {[["clean", "경계선 숨기기 (\\)", "누르고 있는 동안 경계선·번호표·조절 점을 숨기고 완성된 모습만 봅니다 (\\ 키)"], ["original", "원본 보기 (⇧\\)", "누르고 있는 동안 같은 자리에 원본 이미지를 봅니다 (Shift+\\ 키)"]]
@@ -2017,8 +2104,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const box = toStageRect(boxRect);
         const indexed = region.indexed_sheet_rect;
         const sheetRect = region.sheet_rect;
-        // 원래 영역 크기(박스 항목의 bubble_rect는 글자 박스로 덮여 있어 원래 값은 region_outline_rect에 있다)
-        const outline = region.region_outline_rect || region.unboxed_rect || null;
+        // 원래 영역 크기(박스 항목의 bubble_rect는 글자 박스로 덮여 있어 원래 값은 region_outline_rect에 있다).
+        // 통합 OCR 타일·지우기 보정으로 crop 범위가 넓어진 경우 ocr_crop_rect가 시트 조각의 실제 원본 크기다.
+        const outline = region.ocr_crop_rect || region.region_outline_rect || region.unboxed_rect || null;
         let srcUrl;
         let src;
         let fullW;
@@ -2110,7 +2198,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           if (!last) return;
           const value = {};
           if (last.font_style) Object.assign(value, { font_style: last.font_style, font_path: last.font_path || "", custom_font_path: last.custom_font_path || "", font_weight: last.font_weight || "" });
-          for (const name of ["font_color", "stroke_color", "stroke_width"]) if (last[name] !== undefined && last[name] !== "") value[name] = last[name];
+          if (last.font_bold !== undefined) value.font_bold = last.font_bold === true;
+          if (last.font_italic !== undefined) value.font_italic = last.font_italic === true;
+          for (const name of ["font_color", "stroke_color", "stroke_width", "text_tremble", "char_size_jitter"]) if (last[name] !== undefined && last[name] !== "") value[name] = last[name];
           if (value.stroke_width != null) value.stroke_width = strokePtToPx(value.stroke_width, image);
           if (Object.keys(value).length) patch(value);
         };
@@ -2178,14 +2268,19 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="정렬">
-                  {[["left", "왼쪽 정렬"], ["center", "가운데 정렬"], ["right", "오른쪽 정렬"]].map(([id, label]) => (
+                  {[["left", "왼쪽 정렬 (L)"], ["center", "가운데 정렬 (C)"], ["right", "오른쪽 정렬 (R)"]].map(([id, label]) => (
                     <button key={id} type="button" className={`icon ${align === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patch({ text_align: id })}><AlignIcon kind={id} /></button>
                   ))}
                 </span>
                 <span className="inplace-sep" />
+                <span className="inplace-group" role="group" aria-label="굵게·기울임">
+                  <button type="button" className={`icon ${override.font_bold === true ? "active" : ""}`} title="굵게 (B)" aria-label="굵게 (B)" aria-pressed={override.font_bold === true} onClick={() => patch({ font_bold: override.font_bold !== true })}><strong style={{ fontWeight: 800 }}>B</strong></button>
+                  <button type="button" className={`icon ${override.font_italic === true ? "active" : ""}`} title="기울임 (I)" aria-label="기울임 (I)" aria-pressed={override.font_italic === true} onClick={() => patch({ font_italic: override.font_italic !== true })}><em style={{ fontStyle: "italic", fontFamily: "Georgia, serif" }}>I</em></button>
+                </span>
+                <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="쓰기 방향">
-                  <button type="button" className={choice === "horizontal" ? "active" : ""} title="가로쓰기" onClick={() => patch({ force_horizontal: true, force_vertical: false })}><WritingIcon />가로쓰기</button>
-                  <button type="button" className={choice === "vertical" ? "active" : ""} title="세로쓰기" onClick={() => patch({ force_vertical: true, force_horizontal: false })}><WritingIcon vertical />세로쓰기</button>
+                  <button type="button" className={choice === "horizontal" ? "active" : ""} title="가로쓰기 (H)" onClick={() => patch({ force_horizontal: true, force_vertical: false })}><WritingIcon />가로쓰기</button>
+                  <button type="button" className={choice === "vertical" ? "active" : ""} title="세로쓰기 (V)" onClick={() => patch({ force_vertical: true, force_horizontal: false })}><WritingIcon vertical />세로쓰기</button>
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group inplace-popover-anchor">
@@ -2230,10 +2325,23 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                   );
                 })}
                 <button type="button" className="preset-chip" disabled={!lastStyle} title={describeLastStyle(lastStyle)} onClick={applyLastStyle}>직전 스타일</button>
+                <button
+                  type="button"
+                  className={`preset-chip ${Number(override.text_tremble || 0) > 0.01 ? "active" : ""}`}
+                  title="선택한 박스의 글자 윤곽에 미세 떨림 효과를 줍니다 (끔 → 약 → 중 → 강)"
+                  onClick={() => patch({ text_tremble: nextEffectStep(TREMBLE_STEPS, override.text_tremble).value })}
+                >{currentEffectLabel(TREMBLE_STEPS, override.text_tremble)}</button>
+                <button
+                  type="button"
+                  className={`preset-chip ${Number(override.char_size_jitter || 0) > 0.01 ? "active" : ""}`}
+                  title="선택한 박스의 글자 크기를 글자마다 살짝 다르게 변주합니다 (끔 → 약 → 강)"
+                  onClick={() => patch({ char_size_jitter: nextEffectStep(JITTER_STEPS, override.char_size_jitter).value })}
+                >{currentEffectLabel(JITTER_STEPS, override.char_size_jitter)}</button>
               </div>
               <div className="inplace-row styles" role="group" aria-label="글꼴 스타일">
                 {FONT_STYLES.filter(([id]) => id !== "etc").map(([id, _short, label]) => {
-                  const family = editorFontFamily(editorStyleFonts?.[id]);
+                  const activeStyleFonts = editorStyleFontsForSet(fontSet);
+                  const family = editorFontFamily(activeStyleFonts?.[id]);
                   return (
                     <button key={id} type="button" className={`style-sample ${style === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patch({ font_style: id, font_path: "", custom_font_path: "", font_weight: "" })}>
                       <span style={family ? { fontFamily: `"${family}", sans-serif` } : undefined}>가</span>

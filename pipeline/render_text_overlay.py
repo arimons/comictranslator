@@ -23,6 +23,15 @@ try:
     from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
     from pipeline.background_restore import apply_restore_patches
     from pipeline.bubble_text_filters import is_symbol_only_text
+    from pipeline.font_sets import (
+        DEFAULT_FONT_SET,
+        font_path_for_set_style,
+        is_builtin_set_normal_font,
+        normalize_font_set_id,
+        scaled_truetype_size,
+        true_bold_variant_for_path,
+        visual_scale_for_font,
+    )
     from pipeline.region_types import TEXT_BASED, region_processing_basis
     from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from pipeline.region_refs import (
@@ -41,6 +50,15 @@ except ImportError:
     from ai_erase_region import collect_ai_erase_allowed_rects
     from background_restore import apply_restore_patches
     from bubble_text_filters import is_symbol_only_text
+    from font_sets import (
+        DEFAULT_FONT_SET,
+        font_path_for_set_style,
+        is_builtin_set_normal_font,
+        normalize_font_set_id,
+        scaled_truetype_size,
+        true_bold_variant_for_path,
+        visual_scale_for_font,
+    )
     from region_types import TEXT_BASED, region_processing_basis
     from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from region_refs import (
@@ -61,10 +79,7 @@ except ImportError:
 RENDER_VANISHED_GROUP_CLUSTERS = False
 
 
-# 기본 폰트 (normal dialogue)
-FONT_PATH = Path("Fonts/Freesentation-5Medium.ttf")
-
-# 고른 글꼴에 없는 글자(♪ ♡ 💢 등)를 그릴 대체 글꼴. 앞에서부터 그 글자가 있는 글꼴을 쓴다.
+# 기본 폰트 (normal dialogue): 에스코어 드림 4 Regular 장평 90% 압축본
 _FONTS_DIR = Path(__file__).resolve().parent.parent / "Fonts"
 GLYPH_FALLBACK_FONT_PATHS = (
     _FONTS_DIR / "Pretendard-Medium.otf",
@@ -82,18 +97,36 @@ def _first_existing_font(*paths: str) -> Path:
     return Path(paths[0])
 
 
-_FONT_NORMAL_DIALOGUE  = Path("Fonts/Freesentation-5Medium.ttf")
-_FONT_LIGHT            = Path("Fonts/Freesentation-3Light.ttf")
-_FONT_SEMIBOLD         = Path("Fonts/Freesentation-6SemiBold.ttf")
-_FONT_BOLD             = Path("Fonts/Freesentation-7Bold.ttf")
-_FONT_IMPACT           = Path("Fonts/Pretendard-Black.otf")
-_FONT_SERIF_EMPHASIS   = _first_existing_font("Fonts/a트랙터.ttf", "Fonts/a트랙터.ttf")
-# Serif(회상·서술) 계열: 일본 만화의 명조 서술체를 한글 명조로 옮기면 그림체와 어긋나 2026-12-04부터 나눔스퀘어라운드로 맞춘다.
-# 예전 명조 파일은 없을 때의 대체 후보로만 남긴다.
-# Serif 계열은 나눔스퀘어라운드를 가로 90%로 줄인 장체(scripts/make_condensed_font.py, 2026-12-06 사용자 요청: 글자가 뚱뚱해 보임)
-_FONT_MEMORY_SERIF     = _first_existing_font("Fonts/SqRoundCondR.ttf", "Fonts/NanumSquareRoundR.ttf", "Fonts/SourceHanSerifK-Medium.otf", "Fonts/RIDIBatang.otf")
-_FONT_MEMORY_SERIF_BOLD = _first_existing_font("Fonts/SqRoundCondB.ttf", "Fonts/NanumSquareRoundB.ttf", "Fonts/SourceHanSerifK-Bold.otf", "Fonts/RIDIBatang.otf")
-_FONT_HANDWRITTEN      = Path("Fonts/NanumGiBbeumBarkEum.ttf")
+FONT_PATH = font_path_for_set_style(DEFAULT_FONT_SET, "normal")
+_FONT_NORMAL_DIALOGUE  = font_path_for_set_style(DEFAULT_FONT_SET, "normal")
+_FONT_LIGHT            = font_path_for_set_style(DEFAULT_FONT_SET, "light")
+_FONT_SEMIBOLD         = font_path_for_set_style(DEFAULT_FONT_SET, "semibold")
+_FONT_BOLD             = font_path_for_set_style(DEFAULT_FONT_SET, "bold")
+_FONT_IMPACT           = font_path_for_set_style(DEFAULT_FONT_SET, "impact")
+_FONT_GUNGSEO          = font_path_for_set_style(DEFAULT_FONT_SET, "gungseo")
+_FONT_SERIF_EMPHASIS   = font_path_for_set_style(DEFAULT_FONT_SET, "serif_emphasis")
+_FONT_MEMORY_SERIF     = font_path_for_set_style(DEFAULT_FONT_SET, "memory_serif")
+_FONT_MEMORY_SERIF_BOLD = font_path_for_set_style(DEFAULT_FONT_SET, "serif_bold")
+_FONT_HANDWRITTEN      = font_path_for_set_style(DEFAULT_FONT_SET, "handwritten")
+# 활성 프로젝트 폰트 세트. apply_text_overlay가 _RENDER_LOCK 안에서 설정하고 종료 시 기본값으로 되돌린다.
+_ACTIVE_FONT_SET: str = DEFAULT_FONT_SET
+
+
+def set_active_font_set(font_set: str | None) -> str:
+    """현재 렌더에 사용할 폰트 세트를 지정한다."""
+    global _ACTIVE_FONT_SET
+    _ACTIVE_FONT_SET = normalize_font_set_id(font_set)
+    return _ACTIVE_FONT_SET
+
+
+def active_font_set() -> str:
+    return _ACTIVE_FONT_SET
+
+
+# 나눔 기쁨밝음은 기본 획이 얇아 4배 슈퍼샘플링에서 +0.35px 미세 볼드 보정을 적용한다(2026-12-21 사용자 선택).
+_AUTO_SOFT_BOLD_PX_BY_STEM: dict[str, float] = {
+    "NanumGiBbeumBarkEum": 0.35,
+}
 
 MIN_FIT_FONT_SIZE = 16
 VERTICAL_ELLIPSIS = "⋮"
@@ -103,6 +136,15 @@ VERTICAL_DOT_CHARS = frozenset({".", "･", "・"})
 VERTICAL_ROTATED_GLYPHS = frozenset({"~", "～", "〜", "—", "―", "–", "‒", "-", "－", "ー", "ｰ", "─", "━"})
 
 _FONT_TRACKING: dict[str, int] = {
+    "SCoreDreamCond-2ExtraLight": 0,
+    "SCoreDreamCond-3Light":   0,
+    "SCoreDreamCond-4Regular": 0,
+    "SCoreDreamCond-5Medium":  0,
+    "SCoreDreamCond-6Bold":    0,
+    "SourceHanSerifKCond-SemiBold": 0,
+    "SourceHanSerifKCond-Bold": 0,
+    "ChosunGs":                0,
+    "Cafe24Dongdong":          0,
     "Freesentation-5Medium": 0,
     "Freesentation-6SemiBold": 0,
     "Freesentation-7Bold": 0,
@@ -598,6 +640,42 @@ def overlay_override_rotation_deg(override: dict | None) -> float:
     return max(-45.0, min(45.0, value))
 
 
+def overlay_override_text_tremble(override: dict | None) -> float:
+    """overlay override의 글자 떨림 강도(px, 1920 기준)를 0~1.5로 정규화한다."""
+    try:
+        value = float((override or {}).get("text_tremble", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value) or value <= 0.0:
+        return 0.0
+    return max(0.0, min(1.5, value))
+
+
+def overlay_override_char_size_jitter(override: dict | None) -> float:
+    """overlay override의 글자 크기 변주 비율(0~0.35)을 정규화한다."""
+    try:
+        value = float((override or {}).get("char_size_jitter", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value) or value <= 0.0:
+        return 0.0
+    return max(0.0, min(0.35, value))
+
+
+def overlay_override_font_bold(override: dict | None) -> bool:
+    """overlay override의 굵게(B) 토글 여부."""
+    return bool(isinstance(override, dict) and override.get("font_bold") is True)
+
+
+def overlay_override_font_italic(override: dict | None) -> bool:
+    """overlay override의 기울임(I) 토글 여부."""
+    return bool(isinstance(override, dict) and override.get("font_italic") is True)
+
+
+def _auto_soft_bold_px(font_path: Path) -> float:
+    return float(_AUTO_SOFT_BOLD_PX_BY_STEM.get(font_path.stem, 0.0))
+
+
 def normalized_font_weight_value(value: object) -> int | None:
     """font weight 숫자값을 100~1000 범위로 정규화한다."""
     try:
@@ -698,6 +776,10 @@ def overlay_override_has_manual_layout(override: dict | None) -> bool:
         return True
     if overlay_override_rotation_deg(override):
         return True
+    if overlay_override_text_tremble(override) or overlay_override_char_size_jitter(override):
+        return True
+    if overlay_override_font_bold(override) or overlay_override_font_italic(override):
+        return True
     if "text_override" in override or "safe_text_rect" in override:
         return True
     if override.get("force_vertical") or override.get("force_horizontal"):
@@ -790,6 +872,10 @@ def overlay_layout_summary(
                 key = f"{base_key}~{suffix}"
                 suffix += 1
         current_region_id = cluster.get("current_region_id") if ref_mode else None
+        inner_w = int(layout.inner_rect[2])
+        inner_h = int(layout.inner_rect[3])
+        is_overflow = bool(layout.measured_width > inner_w + 1 or layout.measured_height > inner_h + 1)
+        is_min_font = bool(int(layout.font_size) <= MIN_FIT_FONT_SIZE)
         regions[key] = {
             # 참조 방식 cluster의 region_id는 현재 regions.json 번호(표시용)다. dict 키는 이중 기록 기간 동안 번역 번호 키를 유지한다.
             "region_id": current_region_id if current_region_id is not None else region_id,
@@ -809,6 +895,8 @@ def overlay_layout_summary(
             "inner_rect": [int(v) for v in layout.inner_rect],
             "font_size": int(layout.font_size),
             "font_path": str(cluster_font_path),
+            "overflow": is_overflow,
+            "min_font_clamped": is_min_font,
         }
         # 원문 글자 크기(px). 화면이 번역문 크기를 "원문 ×배율"로 함께 보여 준다.
         glyphs = [
@@ -825,7 +913,18 @@ def overlay_layout_summary(
     return {"regions": regions, "page_scale": round(_PAGE_SCALE, 6), "reference_page_height": REFERENCE_PAGE_HEIGHT}
 
 
-def font_path_for_cluster(cluster: dict, default_font_path: Path) -> Path:
+def _resolve_normal_font_path(default_font_path: Path | None, font_set: str | None = None) -> Path:
+    """normal 스타일 폰트를 결정한다. 사용자가 기본 폰트 세트가 아닌 커스텀 폰트를 지정했으면 이를 우선한다."""
+    if default_font_path is not None and not is_builtin_set_normal_font(default_font_path):
+        return default_font_path
+    set_id = normalize_font_set_id(font_set if font_set is not None else _ACTIVE_FONT_SET)
+    resolved = font_path_for_set_style(set_id, "normal")
+    if resolved.exists():
+        return resolved
+    return default_font_path or FONT_PATH
+
+
+def font_path_for_cluster(cluster: dict, default_font_path: Path, font_set: str | None = None) -> Path:
     """render_hint 단일 필드로 폰트를 결정한다."""
     render_hint = cluster.get("render_hint_final") or cluster.get("render_hint", "")
     if render_hint in {"sfx", "efx"}:
@@ -833,65 +932,54 @@ def font_path_for_cluster(cluster: dict, default_font_path: Path) -> Path:
     if should_force_serif_for_large_title_style(cluster):
         render_hint = "serif_emphasis"
 
-    if render_hint == "impact":
-        return _FONT_IMPACT if _FONT_IMPACT.exists() else default_font_path
+    if render_hint in {"impact", "memory_serif", "serif_bold", "semibold", "bold", "serif_emphasis", "light", "gungseo", "handwritten"}:
+        return font_path_for_style(render_hint, default_font_path, font_set=font_set)
 
-    if render_hint == "memory_serif":
-        return _FONT_MEMORY_SERIF if _FONT_MEMORY_SERIF.exists() else default_font_path
-
-    if render_hint == "serif_bold":
-        return _FONT_MEMORY_SERIF_BOLD if _FONT_MEMORY_SERIF_BOLD.exists() else font_path_for_style("bold", default_font_path)
-
-    if render_hint == "semibold":
-        return _FONT_SEMIBOLD if _FONT_SEMIBOLD.exists() else default_font_path
-
-    if render_hint == "bold":
-        return _FONT_BOLD if _FONT_BOLD.exists() else (_FONT_SEMIBOLD if _FONT_SEMIBOLD.exists() else default_font_path)
-
-    if render_hint == "serif_emphasis":
-        if _FONT_SERIF_EMPHASIS.exists():
-            return _FONT_SERIF_EMPHASIS
-        return _FONT_IMPACT if _FONT_IMPACT.exists() else default_font_path
-
-    if render_hint == "normal":
-        return default_font_path
-
-    return default_font_path
+    return _resolve_normal_font_path(default_font_path, font_set=font_set)
 
 
-def font_path_for_style(font_style: str | None, default_font_path: Path) -> Path:
+def font_path_for_style(font_style: str | None, default_font_path: Path, font_set: str | None = None) -> Path:
     """수동 overlay style 값으로 폰트를 결정한다."""
-    if font_style == "light":
-        return _FONT_LIGHT if _FONT_LIGHT.exists() else default_font_path
-    if font_style == "impact":
-        return _FONT_IMPACT if _FONT_IMPACT.exists() else default_font_path
-    if font_style in {"memory_serif", "serif"}:
-        return _FONT_MEMORY_SERIF if _FONT_MEMORY_SERIF.exists() else default_font_path
-    if font_style == "serif_bold":
-        return _FONT_MEMORY_SERIF_BOLD if _FONT_MEMORY_SERIF_BOLD.exists() else font_path_for_style("bold", default_font_path)
-    if font_style == "serif_emphasis":
-        if _FONT_SERIF_EMPHASIS.exists():
-            return _FONT_SERIF_EMPHASIS
-        return _FONT_IMPACT if _FONT_IMPACT.exists() else default_font_path
-    if font_style == "bold":
-        return _FONT_BOLD if _FONT_BOLD.exists() else (_FONT_SEMIBOLD if _FONT_SEMIBOLD.exists() else default_font_path)
-    if font_style == "efx":
-        if _FONT_SERIF_EMPHASIS.exists():
-            return _FONT_SERIF_EMPHASIS
-        return _FONT_IMPACT if _FONT_IMPACT.exists() else default_font_path
-    if font_style == "handwritten":
-        return _FONT_HANDWRITTEN if _FONT_HANDWRITTEN.exists() else default_font_path
-    return default_font_path
+    normal_path = _resolve_normal_font_path(default_font_path, font_set=font_set)
+    if not font_style or font_style == "normal":
+        return normal_path
+    set_id = normalize_font_set_id(font_set if font_set is not None else _ACTIVE_FONT_SET)
+
+    style_key = font_style
+    if style_key == "serif":
+        style_key = "memory_serif"
+    elif style_key in {"efx", "sfx"}:
+        style_key = "serif_emphasis"
+
+    if style_key in {"light", "impact", "gungseo", "memory_serif", "serif_bold", "semibold", "bold", "serif_emphasis", "handwritten"}:
+        candidate = font_path_for_set_style(set_id, style_key)
+        if candidate.exists():
+            return candidate
+        if style_key == "serif_bold":
+            bold_candidate = font_path_for_set_style(set_id, "bold")
+            return bold_candidate if bold_candidate.exists() else normal_path
+        if style_key == "serif_emphasis":
+            impact_candidate = font_path_for_set_style(set_id, "impact")
+            return impact_candidate if impact_candidate.exists() else normal_path
+        if style_key == "bold":
+            semi_candidate = font_path_for_set_style(set_id, "semibold")
+            return semi_candidate if semi_candidate.exists() else normal_path
+    return normal_path
 
 
-def font_path_from_overlay_override(override: dict | None, default_font_path: Path, cluster: dict) -> Path:
-    """region overlay override에서 직접 폰트 지정이 있으면 우선 적용한다."""
+def resolve_overlay_font(override: dict | None, default_font_path: Path, cluster: dict) -> tuple[Path, bool]:
+    """overlay override에서 최종 폰트 경로와 자체 소프트 볼드 필요 여부(needs_faux_bold)를 함께 돌려준다.
+
+    font_bold가 켜졌을 때 같은 패밀리의 진짜 Bold 폰트 파일이 있으면 그 파일로 교체(needs_faux_bold=False)하고,
+    단일 웨이트 폰트처럼 진짜 Bold 파일이 없으면 원본 폰트를 유지한 채 needs_faux_bold=True를 반환한다.
+    """
     if isinstance(override, dict):
         font_style = override.get("font_style")
         if not font_style:
-            return font_path_for_cluster(cluster, default_font_path)
-        if font_style == "etc":
+            base_path = font_path_for_cluster(cluster, default_font_path)
+        elif font_style == "etc":
             raw_path = override.get("font_path") or override.get("custom_font_path")
+            base_path = default_font_path
             if raw_path:
                 raw_text = str(raw_path)
                 if raw_text.startswith("@repo/"):
@@ -901,10 +989,33 @@ def font_path_from_overlay_override(override: dict | None, default_font_path: Pa
                 else:
                     candidate = Path(raw_text)
                 if candidate.exists():
-                    return candidate
-            return default_font_path
-        return font_path_for_style(font_style, default_font_path)
-    return font_path_for_cluster(cluster, default_font_path)
+                    base_path = candidate
+        else:
+            base_path = font_path_for_style(font_style, default_font_path)
+    else:
+        base_path = font_path_for_cluster(cluster, default_font_path)
+
+    if overlay_override_font_bold(override):
+        true_bold = true_bold_variant_for_path(base_path)
+        if true_bold is not None:
+            return true_bold, False
+        return base_path, True
+    return base_path, False
+
+
+def font_path_from_overlay_override(override: dict | None, default_font_path: Path, cluster: dict) -> Path:
+    """region overlay override에서 직접 폰트 지정이 있으면 우선 적용한다."""
+    resolved, _ = resolve_overlay_font(override, default_font_path, cluster)
+    return resolved
+
+
+@lru_cache(maxsize=128)
+def _font_has_weight_axis(font_path_str: str) -> bool:
+    try:
+        axes = ImageFont.truetype(font_path_str, 24).get_variation_axes()
+    except Exception:
+        return False
+    return any("weight" in font_axis_name(a) or "wght" in font_axis_name(a) for a in (axes or []))
 
 
 def font_axis_name(axis: dict) -> str:
@@ -922,11 +1033,12 @@ def cached_truetype_font(font_path: str, font_size: int) -> ImageFont.FreeTypeFo
 
 
 def load_font(font_path: Path, font_size: int, font_weight: int | None = None) -> ImageFont.FreeTypeFont:
-    """폰트를 로드하고 variable weight axis가 있으면 적용한다."""
+    """폰트를 로드하고 시각 크기 정규화 및 variable weight axis를 적용한다."""
+    physical_size = scaled_truetype_size(font_path, int(font_size))
     weight = normalized_font_weight_value(font_weight)
     if weight is None:
-        return cached_truetype_font(str(font_path), int(font_size))
-    font = ImageFont.truetype(str(font_path), font_size)
+        return cached_truetype_font(str(font_path), physical_size)
+    font = ImageFont.truetype(str(font_path), physical_size)
     try:
         axes = font.get_variation_axes()
     except Exception:
@@ -1414,14 +1526,16 @@ def font_has_glyph(font_path: str, ch: str) -> bool:
 
 
 def glyph_font(font: ImageFont.FreeTypeFont, ch: str) -> ImageFont.FreeTypeFont:
-    """ch를 그릴 글꼴. 고른 글꼴에 없으면 같은 크기의 대체 글꼴을, 어디에도 없으면 고른 글꼴을 돌려준다."""
+    """ch를 그릴 글꼴. 고른 글꼴에 없으면 시각 크기를 맞춘 대체 글꼴을, 어디에도 없으면 고른 글꼴을 돌려준다."""
     path = getattr(font, "path", None)
     if not path or font_has_glyph(str(path), ch):
         return font
     size = int(getattr(font, "size", MIN_FIT_FONT_SIZE))
+    base_scale = visual_scale_for_font(path) or 1.0
+    logical_size = size / base_scale
     for fallback in GLYPH_FALLBACK_FONT_PATHS:
         if fallback.exists() and font_has_glyph(str(fallback), ch):
-            return cached_truetype_font(str(fallback), size)
+            return cached_truetype_font(str(fallback), scaled_truetype_size(fallback, logical_size))
     return font
 
 
@@ -1733,7 +1847,7 @@ def layout_with_font_size_delta(
     next_size = max(MIN_FIT_FONT_SIZE, int(layout.font_size + delta_steps * pixels_per_step))
     if next_size == layout.font_size:
         return layout
-    font = cached_truetype_font(str(font_path), int(next_size))
+    font = load_font(font_path, int(next_size))
     line_widths = [text_size(draw, font, line, vertical_dot_run=False)[0] for line in layout.lines]
     line_heights = [text_size(draw, font, line, vertical_dot_run=False)[1] for line in layout.lines]
     line_height = max(int(round(next_size * 1.14)), max(line_heights, default=next_size))
@@ -1759,7 +1873,7 @@ def layout_from_manual_lines_with_font_size(
 ) -> Layout:
     """수동 줄바꿈과 font size가 있으면 fit 탐색 없이 그대로 Layout을 만든다."""
     next_size = max(MIN_FIT_FONT_SIZE, int(font_size))
-    font = cached_truetype_font(str(font_path), int(next_size))
+    font = load_font(font_path, int(next_size))
     clean_lines = [line.strip() for line in lines if line.strip()]
     if not clean_lines:
         clean_lines = [""]
@@ -2687,7 +2801,7 @@ def vertical_text_columns(text: str) -> list[list[str]] | None:
 
 
 def _vertical_columns_metrics(draw: ImageDraw.ImageDraw, columns: list[list[str]], font_path: Path, font_size: int):
-    font = cached_truetype_font(str(font_path), int(font_size))
+    font = load_font(font_path, int(font_size))
     units = [unit for column in columns for unit in column]
     widths = [text_size(draw, font, unit)[0] for unit in units]
     heights = [text_size(draw, font, unit)[1] for unit in units]
@@ -2779,7 +2893,7 @@ def _try_vertical_layout(
         max_font = max_font_size if max_font_size is not None else scaled_px(72)
         font_start = max(MIN_FIT_FONT_SIZE, min(int(inner_w * 0.90), max_font))
         for font_size in range(font_start, MIN_FIT_FONT_SIZE - 1, -1):
-            font = cached_truetype_font(str(font_path), int(font_size))
+            font = load_font(font_path, int(font_size))
             widths = [text_size(draw, font, line)[0] for line in lines]
             heights = [text_size(draw, font, line)[1] for line in lines]
             line_height = max(int(round(font_size * 1.14)), max(heights, default=font_size))
@@ -2807,7 +2921,7 @@ def _try_vertical_layout(
     _max_cap = max_font_size if max_font_size is not None else scaled_px(72)
     font_start = max(MIN_FIT_FONT_SIZE, min(_width_cap, _max_cap))
     for font_size in range(font_start, MIN_FIT_FONT_SIZE - 1, -1):
-        font = cached_truetype_font(str(font_path), int(font_size))
+        font = load_font(font_path, int(font_size))
         char_widths = [text_size(draw, font, c)[0] for c in chars]
         char_heights = [text_size(draw, font, c)[1] for c in chars]
         # 세로쓰기 글자 간격은 일반 폰트 ascender/descender 여유를 포함해 안정적으로 둔다.
@@ -2856,7 +2970,7 @@ def _try_fixed_lines_layout(
     font_floor = min(min_font_size, font_start)
     smallest: Layout | None = None
     for font_size in range(font_start, font_floor - 1, -1):
-        font = cached_truetype_font(str(font_path), int(font_size))
+        font = load_font(font_path, int(font_size))
         line_widths = [text_size(draw, font, line, vertical_dot_run=False)[0] for line in lines]
         line_heights = [text_size(draw, font, line, vertical_dot_run=False)[1] for line in lines]
         line_height = max(int(round(font_size * 1.14)), max(line_heights, default=font_size))
@@ -3027,7 +3141,7 @@ def _choose_layout_raw(
         _max = max_size_override if max_size_override is not None else max_size
         best_overflow: Layout | None = None
         for font_size in range(_max, search_min_size - 1, -1):
-            font = cached_truetype_font(str(font_path), int(font_size))
+            font = load_font(font_path, int(font_size))
             lines = wrap_tokens(
                 draw,
                 font,
@@ -3273,7 +3387,7 @@ def _choose_layout_raw(
         return exploded_overflow
 
     font_size = MIN_FIT_FONT_SIZE if min_size > MIN_FIT_FONT_SIZE else min_size
-    font = cached_truetype_font(str(font_path), int(font_size))
+    font = load_font(font_path, int(font_size))
     return Layout(
         font_size=font_size,
         lines=[text],
@@ -3460,6 +3574,141 @@ def choose_layout(
     return layout
 
 
+def _char_jitter_scale(ch: str, index: int, jitter: float) -> float:
+    """글자 크기 변주 배율을 결정적으로 계산한다(재렌더해도 같은 모양 유지)."""
+    if jitter <= 0.0 or not ch or ch.isspace() or ch in ".,·…!?~-—―()[]「」『』":
+        return 1.0
+    import hashlib
+    h = hashlib.md5(f"{index}:{ch}".encode("utf-8")).digest()[0]
+    sign = -1.0 if (index % 2 == 0) else 1.0
+    mag = 0.45 + 0.55 * (h / 255.0)
+    return max(0.65, min(1.35, 1.0 + sign * mag * jitter))
+
+
+def _draw_jittered_tracked_text(
+    draw: ImageDraw.ImageDraw,
+    position: tuple[float, float],
+    text: str,
+    font_path: Path,
+    base_font_size: int,
+    font_weight: int | None,
+    fill: tuple[int, int, int],
+    stroke_width: int = 0,
+    stroke_fill: tuple[int, int, int] | None = None,
+    vertical_dot_run: bool = True,
+    char_size_jitter: float = 0.0,
+    char_index_offset: int = 0,
+    tracking_scale: float = 1.0,
+) -> None:
+    """char_size_jitter > 0일 때 글자마다 크기를 살짝씩 변주해 그린다."""
+    base_font = load_font(font_path, max(8, int(round(base_font_size))), font_weight)
+    if char_size_jitter <= 0.0:
+        draw_tracked_text(
+            draw,
+            position,
+            text,
+            base_font,
+            fill,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_fill,
+            vertical_dot_run=vertical_dot_run,
+        )
+        return
+    if vertical_dot_run and (
+        is_dot_ellipsis_only_text(text)
+        or is_synthetic_vertical_ellipsis(text)
+        or is_synthetic_vertical_dot(text)
+        or is_vertical_rotated_glyph(text)
+    ):
+        draw_tracked_text(
+            draw,
+            position,
+            text,
+            base_font,
+            fill,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_fill,
+            vertical_dot_run=vertical_dot_run,
+        )
+        return
+
+    if has_dot_ellipsis_run(text):
+        text = normalize_inline_dot_ellipsis(text)
+    tracking = int(round(tracking_for_font(base_font) * tracking_scale))
+    x0, y0 = position
+    base_w, base_h = text_size(draw, base_font, text, vertical_dot_run=vertical_dot_run)
+
+    glyph_specs = []
+    total_w = 0.0
+    for idx, ch in enumerate(text):
+        sc = _char_jitter_scale(ch, char_index_offset + idx, char_size_jitter)
+        g_size = max(8, int(round(base_font_size * sc)))
+        g_font = load_font(font_path, g_size, font_weight)
+        g_w, g_h = text_size(draw, g_font, ch, vertical_dot_run=False)
+        glyph_specs.append((ch, g_font, g_w, g_h))
+        total_w += g_w
+    if len(glyph_specs) > 1:
+        total_w += tracking * (len(glyph_specs) - 1)
+
+    cx = x0 + (base_w - total_w) / 2.0
+    for ch, g_font, g_w, g_h in glyph_specs:
+        cy = y0 + (base_h - g_h) * 0.62
+        draw_tracked_text(
+            draw,
+            (cx, cy),
+            ch,
+            g_font,
+            fill,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_fill,
+            vertical_dot_run=False,
+        )
+        cx += g_w + tracking
+
+
+_ITALIC_SHEAR_RATIO = math.tan(math.radians(11.0))
+
+
+def _apply_italic_shear_rgba(rgba_pil: Image.Image, cx: float, cy: float) -> Image.Image:
+    """텍스트 레이어를 (cx, cy) 중심으로 우측 11° 기울인다(한글 공용 Oblique/Italic)."""
+    s = _ITALIC_SHEAR_RATIO
+    return rgba_pil.transform(
+        rgba_pil.size,
+        Image.Transform.AFFINE,
+        (1.0, s, -s * cy, 0.0, 1.0, 0.0),
+        resample=Image.Resampling.BICUBIC,
+    )
+
+
+def _apply_soft_bold_alpha(rgba_pil: Image.Image, fill_rgb: tuple[int, int, int], radius_px: int) -> Image.Image:
+    if radius_px <= 0:
+        return rgba_pil
+    arr = np.array(rgba_pil)
+    ksize = radius_px * 2 + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+    alpha = cv2.dilate(arr[:, :, 3], kernel, iterations=1)
+    arr[:, :, 0] = fill_rgb[0]
+    arr[:, :, 1] = fill_rgb[1]
+    arr[:, :, 2] = fill_rgb[2]
+    arr[:, :, 3] = alpha
+    return Image.fromarray(arr)
+
+
+def _apply_text_tremble_rgba(rgba_pil: Image.Image, amp_px: float, ss: int) -> Image.Image:
+    if amp_px <= 0.0:
+        return rgba_pil
+    arr = np.array(rgba_pil)
+    h, w = arr.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    freq = 0.30 / float(ss)
+    dx = amp_px * (np.sin(yy * freq + xx * (0.04 / ss)) + 0.55 * np.sin(yy * freq * 2.3 + 1.7))
+    dy = amp_px * 0.7 * (np.cos(xx * freq * 1.1 + yy * (0.05 / ss)) + 0.5 * np.sin(xx * freq * 2.1 + 0.8))
+    map_x = np.clip(xx + dx, 0, w - 1)
+    map_y = np.clip(yy + dy, 0, h - 1)
+    remapped = cv2.remap(arr, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+    return Image.fromarray(remapped)
+
+
 def draw_text_block(
     image: np.ndarray,
     text: str,
@@ -3474,6 +3723,10 @@ def draw_text_block(
     rotation_deg: float = 0.0,
     font_weight: int | None = None,
     text_align: str = "center",
+    text_tremble: float = 0.0,
+    char_size_jitter: float = 0.0,
+    faux_bold: bool = False,
+    font_italic: bool = False,
 ) -> tuple[np.ndarray, Layout]:
     pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     pil, layout = draw_text_block_pil(
@@ -3490,6 +3743,10 @@ def draw_text_block(
         rotation_deg=rotation_deg,
         font_weight=font_weight,
         text_align=text_align,
+        text_tremble=text_tremble,
+        char_size_jitter=char_size_jitter,
+        faux_bold=faux_bold,
+        font_italic=font_italic,
     )
     return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR), layout
 
@@ -3504,6 +3761,10 @@ def _draw_vertical_columns(
     stroke_width: int,
     stroke_fill: tuple[int, int, int] | None,
     draw_record: dict | None,
+    scale: int = 1,
+    origin: tuple[float, float] = (0.0, 0.0),
+    font_weight: int | None = None,
+    char_size_jitter: float = 0.0,
 ) -> None:
     """여러 열 세로쓰기를 그린다. 첫 열이 가장 오른쪽이고(만화 읽는 방향), 열은 위쪽을 맞추며 묶음은 inner 가운데에 둔다."""
     ix, iy, iw, ih = layout.inner_rect
@@ -3516,15 +3777,27 @@ def _draw_vertical_columns(
             "vertical_columns": {"count": len(columns), "column_width": int(col_w), "gap": int(gap), "step": int(line_height)},
             "block_y": round(float(block_top), 2),
         })
+    ox, oy = origin
+    unit_idx = 0
     for col_index, column in enumerate(columns):
         col_left = block_right - col_index * (col_w + gap) - col_w
         for unit, offset in zip(column, col_offsets[col_index]):
             unit_w, _ = text_size(draw, font, unit, vertical_dot_run=True)
             x = col_left + (col_w - unit_w) / 2.0
             y = block_top + offset
-            draw_tracked_text(draw, (x, y), unit, font, text_fill, stroke_width=stroke_width, stroke_fill=stroke_fill, vertical_dot_run=True)
+            sc = _char_jitter_scale(unit.strip(), unit_idx, char_size_jitter) if char_size_jitter > 0.0 else 1.0
+            draw_size = max(8, int(round(layout.font_size * scale * sc)))
+            draw_font = load_font(font_path, draw_size, font_weight) if (scale != 1 or sc != 1.0) else font
+            dx = (x - ox) * scale
+            dy = (y - oy) * scale
+            if sc != 1.0:
+                sw_u, sh_u = text_size(draw, draw_font, unit, vertical_dot_run=True)
+                dx = (col_left + col_w / 2.0 - ox) * scale - sw_u / 2.0
+                dy += (layout.font_size * scale - sh_u) * 0.35
+            draw_tracked_text(draw, (dx, dy), unit, draw_font, text_fill, stroke_width=stroke_width, stroke_fill=stroke_fill, vertical_dot_run=True)
             if draw_record is not None:
                 draw_record["lines"].append({"text": unit, "x": round(float(x), 2), "y": round(float(y), 2), "w": int(unit_w), "column": col_index})
+            unit_idx += 1
 
 
 def draw_text_block_pil(
@@ -3542,19 +3815,30 @@ def draw_text_block_pil(
     font_weight: int | None = None,
     text_align: str = "center",
     draw_record: dict | None = None,
+    text_tremble: float = 0.0,
+    char_size_jitter: float = 0.0,
+    faux_bold: bool = False,
+    font_italic: bool = False,
 ) -> tuple[Image.Image, Layout]:
     """draw_text_block의 PIL(RGB) 버전. 페이지를 블록마다 numpy↔PIL로 바꾸지 않도록 PIL 이미지를 그대로 넘긴다."""
-    draw = ImageDraw.Draw(pil)
+    measure_draw = ImageDraw.Draw(pil)
+    draw = measure_draw
     img_w, img_h = pil.size
     if layout is None:
-        layout = choose_layout(draw, text, bbox, (img_w, img_h), font_path, is_unboxed=is_unboxed)
-    font = load_font(font_path, layout.font_size, font_weight)
+        layout = choose_layout(measure_draw, text, bbox, (img_w, img_h), font_path, is_unboxed=is_unboxed)
+    # 가변 폰트에 B(faux_bold)가 들어오면 픽셀 팽창 대신 weight axis를 올려 진짜 볼드로 그린다.
+    effective_weight = font_weight
+    use_faux_soft_bold = bool(faux_bold)
+    if use_faux_soft_bold and _font_has_weight_axis(str(font_path)):
+        effective_weight = min(900, (normalized_font_weight_value(font_weight) or 400) + 300)
+        use_faux_soft_bold = False
+    font = load_font(font_path, layout.font_size, effective_weight)
     vertical_dot_run = layout_uses_vertical_dot_runs(layout)
 
     ix, iy, iw, ih = layout.inner_rect
     aspect = ih / max(iw, 1)
     visual_top, visual_bottom = layout_visual_y_bounds(
-        draw,
+        measure_draw,
         font,
         layout,
         stroke_width=text_stroke_width,
@@ -3576,13 +3860,12 @@ def draw_text_block_pil(
         y = clamp_draw_y_to_visual_bounds(y, float(iy), float(ih), visual_top, visual_bottom)
 
     rotation_deg = overlay_override_rotation_deg({"rotation_deg": rotation_deg})
+    text_tremble = overlay_override_text_tremble({"text_tremble": text_tremble})
+    char_size_jitter = overlay_override_char_size_jitter({"char_size_jitter": char_size_jitter})
+    extra_bold_px = clamp(layout.font_size * 0.017, 0.40 * _PAGE_SCALE, 1.35 * _PAGE_SCALE) if use_faux_soft_bold else 0.0
+    soft_bold_px = _auto_soft_bold_px(font_path) * _PAGE_SCALE + extra_bold_px
     text_align = text_align if text_align in {"left", "center", "right"} else "center"
-    base_rgba = None
-    render_layer = None
-    if rotation_deg:
-        base_rgba = pil.convert("RGBA")
-        render_layer = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(render_layer)
+    use_hi_res = soft_bold_px > 0.0 or text_tremble > 0.0
 
     if draw_record is not None:
         try:
@@ -3591,14 +3874,18 @@ def draw_text_block_pil(
             ascent, descent = layout.font_size, 0
         draw_record.update({
             "font_size": int(layout.font_size),
+            "visual_font_scale": round(float(visual_scale_for_font(font_path)), 4),
             "line_height": int(layout.line_height),
             "ascent": int(ascent),
             "descent": int(descent),
             "tracking": int(tracking_for_font(font)),
             "stroke_width": int(text_stroke_width),
-            "font_weight": font_weight,
+            "font_weight": effective_weight,
+            "font_italic": bool(font_italic),
             "text_align": text_align,
             "rotation_deg": float(rotation_deg or 0.0),
+            "text_tremble": round(float(text_tremble), 3),
+            "char_size_jitter": round(float(char_size_jitter), 3),
             "vertical_dot_run": bool(vertical_dot_run),
             "inner_rect": [int(v) for v in layout.inner_rect],
             # 글 묶음 기준 y와 잉크 상하단(그 y 기준). 편집기가 줄 수가 바뀌어도 렌더와 같은 가운데에 놓는 데 쓴다.
@@ -3607,104 +3894,185 @@ def draw_text_block_pil(
             "visual_bottom": round(float(visual_bottom), 2),
             "lines": [],
         })
-    columns = layout_columns(layout)
-    if columns:
-        _draw_vertical_columns(draw, layout, columns, font_path, font, text_fill, text_stroke_width, text_stroke_fill, draw_record)
-        if render_layer is not None and base_rgba is not None:
-            cx = float(bbox[0]) + float(bbox[2]) / 2.0
-            cy = float(bbox[1]) + float(bbox[3]) / 2.0
-            rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
-            composed = Image.alpha_composite(base_rgba, rotated)
-            pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
-        return pil, layout
-    decorative_kind = decorative_line_kind(layout.lines)
-    if decorative_kind:
-        if draw_record is not None:
-            draw_record["decorative"] = decorative_kind
-        draw_decorative_line(draw, layout, decorative_kind, text_fill)
-        if render_layer is not None and base_rgba is not None:
-            cx = float(bbox[0]) + float(bbox[2]) / 2.0
-            cy = float(bbox[1]) + float(bbox[3]) / 2.0
-            rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
-            composed = Image.alpha_composite(base_rgba, rotated)
-            pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
-        return pil, layout
 
-    offsets = (
-        vertical_line_offsets(layout.lines, layout.line_height, layout.font_size)
-        if vertical_dot_run
-        else [idx * layout.line_height for idx in range(len(layout.lines))]
-    )
-    previous_visual_bottom: float | None = None
-    idx = 0
-    while idx < len(layout.lines):
-        line = layout.lines[idx]
-        if is_vertical_decorative_line_text(line):
-            end_idx = idx + 1
-            while end_idx < len(layout.lines) and is_vertical_decorative_line_text(layout.lines[end_idx]):
-                end_idx += 1
-            decorative_units = sum(
-                len(re.sub(r"\s+", "", str(item or "")))
-                for item in layout.lines[idx:end_idx]
+    columns = layout_columns(layout)
+    decorative_kind = None if columns else decorative_line_kind(layout.lines)
+
+    def _render_block_to(
+        target_draw: ImageDraw.ImageDraw,
+        scale: int,
+        origin: tuple[float, float],
+        fill_c: tuple[int, int, int],
+        stroke_w: int,
+        stroke_c: tuple[int, int, int] | None,
+        record: dict | None,
+    ) -> None:
+        ox, oy = origin
+        if columns:
+            _draw_vertical_columns(
+                target_draw, layout, columns, font_path, font, fill_c, stroke_w, stroke_c, record,
+                scale=scale, origin=origin, font_weight=effective_weight, char_size_jitter=char_size_jitter,
             )
-            if decorative_units >= 2:
-                first_y = y + (offsets[idx] if idx < len(offsets) else idx * layout.line_height)
-                last_offset = offsets[end_idx - 1] if end_idx - 1 < len(offsets) else (end_idx - 1) * layout.line_height
-                last_y = y + last_offset
-                draw_decorative_vertical_line_span(
-                    draw,
-                    ix + iw / 2,
-                    first_y + layout.font_size * 0.08,
-                    last_y + layout.font_size * (0.92 if end_idx - idx >= 2 else max(1.1, decorative_units * 0.82)),
-                    layout.font_size,
-                    text_fill,
+            return
+        if decorative_kind:
+            if record is not None:
+                record["decorative"] = decorative_kind
+            if scale == 1 and origin == (0.0, 0.0):
+                draw_decorative_line(target_draw, layout, decorative_kind, fill_c)
+            else:
+                scaled_layout = Layout(
+                    font_size=int(round(layout.font_size * scale)),
+                    line_height=int(round(layout.line_height * scale)),
+                    lines=layout.lines,
+                    inner_rect=(
+                        int(round((ix - ox) * scale)),
+                        int(round((iy - oy) * scale)),
+                        int(round(iw * scale)),
+                        int(round(ih * scale)),
+                    ),
                 )
-                idx = end_idx
-                continue
-        line_w, _ = text_size(draw, font, line, vertical_dot_run=vertical_dot_run)
-        x = ix + (iw - line_w) / 2
-        line_y = y + (offsets[idx] if idx < len(offsets) else idx * layout.line_height)
-        if vertical_dot_run and (is_dot_ellipsis_only_text(line) or is_synthetic_vertical_dot(line)) and previous_visual_bottom is not None:
-            min_gap = max(3.0, layout.font_size * 0.22)
-            line_top, _line_bottom = text_visual_y_bounds(
-                draw,
+                draw_decorative_line(target_draw, scaled_layout, decorative_kind, fill_c)
+            return
+
+        offsets = (
+            vertical_line_offsets(layout.lines, layout.line_height, layout.font_size)
+            if vertical_dot_run
+            else [idx * layout.line_height for idx in range(len(layout.lines))]
+        )
+        previous_visual_bottom: float | None = None
+        char_cursor = 0
+        idx = 0
+        while idx < len(layout.lines):
+            line = layout.lines[idx]
+            if is_vertical_decorative_line_text(line):
+                end_idx = idx + 1
+                while end_idx < len(layout.lines) and is_vertical_decorative_line_text(layout.lines[end_idx]):
+                    end_idx += 1
+                decorative_units = sum(
+                    len(re.sub(r"\s+", "", str(item or "")))
+                    for item in layout.lines[idx:end_idx]
+                )
+                if decorative_units >= 2:
+                    first_y = y + (offsets[idx] if idx < len(offsets) else idx * layout.line_height)
+                    last_offset = offsets[end_idx - 1] if end_idx - 1 < len(offsets) else (end_idx - 1) * layout.line_height
+                    last_y = y + last_offset
+                    draw_decorative_vertical_line_span(
+                        target_draw,
+                        (ix + iw / 2 - ox) * scale,
+                        (first_y + layout.font_size * 0.08 - oy) * scale,
+                        (last_y + layout.font_size * (0.92 if end_idx - idx >= 2 else max(1.1, decorative_units * 0.82)) - oy) * scale,
+                        int(round(layout.font_size * scale)),
+                        fill_c,
+                    )
+                    idx = end_idx
+                    continue
+            line_w, _ = text_size(measure_draw, font, line, vertical_dot_run=vertical_dot_run)
+            x = ix + (iw - line_w) / 2
+            line_y = y + (offsets[idx] if idx < len(offsets) else idx * layout.line_height)
+            if vertical_dot_run and (is_dot_ellipsis_only_text(line) or is_synthetic_vertical_dot(line)) and previous_visual_bottom is not None:
+                min_gap = max(3.0, layout.font_size * 0.22)
+                line_top, _line_bottom = text_visual_y_bounds(
+                    measure_draw,
+                    font,
+                    line,
+                    stroke_width=text_stroke_width,
+                    vertical_dot_run=vertical_dot_run,
+                )
+                line_y = max(line_y, previous_visual_bottom + min_gap - line_top)
+            if text_align == "left":
+                x = ix
+            elif text_align == "right":
+                x = ix + iw - line_w
+            _draw_jittered_tracked_text(
+                target_draw,
+                ((x - ox) * scale, (line_y - oy) * scale),
+                line,
+                font_path,
+                int(round(layout.font_size * scale)),
+                effective_weight,
+                fill_c,
+                stroke_width=stroke_w,
+                stroke_fill=stroke_c,
+                vertical_dot_run=vertical_dot_run,
+                char_size_jitter=char_size_jitter,
+                char_index_offset=char_cursor,
+                tracking_scale=float(scale),
+            )
+            char_cursor += len(line)
+            if record is not None:
+                record["lines"].append({"text": line, "x": round(float(x), 2), "y": round(float(line_y), 2), "w": int(line_w)})
+            line_top, line_bottom = text_visual_y_bounds(
+                measure_draw,
                 font,
                 line,
                 stroke_width=text_stroke_width,
                 vertical_dot_run=vertical_dot_run,
             )
-            line_y = max(line_y, previous_visual_bottom + min_gap - line_top)
-        if text_align == "left":
-            x = ix
-        elif text_align == "right":
-            x = ix + iw - line_w
-        draw_tracked_text(
-            draw,
-            (x, line_y),
-            line,
-            font,
-            text_fill,
-            stroke_width=text_stroke_width,
-            stroke_fill=text_stroke_fill,
-            vertical_dot_run=vertical_dot_run,
-        )
-        if draw_record is not None:
-            draw_record["lines"].append({"text": line, "x": round(float(x), 2), "y": round(float(line_y), 2), "w": int(line_w)})
-        line_top, line_bottom = text_visual_y_bounds(
-            draw,
-            font,
-            line,
-            stroke_width=text_stroke_width,
-            vertical_dot_run=vertical_dot_run,
-        )
-        previous_visual_bottom = line_y + line_bottom
-        idx += 1
+            previous_visual_bottom = line_y + line_bottom
+            idx += 1
+
+    if use_hi_res:
+        ss = 4
+        bx, by, bw, bh = [int(v) for v in bbox[:4]]
+        pad = max(48, int(layout.font_size * 2.5) + int(text_stroke_width) * 4)
+        rx0 = max(0, min(bx, ix) - pad)
+        ry0 = max(0, min(by, iy, int(math.floor(y))) - pad)
+        rx1 = min(img_w, max(bx + bw, ix + iw) + pad)
+        ry1 = min(img_h, max(by + bh, iy + ih) + pad)
+        rw, rh = max(1, rx1 - rx0), max(1, ry1 - ry0)
+
+        glyph_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+        _render_block_to(ImageDraw.Draw(glyph_hi), ss, (float(rx0), float(ry0)), text_fill, 0, None, draw_record)
+        if soft_bold_px > 0.0:
+            glyph_hi = _apply_soft_bold_alpha(glyph_hi, text_fill, max(1, int(round(soft_bold_px * ss))))
+
+        if text_stroke_width > 0 and text_stroke_fill is not None:
+            stroke_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+            eff_stroke = max(1, int(round((text_stroke_width + soft_bold_px) * ss)))
+            _render_block_to(ImageDraw.Draw(stroke_hi), ss, (float(rx0), float(ry0)), text_stroke_fill, eff_stroke, text_stroke_fill, None)
+            hi_layer = Image.alpha_composite(stroke_hi, glyph_hi)
+        else:
+            hi_layer = glyph_hi
+
+        if text_tremble > 0.0:
+            hi_layer = _apply_text_tremble_rgba(hi_layer, text_tremble * _PAGE_SCALE * ss, ss)
+
+        roi_rgba = hi_layer.resize((rw, rh), Image.Resampling.LANCZOS)
+        if font_italic or rotation_deg:
+            base_rgba = pil.convert("RGBA")
+            render_layer = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
+            render_layer.paste(roi_rgba, (rx0, ry0), roi_rgba)
+            cx = float(bbox[0]) + float(bbox[2]) / 2.0
+            cy = float(bbox[1]) + float(bbox[3]) / 2.0
+            if font_italic:
+                render_layer = _apply_italic_shear_rgba(render_layer, cx, cy)
+            if rotation_deg:
+                render_layer = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
+            composed = Image.alpha_composite(base_rgba, render_layer)
+            pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
+        else:
+            patch = pil.crop((rx0, ry0, rx1, ry1)).convert("RGBA")
+            merged = Image.alpha_composite(patch, roi_rgba)
+            pil.paste(merged if pil.mode == "RGBA" else merged.convert("RGB"), (rx0, ry0))
+        return pil, layout
+
+    base_rgba = None
+    render_layer = None
+    if font_italic or rotation_deg:
+        base_rgba = pil.convert("RGBA")
+        render_layer = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(render_layer)
+
+    _render_block_to(draw, 1, (0.0, 0.0), text_fill, text_stroke_width, text_stroke_fill, draw_record)
 
     if render_layer is not None and base_rgba is not None:
         cx = float(bbox[0]) + float(bbox[2]) / 2.0
         cy = float(bbox[1]) + float(bbox[3]) / 2.0
-        rotated = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
-        composed = Image.alpha_composite(base_rgba, rotated)
+        if font_italic:
+            render_layer = _apply_italic_shear_rgba(render_layer, cx, cy)
+        if rotation_deg:
+            render_layer = render_layer.rotate(-rotation_deg, resample=Image.Resampling.BICUBIC, center=(cx, cy))
+        composed = Image.alpha_composite(base_rgba, render_layer)
         pil = composed if pil.mode == "RGBA" else composed.convert("RGB")
 
     return pil, layout
@@ -4678,7 +5046,7 @@ def layout_with_font_size(
     next_size = max(MIN_FIT_FONT_SIZE, int(font_size))
     if next_size == layout.font_size:
         return layout
-    font = cached_truetype_font(str(font_path), int(next_size))
+    font = load_font(font_path, int(next_size))
     line_widths = [text_size(draw, font, line, vertical_dot_run=False)[0] for line in layout.lines]
     line_heights = [text_size(draw, font, line, vertical_dot_run=False)[1] for line in layout.lines]
     line_height = max(int(round(next_size * 1.14)), max(line_heights, default=next_size))
@@ -5701,13 +6069,14 @@ def attach_source_font_sizes(flood_info: dict[int, dict], regions_json: Path | N
 
 
 def apply_text_overlay(*args, **kwargs):
-    """페이지 하나에 번역문을 그린다. 해상도 배율·외곽선 자간 같은 모듈 전역값을 쓰므로 한 번에 한 장만 그린다."""
+    """페이지 하나에 번역문을 그린다. 해상도 배율·외곽선 자간·폰트 세트 같은 모듈 전역값을 쓰므로 한 번에 한 장만 그린다."""
     with _RENDER_LOCK:
         try:
             return _apply_text_overlay_unlocked(*args, **kwargs)
         finally:
             set_page_scale(None)
             set_stroke_tracking(0)
+            set_active_font_set(DEFAULT_FONT_SET)
 
 
 def _apply_text_overlay_unlocked(
@@ -5728,11 +6097,14 @@ def _apply_text_overlay_unlocked(
     manual_guidance_path: Path | None = None,
     source_font_scale: float | None = SOURCE_FONT_SCALE,
     body_font_pt: int | None = None,
+    font_set: str | None = None,
 ) -> int:
     """source_font_scale: 원본 글자 크기에 곱할 상한 배수. None이면 상한 없이 말풍선을 채운다.
-    body_font_pt: 프로젝트 대표 글자 크기. None이면 맞추지 않는다."""
+    body_font_pt: 프로젝트 대표 글자 크기. None이면 맞추지 않는다.
+    font_set: 프로젝트 폰트 세트 id. None이면 기본 폰트 세트."""
     global _GLOBAL_TRACKING_OFFSET
     _GLOBAL_TRACKING_OFFSET = tracking_offset if tracking_offset is not None else 0
+    set_active_font_set(font_set)
 
     image = cv2.imread(str(masked_jpg))
     if image is not None:
@@ -5862,6 +6234,10 @@ def _apply_text_overlay_unlocked(
         rotation_deg = overlay_override_rotation_deg(override)
         font_weight = overlay_override_font_weight(override)
         text_align = overlay_override_text_align(override)
+        text_tremble = overlay_override_text_tremble(override)
+        char_size_jitter = overlay_override_char_size_jitter(override)
+        _, faux_bold = resolve_overlay_font(override, font_path, cluster)
+        font_italic = overlay_override_font_italic(override)
         if page_pil is None:
             page_pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
         page_pil, layout = draw_text_block_pil(
@@ -5872,6 +6248,10 @@ def _apply_text_overlay_unlocked(
             font_weight=font_weight,
             text_align=text_align,
             draw_record=draw_records.setdefault(id(cluster), {}),
+            text_tremble=text_tremble,
+            char_size_jitter=char_size_jitter,
+            faux_bold=faux_bold,
+            font_italic=font_italic,
         )
         rendered_count += 1
     set_stroke_tracking(0)
@@ -5970,6 +6350,7 @@ def main() -> None:
     parser.add_argument("--restore-state", default=None, help="배경 복원 패치 state.json 경로 (선택)")
     parser.add_argument("--source-font-scale", type=float, default=SOURCE_FONT_SCALE,
                         help="원본 글자 크기에 곱할 상한 배수. 0이면 상한 없이 말풍선을 채운다")
+    parser.add_argument("--font-set", default=None, help="프로젝트 폰트 세트 id (editorial_light / editorial_regular / legacy_freesentation)")
     args = parser.parse_args()
 
     flood_vis = Path(args.flood_vis_json) if args.flood_vis_json else None
@@ -5990,6 +6371,7 @@ def main() -> None:
         overlay_layout_output=Path(args.overlay_layout_output) if args.overlay_layout_output else None,
         restore_state_path=Path(args.restore_state) if args.restore_state else None,
         source_font_scale=args.source_font_scale or None,
+        font_set=args.font_set,
     )
     print(f"렌더링 완료: {count}개")
 

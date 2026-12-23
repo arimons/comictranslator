@@ -61,4 +61,27 @@ console.log("글자 입히기 수동값 정리: 범위 자르기·잘못된 값 
   // 되살리면 키가 사라지고, 고친 글은 그대로 남는다
   assert.deepEqual(normalizeOverlayRegionOverride({ text_override: "칫", restore_original: undefined }), { text_override: "칫" });
   assert.equal(normalizeOverlayRegionOverride({ restore_original: true }).restore_original, true);
+
+  // 떨림·크기변주 효과 정규화
+  assert.deepEqual(
+    normalizeOverlayRegionOverride({ text_tremble: 0.45, char_size_jitter: 0.12 }),
+    { text_tremble: 0.45, char_size_jitter: 0.12 },
+  );
+  assert.deepEqual(
+    normalizeOverlayRegionOverride({ text_tremble: 5, char_size_jitter: 2 }),
+    { text_tremble: 1.5, char_size_jitter: 0.35 },
+  );
+  assert.deepEqual(
+    normalizeOverlayRegionOverride({ text_tremble: 0, char_size_jitter: 0 }),
+    {},
+  );
+  // 굵게(B)·기울임(I) 정규화
+  assert.deepEqual(
+    normalizeOverlayRegionOverride({ font_bold: true, font_italic: true }),
+    { font_bold: true, font_italic: true },
+  );
+  assert.deepEqual(
+    normalizeOverlayRegionOverride({ font_bold: false, font_italic: 0 }),
+    {},
+  );
 }

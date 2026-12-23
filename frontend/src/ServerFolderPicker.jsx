@@ -4,7 +4,13 @@ import { api } from "./lib.js";
 const LAST_FOLDER_KEY = "ct.serverFolder";
 
 // 서버(앱이 도는 컴퓨터)의 폴더를 둘러보고 고른다. 브라우저 파일 선택은 접속한 기기의 파일만 보여 주기 때문이다.
-export default function ServerFolderPicker({ initialPath, onPick, onClose }) {
+export default function ServerFolderPicker({
+  initialPath,
+  onPick,
+  onClose,
+  title = "서버 폴더 선택",
+  confirmLabel = "새 프로젝트로 불러오기",
+}) {
   const [listing, setListing] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -37,8 +43,8 @@ export default function ServerFolderPicker({ initialPath, onPick, onClose }) {
   }, []);
 
   return <div className="glossary-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="glossary-dialog server-folder-dialog" role="dialog" aria-label="서버 폴더 선택">
-      <h2>서버 폴더 선택</h2>
+    <div className="glossary-dialog server-folder-dialog" role="dialog" aria-label={title}>
+      <h2>{title}</h2>
       <p className="home-hint">이 앱이 실행 중인 컴퓨터의 폴더입니다. 외장 디스크는 위쪽 버튼에 있습니다.</p>
       {listing && <div className="server-folder-roots">
         {listing.roots.map((root) => <button key={root.path} onClick={() => open(root.path)} disabled={loading} className={listing.path === root.path ? "active" : ""}>{root.name}</button>)}
@@ -55,7 +61,7 @@ export default function ServerFolderPicker({ initialPath, onPick, onClose }) {
       <div className="server-folder-actions">
         <span className="home-hint">{listing ? `이 폴더 이미지 ${listing.image_count}장 · 하위 폴더까지 불러옵니다` : "불러오는 중…"}</span>
         <button onClick={onClose}>취소</button>
-        <button className="primary" onClick={() => onPick(listing.path)} disabled={!listing || loading}>이 폴더 불러오기</button>
+        <button className="primary" onClick={() => onPick(listing.path)} disabled={!listing || loading}>{confirmLabel}</button>
       </div>
     </div>
   </div>;

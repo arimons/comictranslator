@@ -18,29 +18,42 @@ export default function DialogHost() {
     setText(dialog.initialValue || "");
     const focusTimer = setTimeout(() => {
       if (dialog.kind === "text") { inputRef.current?.focus(); inputRef.current?.select(); }
+      else if (dialog.kind === "choice") confirmRef.current?.focus();
       else (dialog.danger ? cancelRef.current : confirmRef.current)?.focus();
     }, 0);
     // 창이 떠 있는 동안 편집기 단축키가 같이 반응하지 않도록 키 입력을 여기서 끊는다.
     const onKey = (event) => {
       event.stopPropagation();
-      if (event.key === "Escape") { event.preventDefault(); dialog.resolve(dialog.kind === "text" ? null : false); }
+      if (event.key === "Escape") { event.preventDefault(); dialog.resolve(dialog.kind === "text" || dialog.kind === "choice" ? null : false); }
     };
     window.addEventListener("keydown", onKey, true);
     return () => { clearTimeout(focusTimer); window.removeEventListener("keydown", onKey, true); };
   }, [dialog]);
 
   if (!dialog) return null;
-  const cancel = () => dialog.resolve(dialog.kind === "text" ? null : false);
+  const cancel = () => dialog.resolve(dialog.kind === "text" || dialog.kind === "choice" ? null : false);
   const confirm = () => dialog.resolve(dialog.kind === "text" ? text : true);
   return createPortal(
     <div className="app-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) cancel(); }}>
-      <form className="app-dialog" role="alertdialog" aria-modal="true" aria-label={dialog.title || "확인"} onSubmit={(event) => { event.preventDefault(); confirm(); }}>
+      <form className="app-dialog" role="alertdialog" aria-modal="true" aria-label={dialog.title || "확인"} onSubmit={(event) => { event.preventDefault(); if (dialog.kind !== "choice") confirm(); }}>
         {dialog.title ? <h2>{dialog.title}</h2> : null}
         {dialog.message ? <p>{dialog.message}</p> : null}
         {dialog.kind === "text" ? <input ref={inputRef} value={text} onChange={(event) => setText(event.target.value)} placeholder={dialog.placeholder || ""} /> : null}
         <div className="app-dialog-actions">
-          {dialog.kind === "notice" ? null : <button ref={cancelRef} type="button" onClick={cancel}>{dialog.cancelLabel || "취소"}</button>}
-          <button ref={confirmRef} type="submit" className={dialog.danger ? "danger" : "primary"}>{dialog.confirmLabel || "확인"}</button>
+          {dialog.kind === "choice" ? (dialog.choices || []).map((choice, index) => (
+            <button
+              key={choice.value ?? index}
+              ref={choice.primary ? confirmRef : index === 0 ? cancelRef : undefined}
+              type="button"
+              className={choice.primary ? "primary" : choice.danger ? "danger" : ""}
+              onClick={() => dialog.resolve(choice.cancel ? null : choice.value)}
+            >
+              {choice.label}
+            </button>
+          )) : <>
+            {dialog.kind === "notice" ? null : <button ref={cancelRef} type="button" onClick={cancel}>{dialog.cancelLabel || "취소"}</button>}
+            <button ref={confirmRef} type="submit" className={dialog.danger ? "danger" : "primary"}>{dialog.confirmLabel || "확인"}</button>
+          </>}
         </div>
       </form>
     </div>,

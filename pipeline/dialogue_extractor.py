@@ -968,6 +968,61 @@ def _fill_text_notches_in_edge_mask(mask: np.ndarray, image: np.ndarray, wall_re
     return out, _mask_bounding_rect(out) or [0, 0, 0, 0]
 
 
+def _group_overlap_rect(group: Dict[str, Any]) -> List[int]:
+    return _as_rect(group.get("fallback_rect") or group.get("tight_rect") or group.get("bounding_rect") or [0, 0, 0, 0])
+
+
+def _assign_shared_edge_box_anchors(
+    anchor_lists: List[List[int]],
+    rects: List[List[int]],
+    group_by_id: Dict[int, Dict[str, Any]],
+    masks: List[np.ndarray | None] | None = None,
+) -> List[List[int]]:
+    """여러 수동 Edge 영역이 같은 TG를 동시에 잡았으면 더 넓게 포함하는 한 영역에만 귀속시킨다."""
+    owners: Dict[int, List[int]] = {}
+    for idx, anchor_ids in enumerate(anchor_lists):
+        for tid in anchor_ids:
+            owners.setdefault(tid, []).append(idx)
+
+    shared = {tid: idxs for tid, idxs in owners.items() if len(idxs) > 1}
+    if not shared:
+        return [list(ids) for ids in anchor_lists]
+
+    winner_by_tid: Dict[int, int] = {}
+    for tid, idxs in shared.items():
+        group = group_by_id.get(tid)
+        if not group:
+            winner_by_tid[tid] = idxs[0]
+            continue
+        group_rect = _group_overlap_rect(group)
+        gx, gy, gw, gh = group_rect
+        best_idx = idxs[0]
+        best_score = (-1, -1)
+        for idx in idxs:
+            rect_overlap = _rect_intersection_area(rects[idx], group_rect)
+            mask_overlap = -1
+            if masks is not None:
+                mask = masks[idx]
+                if isinstance(mask, np.ndarray) and gw > 0 and gh > 0:
+                    x1 = max(0, gx)
+                    y1 = max(0, gy)
+                    x2 = min(mask.shape[1], gx + gw)
+                    y2 = min(mask.shape[0], gy + gh)
+                    mask_overlap = int(np.count_nonzero(mask[y1:y2, x1:x2] > 0)) if x2 > x1 and y2 > y1 else 0
+                else:
+                    mask_overlap = 0
+            score = (mask_overlap, rect_overlap)
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+        winner_by_tid[tid] = best_idx
+
+    return [
+        [tid for tid in anchor_ids if winner_by_tid.get(tid, idx) == idx]
+        for idx, anchor_ids in enumerate(anchor_lists)
+    ]
+
+
 def _manual_edge_barrier_regions(
     image: np.ndarray,
     groups: List[Dict[str, Any]],
@@ -980,7 +1035,10 @@ def _manual_edge_barrier_regions(
         from edge_barrier_flood_rescue import run_edge_barrier_rescue_auto
 
     regions: List[Dict[str, Any]] = []
+    region_diagnostics: List[Dict[str, Any] | None] = []
     group_by_id = {_tg_id(group, idx): group for idx, group in enumerate(groups, start=1)}
+
+    valid_entries: List[Tuple[int, List[Dict[str, Any]], List[int]]] = []
     for index, walls in enumerate(_manual_wall_groups(virtual_walls), start=1):
         rect = _wall_group_rect(walls)
         if rect[2] <= 0 or rect[3] <= 0:
@@ -995,7 +1053,15 @@ def _manual_edge_barrier_regions(
                     "used_box_fallback": False,
                 })
             continue
-        anchor_ids = _manual_region_anchor_ids(rect, groups)
+        valid_entries.append((index, walls, rect))
+
+    initial_anchor_lists = _assign_shared_edge_box_anchors(
+        [_manual_region_anchor_ids(rect, groups) for _, _, rect in valid_entries],
+        [rect for _, _, rect in valid_entries],
+        group_by_id,
+    )
+
+    for (index, walls, rect), anchor_ids in zip(valid_entries, initial_anchor_lists):
         target_groups = [group_by_id[tid] for tid in anchor_ids if tid in group_by_id]
         rescue: Dict[str, Any] = {}
         rescue_mask: np.ndarray
@@ -1047,8 +1113,9 @@ def _manual_edge_barrier_regions(
         ]
         if used_box_fallback:
             quality_flags.append(f"manual_edge_box_fallback={rescue.get('reason', 'no_target_group')}")
+        diag_entry: Dict[str, Any] | None = None
         if diagnostics is not None:
-            diagnostics.append({
+            diag_entry = {
                 "box_index": index,
                 "box_id": str(walls[0].get("box_id") or f"edge_box_{index}") if walls else f"edge_box_{index}",
                 "ok": True,
@@ -1059,7 +1126,9 @@ def _manual_edge_barrier_regions(
                 "used_box_fallback": used_box_fallback,
                 "region_id": 11_000 + index,
                 "wall_count": len(walls),
-            })
+            }
+            diagnostics.append(diag_entry)
+        region_diagnostics.append(diag_entry)
         regions.append({
             "region_id": 11_000 + index,
             "anchor_ids": anchor_ids,
@@ -1075,6 +1144,19 @@ def _manual_edge_barrier_regions(
             "review_tags": ["manual_edge_barrier"],
             **_guide_id_field(walls[0].get("box_id") if walls else None),
         })
+
+    if len(regions) > 1:
+        resolved_anchors = _assign_shared_edge_box_anchors(
+            [region["anchor_ids"] for region in regions],
+            [region["bubble_rect"] for region in regions],
+            group_by_id,
+            masks=[region.get("mask") for region in regions],
+        )
+        for region, diag_entry, resolved in zip(regions, region_diagnostics, resolved_anchors):
+            region["anchor_ids"] = resolved
+            if diag_entry is not None:
+                diag_entry["anchor_ids"] = list(resolved)
+
     return regions
 
 
@@ -1778,6 +1860,7 @@ def _split_region_variants(
 
     split_result = None
     split_source = None
+    applied_split_guide_id = None
     # 사용자가 그은 분할선은 TG와 상관없이 그대로 가르고 모든 조각을 남긴다. TG는 놓인 쪽 조각에 붙는다.
     # (예전에는 TG가 있으면 TG가 있는 조각만 남겨, TG가 하나면 선 너머 조각이 사라졌다. 필요 없는 조각은 사용자가 지운다.)
     follow_line_only = False
@@ -1800,6 +1883,7 @@ def _split_region_variants(
             if split_result is not None:
                 if follow_line_only or sum(1 for item in split_result if item.get("anchor_ids")) >= 2:
                     split_source = next((str(item.get("split_source")) for item in split_result if item.get("split_source")), None) or "manual_split_guide"
+                    applied_split_guide_id = str(guide.get("id")) if guide.get("id") else None
                     break
                 split_result = None
             split_shape = mask.shape[:2]
@@ -1820,6 +1904,7 @@ def _split_region_variants(
                         item["sub_mask"] = clipped
                         item["bubble_rect"] = clipped_rect
             split_source = "manual_split_rect_fallback"
+            applied_split_guide_id = str(guide.get("id")) if guide.get("id") else None
             break
 
     # B 시작점 영역의 자동 분할도 사용자가 합치기로 지웠으면 하지 않는다(그은 분할선은 그대로 따른다).
@@ -1855,6 +1940,7 @@ def _split_region_variants(
             "polygon": _mask_polygon(sub["sub_mask"]) or region.get("polygon"),
             "split_parent_mask": mask if mask is not None else None,
             "split_line": sub.get("split_line"),
+            **({"split_guide_id": applied_split_guide_id} if applied_split_guide_id else {}),
             "split_parent_rect": parent_rect,
             "split_parent_anchor_ids": sorted(anchor_ids),
             "split_order": index,
@@ -3831,6 +3917,7 @@ def _build_bubble_crops(
             "sort_rect": region.get("split_parent_rect") or rect,
             "split_order": region.get("split_order", 0),
             "split_line": region.get("split_line"),
+            "split_guide_id": region.get("split_guide_id"),
             "source_order": region.get("region_id"),
             "source_method": region.get("method"),
             "source_region_type": region.get("region_type_guess"),
@@ -4197,6 +4284,8 @@ def _build_output_regions(
             region_data["split_order"] = item.get("split_order", 0)
         if item.get("split_line"):
             region_data["split_line"] = item["split_line"]
+        if item.get("split_guide_id"):
+            region_data["split_guide_id"] = str(item["split_guide_id"])
         if item.get("guide_id"):
             region_data["region_origin"] = str(item["guide_id"])
         if item.get("split_parent_anchor_ids"):
@@ -4212,6 +4301,144 @@ def _build_output_regions(
     return output_regions
 
 
+def _split_group_position_hints(rects: List[List[int]]) -> List[str]:
+    """분할 형제 사각형들의 상대 위치 설명(예: '오른쪽 위', '왼쪽 아래', '위', '아래')을 돌려준다."""
+    n = len(rects)
+    if n <= 1:
+        return [""] * n
+    centers = [(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) for r in rects]
+    xs = [c[0] for c in centers]
+    ys = [c[1] for c in centers]
+    dx_span = max(xs) - min(xs)
+    dy_span = max(ys) - min(ys)
+    mean_x = sum(xs) / n
+    mean_y = sum(ys) / n
+
+    if dy_span >= dx_span * 1.4:
+        if n == 2:
+            return ["위" if cy <= mean_y else "아래" for _cx, cy in centers]
+        ranked = sorted(range(n), key=lambda i: centers[i][1])
+        labels = ["가운데"] * n
+        labels[ranked[0]] = "위"
+        labels[ranked[-1]] = "아래"
+        return labels
+    if dx_span >= dy_span * 1.4:
+        if n == 2:
+            return ["오른쪽" if cx >= mean_x else "왼쪽" for cx, _cy in centers]
+        ranked = sorted(range(n), key=lambda i: -centers[i][0])
+        labels = ["가운데"] * n
+        labels[ranked[0]] = "오른쪽"
+        labels[ranked[-1]] = "왼쪽"
+        return labels
+
+    return [
+        f"{'오른쪽' if cx >= mean_x else '왼쪽'} {'위' if cy <= mean_y else '아래'}"
+        for cx, cy in centers
+    ]
+
+
+def _prepare_split_ocr_groups(
+    image: np.ndarray,
+    crops: List[Dict[str, Any]],
+    output_regions: List[Dict[str, Any]],
+    split_parent_masks: Dict[Tuple[int, int, int, int], np.ndarray],
+    suppressed_split_parents: set[Tuple[int, int, int, int]],
+) -> None:
+    """살아남은 Split 형제(2개 이상)를 하나의 통합 OCR crop으로 묶고 면적 비율·위치 메타를 기록한다.
+
+    각 형제의 배치 박스(bubble_rect, safe_text_rect, mask_ref)는 그대로 유지하고,
+    OCR 시트 타일만 안 잘린 합집합 이미지 1장으로 공유해 글자 잘림과 문맥 단절을 막는다.
+    """
+    groups_by_parent: Dict[Tuple[int, int, int, int], List[int]] = {}
+    for idx, region in enumerate(output_regions):
+        if region.get("preserve_original") is True:
+            continue
+        parent = region.get("split_parent_rect")
+        if not isinstance(parent, list) or len(parent) != 4:
+            continue
+        key = tuple(_as_rect(parent))
+        groups_by_parent.setdefault(key, []).append(idx)
+
+    img_h, img_w = image.shape[:2]
+    for parent_key, member_idxs in groups_by_parent.items():
+        if len(member_idxs) < 2:
+            continue
+
+        # 통합 마스크: 삭제된 형제가 없고 부모 마스크가 있으면 원본 부모 마스크를 쓰고,
+        # 일부 형제가 삭제됐으면 살아남은 형제들의 마스크 합집합을 쓴다.
+        union_mask = np.zeros((img_h, img_w), dtype=np.uint8)
+        parent_mask = split_parent_masks.get(parent_key)
+        if parent_key not in suppressed_split_parents and isinstance(parent_mask, np.ndarray) and parent_mask.shape[:2] == (img_h, img_w):
+            union_mask[parent_mask > 0] = 255
+        else:
+            for idx in member_idxs:
+                m = crops[idx].get("mask")
+                if isinstance(m, np.ndarray) and m.shape[:2] == (img_h, img_w):
+                    union_mask[m > 0] = 255
+
+        union_rect = _mask_bounding_rect(union_mask)
+        if union_rect is None:
+            rects = [
+                _as_rect(output_regions[idx].get("bubble_rect") or output_regions[idx].get("ocr_rect") or crops[idx]["source_rect"])
+                for idx in member_idxs
+            ]
+            x1 = max(0, min(r[0] for r in rects))
+            y1 = max(0, min(r[1] for r in rects))
+            x2 = min(img_w, max(r[0] + r[2] for r in rects))
+            y2 = min(img_h, max(r[1] + r[3] for r in rects))
+            if x2 <= x1 or y2 <= y1:
+                continue
+            union_rect = [x1, y1, x2 - x1, y2 - y1]
+            combined_crop = image[y1:y2, x1:x2].copy()
+        else:
+            ux, uy, uw, uh = union_rect
+            combined_crop = np.full((uh, uw, 3), 255, dtype=np.uint8)
+            sub_mask = union_mask[uy:uy + uh, ux:ux + uw] > 0
+            combined_crop[sub_mask] = image[uy:uy + uh, ux:ux + uw][sub_mask]
+
+        # 형제 중 지우기 보정(custom_mask_ocr)으로 넓어진 영역이 있으면 통합 crop에도 합친다.
+        ux, uy, uw, uh = union_rect
+        for idx in member_idxs:
+            extra_rect = output_regions[idx].get("ocr_crop_rect")
+            if not extra_rect or len(extra_rect) != 4:
+                continue
+            ex, ey, ew, eh = _as_rect(extra_rect)
+            if ew <= 0 or eh <= 0:
+                continue
+            nx1, ny1 = min(ux, ex), min(uy, ey)
+            nx2, ny2 = max(ux + uw, ex + ew), max(uy + uh, ey + eh)
+            if [nx1, ny1, nx2 - nx1, ny2 - ny1] != [ux, uy, uw, uh]:
+                expanded = np.full((ny2 - ny1, nx2 - nx1, 3), 255, dtype=np.uint8)
+                expanded[uy - ny1:uy - ny1 + uh, ux - nx1:ux - nx1 + uw] = combined_crop
+                c_img = crops[idx]["crop"]
+                ch, cw = c_img.shape[:2]
+                non_white = np.any(c_img < 250, axis=2) if c_img.ndim == 3 else (c_img < 250)
+                target_slice = expanded[ey - ny1:ey - ny1 + ch, ex - nx1:ex - nx1 + cw]
+                target_slice[non_white] = c_img[non_white]
+                combined_crop = expanded
+                ux, uy, uw, uh = nx1, ny1, nx2 - nx1, ny2 - ny1
+                union_rect = [ux, uy, uw, uh]
+
+        member_ids = [int(output_regions[idx]["region_id"]) for idx in member_idxs]
+        layout_rects = [
+            _as_rect(output_regions[idx].get("safe_text_rect") or output_regions[idx].get("bubble_rect") or crops[idx]["source_rect"])
+            for idx in member_idxs
+        ]
+        areas = [max(1, r[2] * r[3]) for r in layout_rects]
+        total_area = float(sum(areas))
+        shares = [round(area / total_area, 3) for area in areas]
+        hints = _split_group_position_hints(layout_rects)
+
+        for idx, share, hint in zip(member_idxs, shares, hints):
+            crops[idx]["crop"] = combined_crop
+            crops[idx]["ocr_group_key"] = parent_key
+            crops[idx]["ocr_group_region_ids"] = list(member_ids)
+            output_regions[idx]["ocr_crop_rect"] = list(union_rect)
+            output_regions[idx]["ocr_group_region_ids"] = list(member_ids)
+            output_regions[idx]["ocr_area_share"] = share
+            output_regions[idx]["ocr_position_hint"] = hint
+
+
 def _write_dialogue_indexed_sheet(
     crops: List[Dict[str, Any]],
     output_regions: List[Dict[str, Any]],
@@ -4223,43 +4450,90 @@ def _write_dialogue_indexed_sheet(
 ) -> Tuple[int, int]:
     """Indexed sheet: crop 왼쪽에 R/U 번호·TG 라벨 열을 붙인 시트를 쓰고 각 region에 indexed_sheet_rect를 기록한다. 시트 (너비, 높이)를 돌려준다."""
     # Indexed sheet — 각 crop 왼쪽에 라벨 컬럼 배치 (상단 gutter 제거)
+    # Split 형제 묶음(ocr_group_region_ids)은 하나의 통합 타일로 1번만 배치하고 형제들이 같은 좌표를 공유한다.
     _LABEL_W = max(0, indexed_label_gutter)  # 좌측 라벨 열 너비 (기존 파라미터 재활용)
-    idx_total_w = max(1, sum(_LABEL_W + c["crop"].shape[1] for c in crops) + _SHEET_GAP * max(0, n_crops - 1))
-    idx_total_h = max(1, max_height)
+
+    tiles: List[Dict[str, Any]] = []
+    seen_groups: set[Tuple[int, ...]] = set()
+    for i, (item, region) in enumerate(zip(crops, output_regions)):
+        group_ids = region.get("ocr_group_region_ids")
+        if isinstance(group_ids, list) and len(group_ids) >= 2:
+            group_key = tuple(int(v) for v in group_ids)
+            if group_key in seen_groups:
+                continue
+            seen_groups.add(group_key)
+            member_idxs = [
+                j for j, r in enumerate(output_regions)
+                if isinstance(r.get("ocr_group_region_ids"), list)
+                and tuple(int(v) for v in r["ocr_group_region_ids"]) == group_key
+            ]
+            tiles.append({"member_idxs": member_idxs, "crop": item["crop"], "is_group": True})
+        else:
+            tiles.append({"member_idxs": [i], "crop": item["crop"], "is_group": False})
+
+    def _tile_label_height(tile: Dict[str, Any]) -> int:
+        if not tile["is_group"]:
+            return 44
+        return 20 * len(tile["member_idxs"]) + 24
+
+    idx_total_w = max(
+        1,
+        sum(_LABEL_W + tile["crop"].shape[1] for tile in tiles) + _SHEET_GAP * max(0, len(tiles) - 1),
+    )
+    idx_total_h = max(
+        1,
+        max_height,
+        max((max(tile["crop"].shape[0], _tile_label_height(tile)) for tile in tiles), default=1),
+    )
     indexed = np.full((idx_total_h, idx_total_w, 3), 255, dtype=np.uint8)
 
+    sheet_x = 0
     idx_x = 0
-    for i, (item, region) in enumerate(zip(crops, output_regions)):
-        c_img = item["crop"]
+    for tile_i, tile in enumerate(tiles):
+        c_img = tile["crop"]
         h, w = c_img.shape[:2]
+        tile_h = max(h, _tile_label_height(tile))
         img_x = idx_x + _LABEL_W
 
         # 이미지 배치
         indexed[0:h, img_x:img_x + w] = c_img
-
-        # indexed_sheet_rect: 라벨+이미지 전체 영역
-        region["indexed_sheet_rect"] = [idx_x, 0, _LABEL_W + w, h]
 
         # 이미지 테두리
         cv2.rectangle(indexed, (img_x, 0), (img_x + w - 1, h - 1), (225, 225, 225), 1)
 
         # 라벨-이미지 구분선
         if _LABEL_W > 0:
-            cv2.line(indexed, (img_x - 1, 0), (img_x - 1, max(0, h - 1)), (180, 180, 180), 1)
+            cv2.line(indexed, (img_x - 1, 0), (img_x - 1, max(0, tile_h - 1)), (180, 180, 180), 1)
 
-        # 라벨 텍스트
-        is_text_based = region_processing_basis(region) == TEXT_BASED
+        member_regions = [output_regions[m_idx] for m_idx in tile["member_idxs"]]
+        primary_region = member_regions[0]
+        is_text_based = region_processing_basis(primary_region) == TEXT_BASED
         prefix = "U" if is_text_based else "R"
-        label = f"{prefix}{region['region_id']}"
-        aids = "TG" + ",".join(str(a) for a in region["anchor_ids"]) if region["anchor_ids"] else "TG-"
-
         color_id = (0, 90, 220) if is_text_based else (0, 0, 220)
         color_tg = (130, 80, 0) if is_text_based else (200, 60, 0)
 
-        cv2.putText(indexed, label, (idx_x + 4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color_id, 2, cv2.LINE_AA)
-        cv2.putText(indexed, aids, (idx_x + 4, 37), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color_tg, 1, cv2.LINE_AA)
+        if tile["is_group"]:
+            y_cursor = 18
+            for pos_in_group, m_reg in enumerate(member_regions):
+                label = f"{prefix}{m_reg['region_id']}" if pos_in_group == 0 else f"+{prefix}{m_reg['region_id']}"
+                cv2.putText(indexed, label, (idx_x + 3, y_cursor), cv2.FONT_HERSHEY_SIMPLEX, 0.52, color_id, 2, cv2.LINE_AA)
+                y_cursor += 20
+            all_aids = sorted({int(a) for m_reg in member_regions for a in (m_reg.get("anchor_ids") or [])})
+            aids = "TG" + ",".join(str(a) for a in all_aids) if all_aids else "TG-"
+            cv2.putText(indexed, aids, (idx_x + 3, y_cursor - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.40, color_tg, 1, cv2.LINE_AA)
+        else:
+            label = f"{prefix}{primary_region['region_id']}"
+            aids = "TG" + ",".join(str(a) for a in primary_region["anchor_ids"]) if primary_region["anchor_ids"] else "TG-"
+            cv2.putText(indexed, label, (idx_x + 4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color_id, 2, cv2.LINE_AA)
+            cv2.putText(indexed, aids, (idx_x + 4, 37), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color_tg, 1, cv2.LINE_AA)
 
-        idx_x += _LABEL_W + w + (_SHEET_GAP if i < n_crops - 1 else 0)
+        for m_reg in member_regions:
+            m_reg["sheet_rect"] = [sheet_x, 0, w, h]
+            m_reg["indexed_sheet_rect"] = [idx_x, 0, _LABEL_W + w, tile_h]
+
+        gap = _SHEET_GAP if tile_i < len(tiles) - 1 else 0
+        sheet_x += w + gap
+        idx_x += _LABEL_W + w + gap
 
     cv2.imwrite(indexed_output_sheet_path, indexed)
 
@@ -4427,6 +4701,10 @@ def build_dialogue_sheet(
         max_height = max((c["crop"].shape[0] for c in crops), default=1)
     if custom_mask_report is not None and custom_ocr_report is not None:
         custom_mask_report.update(custom_ocr_report)
+
+    # 살아남은 Split 형제(2개 이상)는 OCR 시트에서 안 잘린 통합 이미지 1장으로 묶고 면적 비율·위치 메타를 붙인다.
+    _prepare_split_ocr_groups(image, crops, output_regions, split_parent_masks, suppressed_split_parents)
+    max_height = max((c["crop"].shape[0] for c in crops), default=1)
 
     idx_total_w, idx_total_h = _write_dialogue_indexed_sheet(
         crops, output_regions, indexed_label_gutter, max_height, n_crops, _SHEET_GAP, indexed_output_sheet_path,

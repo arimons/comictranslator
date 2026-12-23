@@ -196,6 +196,108 @@ def collect_valid_ocr_regions(regions: Any, wanted_ids: set[int]) -> tuple[dict[
     return good, problems
 
 
+def _split_ocr_groups_from_regions(regions: list[dict]) -> list[list[dict]]:
+    """같은 통합 OCR 타일(ocr_group_region_ids)을 공유하는 형제 region 묶음 목록을 반환한다."""
+    groups: list[list[dict]] = []
+    seen: set[tuple[int, ...]] = set()
+    by_id: dict[int, dict] = {}
+    for region in regions:
+        rid = region.get("region_id")
+        if rid is not None:
+            try:
+                by_id[int(rid)] = region
+            except (TypeError, ValueError):
+                pass
+    for region in regions:
+        raw_ids = region.get("ocr_group_region_ids")
+        if not isinstance(raw_ids, list) or len(raw_ids) < 2:
+            continue
+        try:
+            key = tuple(int(v) for v in raw_ids)
+        except (TypeError, ValueError):
+            continue
+        if key in seen:
+            continue
+        members = [by_id[mid] for mid in key if mid in by_id]
+        if len(members) >= 2:
+            seen.add(key)
+            groups.append(members)
+    return groups
+
+
+def _build_split_group_prompt_section(regions: list[dict]) -> str:
+    """통합 OCR 타일(Split 형제 묶음)이 있을 때만 추가할 프롬프트 안내를 만든다."""
+    groups = _split_ocr_groups_from_regions(regions)
+    if not groups:
+        return ""
+
+    lines = [
+        "연결 말풍선 통합 타일 안내:",
+        "- 아래 타일들은 말풍선이 붙어 있어 글자가 잘리지 않도록 하나로 합친 이미지로 제공합니다. 좌측 라벨에 여러 번호가 함께 표시됩니다 (예: R7, +R8).",
+        "- 각 통합 타일에 대해 묶인 모든 region_id를 누락 없이 별도의 regions 항목으로 반환하세요.",
+        "- 각 칸이 서로 다른 문장·대사라면 각 칸의 원문과 번역을 해당 region_id에 그대로 넣으세요.",
+        "- 각 칸이 하나의 이어진 문장이라면, 먼저 전체를 자연스러운 한국어 한 문장으로 번역한 뒤 각 칸의 면적 비율에 가깝도록 의미가 자연스러운 어절 경계에서 나누어 각 region_id에 배분하세요.",
+        "- 통합 타일에 글자가 존재하는데 한쪽 region_id에만 전부 몰아넣고 다른 region_id를 빈 문자열(\"\")로 비워두지 마세요.",
+        "- 통합 타일 목록:",
+    ]
+    for members in groups:
+        mids = [int(m["region_id"]) for m in members]
+        tile_label = "+".join(f"R{mid}" for mid in mids)
+        parts = []
+        for m in members:
+            mid = int(m["region_id"])
+            hint = str(m.get("ocr_position_hint") or "").strip()
+            share = m.get("ocr_area_share")
+            desc_items = []
+            if hint:
+                desc_items.append(hint)
+            if isinstance(share, (int, float)) and share > 0:
+                desc_items.append(f"면적 약 {int(round(float(share) * 100))}%")
+            desc = f" ({', '.join(desc_items)})" if desc_items else ""
+            parts.append(f"R{mid}{desc}")
+        lines.append(f"  * 타일 [{tile_label}]: {', '.join(parts)}")
+    return "\n".join(lines)
+
+
+def _region_has_nonempty_ocr(r: dict) -> bool:
+    segments = r.get("segments")
+    items = segments if isinstance(segments, list) and segments else [r]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("ocr_text") or "").strip() or str(item.get("text_translated") or "").strip():
+            return True
+    return False
+
+
+def _enforce_split_group_consistency(
+    good: dict[int, dict],
+    problems: dict[int, str],
+    chunk_regions: list[dict],
+    allow_partial_empty: bool = False,
+) -> None:
+    """통합 타일 형제 중 일부만 누락됐거나 한쪽에만 텍스트를 몰아넣은 경우 그룹 전체를 재시도 대상으로 돌린다."""
+    for members in _split_ocr_groups_from_regions(chunk_regions):
+        mids = [int(m["region_id"]) for m in members]
+        present = [mid for mid in mids if mid in good]
+        if not present:
+            continue
+        if len(present) < len(mids):
+            missing = [mid for mid in mids if mid not in good]
+            for mid in present:
+                good.pop(mid, None)
+                problems[mid] = f"Region {mid}: 연결 말풍선 묶음 {mids} 중 {missing} 누락으로 그룹 재요청"
+            continue
+        if allow_partial_empty:
+            continue
+        nonempty = [mid for mid in mids if _region_has_nonempty_ocr(good[mid])]
+        empty = [mid for mid in mids if mid not in nonempty]
+        if nonempty and empty:
+            for mid in mids:
+                good.pop(mid, None)
+                problems[mid] = f"Region {mid}: 연결 말풍선 묶음 {mids} 중 {empty}이 빈 문자열로 반환되어 그룹 재요청"
+
+
 JAPANESE_TO_KOREAN_STYLE_GUIDE = """\
 번역 스타일 지침 (일본식 표현 → 자연스러운 한국어):
 - 일본어 감탄사, 결의 표현, 직역투를 한국 독자가 자연스럽게 읽는 말로 완만하게 다듬으세요.
@@ -874,11 +976,16 @@ def _write_indexed_sheet_chunk(
 
     crops = []
     max_h = 1
+    seen_rects: set[tuple[int, int, int, int]] = set()
     for region in chunk_regions:
         rect = region.get("indexed_sheet_rect") or region.get("sheet_rect")
         if not rect or len(rect) != 4:
             continue
         x, y, w, h = [int(v) for v in rect]
+        rect_key = (x, y, w, h)
+        if rect_key in seen_rects:
+            continue
+        seen_rects.add(rect_key)
         x1, y1 = max(0, x), max(0, y)
         x2, y2 = min(image.shape[1], x + w), min(image.shape[0], y + h)
         if x2 <= x1 or y2 <= y1:
@@ -1038,18 +1145,21 @@ def _process_sheet_ocr(
                 pending_ids = chunk_expected_ids - set(good)
                 if not pending_ids:
                     break
+                pending_regions = [r for r in chunk_regions if int(r.get("region_id", -1)) in pending_ids]
                 if pending_ids == chunk_expected_ids:
                     request_sheet = chunk_sheet_path
                 else:
                     request_sheet = _write_indexed_sheet_chunk(
                         sheet_image_path,
-                        [r for r in chunk_regions if int(r.get("region_id", -1)) in pending_ids],
+                        pending_regions,
                         chunk_index,
                         sheet_work_dir,
                         name_suffix=f"_retry{attempt}",
                     )
+                split_group_section = _build_split_group_prompt_section(pending_regions)
+                request_prompt = f"{prompt}\n\n{split_group_section}\n" if split_group_section else prompt
                 try:
-                    last_result, elapsed = _run_model_json([request_sheet], prompt, temperature=0.25)
+                    last_result, elapsed = _run_model_json([request_sheet], request_prompt, temperature=0.25)
                     total_elapsed += elapsed
                 except Exception as e:
                     for rid in pending_ids:
@@ -1062,6 +1172,12 @@ def _process_sheet_ocr(
                 new_good, new_problems = collect_valid_ocr_regions(returned, pending_ids)
                 good.update(new_good)
                 problems = {rid: why for rid, why in {**problems, **new_problems}.items() if rid not in good}
+                _enforce_split_group_consistency(
+                    good,
+                    problems,
+                    pending_regions,
+                    allow_partial_empty=(attempt == max_content_retries),
+                )
                 still = sorted(chunk_expected_ids - set(good))
                 if not still:
                     if attempt > 1:

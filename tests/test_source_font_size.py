@@ -152,3 +152,37 @@ def test_grow_into_safe_rect_uses_padding_but_not_beyond():
     assert grown.font_size == 36 and grown.lines == layout.lines
     assert grown.measured_width <= grown.inner_rect[2] and grown.measured_height <= grown.inner_rect[3]
     assert grow_into_safe_rect(draw, layout, FONT_PATH, 36, [118, 116, 164, 68]) is None
+
+
+def test_font_set_api_and_fonts_metadata(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    app.save_session({**app.ensure_session("book"), "overlay_font_scale_preset": "commercial"})
+    client = TestClient(app.create_app())
+
+    fonts_res = client.get("/api/fonts")
+    assert fonts_res.status_code == 200
+    payload = fonts_res.json()
+    assert payload["default_font_set"] == "editorial_light"
+    assert [item["id"] for item in payload["font_sets"]] == [
+        "editorial_light",
+        "editorial_regular",
+        "legacy_freesentation",
+    ]
+    assert payload["styles"]["gungseo"] == "ChosunGs.ttf"
+    assert "SCoreDreamCond-3Light.otf" in payload["scales"]
+    assert 0.85 <= payload["scales"]["SCoreDreamCond-3Light.otf"] <= 0.96
+
+    assert client.post("/api/session/overlay-font-scale", json={"session_id": "book", "font_set": "unknown_set"}).status_code == 400
+    ok_res = client.post("/api/session/overlay-font-scale", json={"session_id": "book", "font_set": "editorial_regular"})
+    assert ok_res.status_code == 200
+    assert app.load_session("book")["overlay_font_set"] == "editorial_regular"
+    assert app.project_font_set_for_record({"integrated_json": str(app.session_dir("book") / "work/json/x.json")}) == "editorial_regular"
+
+    session_res = client.get("/api/session/book")
+    assert session_res.status_code == 200
+    assert session_res.json()["font_set"] == "editorial_regular"
+

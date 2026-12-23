@@ -32,6 +32,33 @@ def build_router(app_module) -> APIRouter:
         app_module.write_json(path, {**policy, "analysis_route": req.route, "updated_at": dt.datetime.now().isoformat()})
         return {"image": app_module.page_record(req.session_id, req.image_id)}
 
+    @router.get("/api/review-state/{session_id}")
+    def get_review_state(session_id: str) -> dict:
+        app_module.load_session(session_id)
+        return app_module.load_review_state(session_id)
+
+    @router.post("/api/review-state")
+    def update_review_state(req: app_module.ReviewStateUpdateRequest) -> dict:
+        app_module.load_session(req.session_id)
+        state = app_module.load_review_state(req.session_id)
+        manual = dict(state["manual_reviewed"])
+        dialogue = dict(state["dialogue_review"])
+        if req.manual_reviewed is not None:
+            for image_id, flag in req.manual_reviewed.items():
+                if flag:
+                    manual[str(image_id)] = True
+                else:
+                    manual.pop(str(image_id), None)
+        if req.dialogue_review is not None:
+            for key, entry in req.dialogue_review.items():
+                if entry is None:
+                    dialogue.pop(str(key), None)
+                elif isinstance(entry, dict) and entry.get("status") in {"ok", "ask"}:
+                    dialogue[str(key)] = {"status": entry["status"], "text": str(entry.get("text") or "")}
+        payload = {"manual_reviewed": manual, "dialogue_review": dialogue, "updated_at": dt.datetime.now().isoformat()}
+        app_module.write_json(app_module.review_state_path(req.session_id), payload)
+        return {"manual_reviewed": manual, "dialogue_review": dialogue}
+
     @router.get("/api/speakers/{session_id}/{image_id}")
     def read_speakers(session_id: str, image_id: str) -> dict:
         try:

@@ -16,34 +16,80 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
 HINTING_TABLES = ("fpgm", "prep", "cvt ", "hdmx", "LTSH", "VDMX")
 
 
+def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: str) -> None:
+    cff = font["CFF "].cff
+    top_dict = cff.topDictIndex[0]
+    charstrings = top_dict.CharStrings
+    hmtx = font["hmtx"]
+    glyph_set = font.getGlyphSet()
+    is_cid = hasattr(top_dict, "FDArray") and bool(top_dict.FDArray)
+
+    for gid, name in enumerate(font.getGlyphOrder()):
+        advance, lsb = hmtx[name]
+        new_adv = int(round(advance * scale))
+        pen = T2CharStringPen(width=new_adv, glyphSet=None)
+        tpen = TransformPen(pen, (scale, 0, 0, 1, 0, 0))
+        glyph_set[name].draw(tpen)
+        if is_cid:
+            fd_index = top_dict.FDSelect[gid]
+            private = top_dict.FDArray[fd_index].Private
+            cs = pen.getCharString(private=private)
+            cs.fdSelectIndex = fd_index
+        else:
+            cs = pen.getCharString(private=top_dict.Private)
+        charstrings[name] = cs
+        hmtx[name] = (new_adv, int(round(lsb * scale)))
+
+    if is_cid:
+        for fd in top_dict.FDArray:
+            if hasattr(fd, "Private") and hasattr(fd.Private, "Subrs"):
+                del fd.Private.Subrs
+    elif hasattr(top_dict, "Private") and hasattr(top_dict.Private, "Subrs"):
+        del top_dict.Private.Subrs
+    if hasattr(cff, "GlobalSubrs"):
+        cff.GlobalSubrs.items = []
+
+    cff.fontNames = [ps_name]
+    top_dict.FullName = f"{family} {style}"
+    top_dict.FamilyName = family
+
+
 def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str) -> None:
     font = TTFont(str(src))
-    glyf = font["glyf"]
     hmtx = font["hmtx"]
+    ps_name = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
 
-    for name in font.getGlyphOrder():
-        glyph = glyf[name]
-        if glyph.isComposite():
-            for component in glyph.components:
-                component.x = int(round(component.x * scale))
-        elif glyph.numberOfContours > 0:
-            coords = glyph.coordinates
-            for index in range(len(coords)):
-                x, y = coords[index]
-                coords[index] = (int(round(x * scale)), y)
-        # 가로로 줄이면 힌팅 명령이 가리키는 점 위치가 어긋나므로 지운다(작은 크기에서 깨지는 것을 막는다).
-        glyph.removeHinting()
-    for name in font.getGlyphOrder():
-        glyf[name].recalcBounds(glyf)
-        advance, _lsb = hmtx[name]
-        glyph = glyf[name]
-        lsb = getattr(glyph, "xMin", 0) if getattr(glyph, "numberOfContours", 0) else 0
-        hmtx[name] = (int(round(advance * scale)), int(lsb))
+    if "glyf" in font:
+        glyf = font["glyf"]
+        for name in font.getGlyphOrder():
+            glyph = glyf[name]
+            if glyph.isComposite():
+                for component in glyph.components:
+                    component.x = int(round(component.x * scale))
+            elif glyph.numberOfContours > 0:
+                coords = glyph.coordinates
+                for index in range(len(coords)):
+                    x, y = coords[index]
+                    coords[index] = (int(round(x * scale)), y)
+            # 가로로 줄이면 힌팅 명령이 가리키는 점 위치가 어긋나므로 지운다(작은 크기에서 깨지는 것을 막는다).
+            glyph.removeHinting()
+        for name in font.getGlyphOrder():
+            glyf[name].recalcBounds(glyf)
+            advance, _lsb = hmtx[name]
+            glyph = glyf[name]
+            lsb = getattr(glyph, "xMin", 0) if getattr(glyph, "numberOfContours", 0) else 0
+            hmtx[name] = (int(round(advance * scale)), int(lsb))
+    elif "CFF " in font:
+        _condense_cff(font, scale, ps_name, family, style)
+    else:
+        raise ValueError(f"지원하지 않는 글꼴 윤곽 형식: {src}")
 
     for tag in HINTING_TABLES:
         if tag in font:
@@ -67,7 +113,6 @@ def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, st
         font["OS/2"].xAvgCharWidth = int(round(font["OS/2"].xAvgCharWidth * scale))
         font["OS/2"].usWidthClass = 3 if scale < 0.95 else font["OS/2"].usWidthClass  # 3 = Condensed
 
-    ps_name = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
     names = {
         1: family,
         2: style,

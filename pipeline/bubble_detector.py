@@ -1675,6 +1675,30 @@ def _extract_quality_float(flags: List[str], name: str) -> Optional[float]:
     return None
 
 
+def _extract_original_boundary_metrics(flags: List[str]) -> Tuple[int, float]:
+    """1단계 일반 Flood의 boundary flag에서 (경계면 수, 4면 최소 비율)을 추출한다."""
+    for flag in flags:
+        text = str(flag)
+        if not text.startswith("boundary="):
+            continue
+        sides = 0
+        vals: List[float] = []
+        for part in text[len("boundary="):].split(","):
+            if part.startswith("sides="):
+                try:
+                    sides = int(part[len("sides="):])
+                except ValueError:
+                    sides = 0
+            elif part[:2] in {"t=", "b=", "l=", "r="}:
+                try:
+                    vals.append(float(part[2:]))
+                except ValueError:
+                    pass
+        if len(vals) == 4:
+            return sides, min(vals)
+    return 0, 0.0
+
+
 def _edge_anchor_text_reject_reason(
     anchor_groups: Optional[List[Dict[str, Any]]],
     raw_round: Optional[float],
@@ -1811,8 +1835,34 @@ def _edge_rescue_reject_reason(
         and raw_round >= 0.06
     ):
         return "edge_reject_low_original_solidity"
+    is_closed_radial_bubble: Optional[bool] = None
+
+    def _matches_closed_radial_bubble() -> bool:
+        nonlocal is_closed_radial_bubble
+        if is_closed_radial_bubble is not None:
+            return is_closed_radial_bubble
+        orig_sides, orig_min_side = _extract_original_boundary_metrics(flags)
+        if (
+            orig_sides == 4
+            and orig_min_side >= 0.33
+            and guard_mode != "all"
+            and float(score.get("shape_score", 0.0)) >= 0.99
+            and float(score.get("roundness", 0.0)) >= 0.50
+        ):
+            contour_probe = _black_contour_probe(gray, rescue_rect, rescue.get("mask"), black=page_black_contour())
+            is_closed_radial_bubble = (
+                contour_probe.get("status") == "closed"
+                and float(contour_probe.get("coverage", 0.0)) >= 1.0
+            )
+        else:
+            is_closed_radial_bubble = False
+        return is_closed_radial_bubble
+
     if raw_solid is not None and raw_round is not None and raw_solid >= 0.82 and 0.16 <= raw_round < 0.30:
-        return "edge_reject_simple_mid_round_unboxed_like"
+        # 방사형(우니/성게) 말풍선은 톱니 둘레 때문에 1단계 raw_round가 0.16~0.30으로 떨어지지만,
+        # 4면 경계가 모두 강하고 검은 테두리가 완전히 닫혀 있으며 가상 벽(all) 없이도 rescue 형태가 깔끔하다.
+        if not _matches_closed_radial_bubble():
+            return "edge_reject_simple_mid_round_unboxed_like"
     if (
         raw_solid is not None
         and raw_round is not None
@@ -1903,7 +1953,8 @@ def _edge_rescue_reject_reason(
     ):
         return "edge_reject_border_rect_unboxed_like"
     if raw_solid is not None and raw_round is not None and raw_solid > 0.90 and raw_round < 0.18:
-        return "edge_reject_solid_low_round_unboxed_like"
+        if not (raw_round >= 0.16 and _matches_closed_radial_bubble()):
+            return "edge_reject_solid_low_round_unboxed_like"
     if float(score.get("anchor_coverage", 0.0)) < 0.65:
         return "edge_reject_low_anchor_coverage"
     if (

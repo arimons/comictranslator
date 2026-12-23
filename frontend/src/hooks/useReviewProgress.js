@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { OCR_PROMPT_MILESTONES } from "../OcrBatchPrompt.jsx";
+import { api } from "../lib.js";
 import { readStored, writeStored } from "../storage.js";
 import { reviewProgress } from "../reviewProgress.js";
 
-// 확인한 페이지 집계와 백그라운드 번역 알림, 대사 검수 상태(세션별로 브라우저에 기억).
+// 확인한 페이지 집계와 백그라운드 번역 알림, 대사 검수 상태·페이지 수동 검토 완료(서버 영속 저장 + 브라우저 폴백).
 // App.jsx에서 그대로 옮겼다. effect 네 개(세션 값 읽기 → 확인 기록 → 마지막 페이지 알림 → 자동 번역)는
 // 원래 순서대로 App이 이 훅을 부르는 자리에서 돈다. 번역 실행(startBackgroundOcr)은 App이 넘긴다.
 export default function useReviewProgress({
@@ -11,6 +12,8 @@ export default function useReviewProgress({
 }) {
   // 확인한 페이지(영역 분석 탭에서 보고 넘어간 페이지)가 쌓이면 번역을 백그라운드로 돌릴지 묻는다.
   const [reviewedIds, setReviewedIds] = useState(() => new Set());
+  // 사용자가 명시적으로 체크한 '수동 검토 완료' 페이지 집합(서버 work/review_state.json 저장)
+  const [manualReviewedIds, setManualReviewedIds] = useState(() => new Set());
   const [ocrPromptOff, setOcrPromptOff] = useState(() => readStored("ct.ocrPromptOff", false, (v) => typeof v === "boolean"));
   // 알림을 이미 처리한 가장 높은 진행률 기준(0, 60, 80). 세션별로 기억한다.
   const [ocrMilestone, setOcrMilestone] = useState(0);
@@ -21,14 +24,37 @@ export default function useReviewProgress({
   const ocrAutoStartingRef = useRef(false);
   const prevPageRef = useRef({ id: null, ready: false });
 
-  // 확인한 페이지: 영역 분석 탭에서 분석이 끝난 페이지를 적용하지 않은 변경 없이 넘기면 센다.
-  // 세션별로 브라우저에 기억해 새로고침해도 이어진다. 저장소를 못 쓰면 이번 화면에서만 센다.
+  // 확인한 페이지 & 검수 상태 불러오기: 서버 상태를 우선으로 쓰고, 서버가 비어 있으면 브라우저 기존 기록을 한 번 옮긴다.
   useEffect(() => {
     setReviewedIds(new Set(readStored(`ct.reviewed.${sessionId || ""}`, [], Array.isArray)));
     setOcrAutoStart(Boolean(sessionId) && readStored(`ct.ocrAutoStart.${sessionId}`, false, (v) => typeof v === "boolean"));
-    setDialogueReview(readStored(`ct.dialogueReview.${sessionId || ""}`, {}, (v) => v && typeof v === "object" && !Array.isArray(v)));
+    const localDialogue = readStored(`ct.dialogueReview.${sessionId || ""}`, {}, (v) => v && typeof v === "object" && !Array.isArray(v));
+    setDialogueReview(localDialogue);
+    setManualReviewedIds(new Set());
     setOcrMilestone(Number(readStored(`ct.ocrMilestone.${sessionId || ""}`, 0, (v) => OCR_PROMPT_MILESTONES.includes(v) || v === 0)) || 0);
+    if (!sessionId) return undefined;
+    let cancelled = false;
+    api(`/api/review-state/${encodeURIComponent(sessionId)}`)
+      .then((server) => {
+        if (cancelled || !server) return;
+        const serverManual = server.manual_reviewed && typeof server.manual_reviewed === "object" ? server.manual_reviewed : {};
+        const serverDialogue = server.dialogue_review && typeof server.dialogue_review === "object" ? server.dialogue_review : {};
+        setManualReviewedIds(new Set(Object.keys(serverManual).filter((id) => serverManual[id])));
+        if (Object.keys(serverDialogue).length > 0) {
+          setDialogueReview(serverDialogue);
+          writeStored(`ct.dialogueReview.${sessionId}`, serverDialogue);
+        } else if (Object.keys(localDialogue).length > 0) {
+          // 기존 브라우저에만 남아 있던 검수 기록을 서버로 1회 이관한다.
+          api("/api/review-state", {
+            method: "POST",
+            body: JSON.stringify({ session_id: sessionId, dialogue_review: localDialogue }),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [sessionId]);
+
   useEffect(() => {
     const prev = prevPageRef.current;
     if (prev.id && prev.sid === sessionId && prev.id !== selected?.id && prev.ready) {
@@ -45,6 +71,7 @@ export default function useReviewProgress({
       ready: Boolean(activeTab === "guidance" && selected?.detail_loaded && selected?.indexed_sheet_url && !selected?.processing_excluded && !guidanceDirty),
     };
   });
+
   const { ocrBatchCandidates, ocrTargetImages, ocrReachedMilestone, ocrTargetLastId } = reviewProgress({
     images, ocrReadyImages, reviewedIds, selectedId: selected?.id, milestones: OCR_PROMPT_MILESTONES,
   });
@@ -74,8 +101,38 @@ export default function useReviewProgress({
     startBackgroundOcr().finally(() => { ocrAutoStartingRef.current = false; });
   }, [ocrAutoStart, showOcrPrompt]);
 
+  function toggleManualReviewed(imageId) {
+    if (!imageId) return false;
+    let nextFlag = false;
+    setManualReviewedIds((current) => {
+      const next = new Set(current);
+      if (next.has(imageId)) {
+        next.delete(imageId);
+        nextFlag = false;
+      } else {
+        next.add(imageId);
+        nextFlag = true;
+      }
+      return next;
+    });
+    if (sessionId) {
+      api("/api/review-state", {
+        method: "POST",
+        body: JSON.stringify({ session_id: sessionId, manual_reviewed: { [imageId]: nextFlag } }),
+      }).catch(() => {});
+    }
+    return nextFlag;
+  }
+
+  function persistDialogueReviewEntry(key, entryOrNull) {
+    if (!sessionId || !key) return;
+    api("/api/review-state", {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId, dialogue_review: { [key]: entryOrNull } }),
+    }).catch(() => {});
+  }
+
   function dismissOcrPrompt() {
-    // 지금 넘은 기준까지 처리한 것으로 두고, 다음 기준(80%)에서 다시 묻는다
     markOcrMilestone(ocrReachedMilestone);
   }
 
@@ -95,7 +152,8 @@ export default function useReviewProgress({
   }
 
   return {
-    dialogueReview, setDialogueReview, ocrPromptOff, ocrAutoStart, lastPagePrompt, setLastPagePrompt,
+    dialogueReview, setDialogueReview, manualReviewedIds, toggleManualReviewed, persistDialogueReviewEntry,
+    ocrPromptOff, ocrAutoStart, lastPagePrompt, setLastPagePrompt,
     ocrBatchCandidates, ocrReachedMilestone, showOcrPrompt,
     translateRemainingFromLastPage, dismissOcrPrompt, markOcrMilestone, setProjectOcrAutoStart, changeOcrPromptOff,
   };

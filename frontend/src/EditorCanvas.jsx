@@ -6,6 +6,8 @@ import { createViewport } from "./viewportControls.js";
 import { placeCanvasLabels, promotedTgIds } from "./canvasLabels.js";
 import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
+import { edgeWallRect, rectsOverlap, removeOverlappingEdgeBoxes } from "./edgeBox.js";
+import { isSplitGuideApplied, matchingSplitGuideIds } from "./splitGuide.js";
 
 // 선택한 영역 표시: TG가 빨간 점선이라 겹치지 않게 검정 굵은 선으로 그린다.
 const SELECTED_REGION_COLOR = "#111827";
@@ -99,10 +101,16 @@ function pruneDeletedEdgeBoxes(guidance) {
   };
 }
 
-const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null }, ref) {
+const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null, onViewChange = null, cleaningUrl = null, cleaningOpacity = 0, maskPeekMode = "text_based", reserveRightPanel = true }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
+  const cleaningImgRef = useRef(null);
+  const cleaningOpacityRef = useRef(cleaningOpacity);
+  cleaningOpacityRef.current = cleaningOpacity;
+  const reserveRightRef = useRef(reserveRightPanel);
+  reserveRightRef.current = reserveRightPanel;
+  const [viewTick, setViewTick] = useState(0);
   const transformRef = useRef({ scale: 1, x: 0, y: 0, w: 1, h: 1 });
   const dragRef = useRef(null);
   // 포인터가 캔버스 위에 있을 때만 Delete 키가 포인터 아래 항목을 지운다.
@@ -177,6 +185,10 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }, [contextMenu]);
   const setStatusRef = useRef(setStatus);
   setStatusRef.current = setStatus;
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const [zoomHud, setZoomHud] = useState({ percent: 100, isFit: true, ready: false });
+  const lastViewReportRef = useRef("");
   const vpRef = useRef(null);
   if (!vpRef.current) {
     vpRef.current = createViewport({
@@ -188,7 +200,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       // 오른쪽 여백은 이미지 밖에 붙는 R·TG 표시 자리로 남긴다.
       alignLeft: () => (isPhoneWidth() ? 6 : 70), // 왼쪽 도구 모음(12+46px) 바로 옆
       rightMargin: () => (isPhoneWidth() ? 48 : 70),
-      reserveRight: () => (isPhoneWidth() ? 0 : 324), // 선택 정보 패널(300px)이 이미지를 가리지 않게 비워 둔다
+      reserveRight: () => (isPhoneWidth() || !reserveRightRef.current ? 0 : 324), // 플로팅 패널(300px)일 때만 비우고 우측 도킹일 때는 캔버스를 꽉 채운다
       redraw: () => redraw(),
       onStatus: (text) => setStatusRef.current?.(text),
       isPanTool: () => toolRef.current === "hand",
@@ -342,9 +354,10 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       if (rectContains(rect, point)) return { kind: "manual_regions", item };
     }
 
+    const visibleRegions = imageRegions(imageRef.current).filter((region) => !regionIsExcluded(region, current));
     const lineKinds = [
       ["virtual_walls", current.virtual_walls || []],
-      ["split_guides", current.split_guides || []],
+      ["split_guides", (current.split_guides || []).filter((item) => !isSplitGuideApplied(item, visibleRegions))],
       ["tg_splits", current.tg_splits || []],
     ];
     for (const [kind, items] of lineKinds) {
@@ -574,12 +587,20 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     if (!split) return false;
     const before = guidanceRef.current || defaultGuidance(null);
     const label = `${split.region_ids.map((id) => `R${id}`).join("·")} 분할 합치기`;
-    const next = { ...before, split_merges: [...(before.split_merges || []), {
-      id: `split_merge_${Date.now()}`,
-      parent_rect: split.parent_rect,
-      anchor_ids: split.anchor_ids,
-      display_region_ids: split.region_ids,
-    }] };
+    const guideIdsToRemove = new Set(split.split_guide_ids || []);
+    const remainingSplitGuides = guideIdsToRemove.size
+      ? (before.split_guides || []).filter((item) => !guideIdsToRemove.has(String(item?.id || "")))
+      : (before.split_guides || []);
+    const next = {
+      ...before,
+      split_guides: remainingSplitGuides,
+      split_merges: [...(before.split_merges || []), {
+        id: `split_merge_${Date.now()}`,
+        parent_rect: split.parent_rect,
+        anchor_ids: split.anchor_ids,
+        display_region_ids: split.region_ids,
+      }],
+    };
     selectSplit(null);
     setGuidanceWithRightClickUndo(next, label);
     onRegionDeletedRef.current?.(before);
@@ -690,56 +711,6 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     setStatus(kind === "wall" ? "Edge barrier 추가" : "Split guide 추가");
   }
 
-  function rectsOverlap(a, b) {
-    return a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
-  }
-
-  function edgeWallRect(items) {
-    const points = [];
-    (items || []).forEach((item) => {
-      const line = item.line || item.polyline;
-      if (!Array.isArray(line) || line.length < 2) return;
-      [line[0], line[line.length - 1]].forEach((point) => {
-        if (Array.isArray(point) && point.length >= 2) points.push([Number(point[0]), Number(point[1])]);
-      });
-    });
-    if (!points.length) return null;
-    const xs = points.map((point) => point[0]).filter(Number.isFinite);
-    const ys = points.map((point) => point[1]).filter(Number.isFinite);
-    if (!xs.length || !ys.length) return null;
-    const x1 = Math.min(...xs);
-    const y1 = Math.min(...ys);
-    const x2 = Math.max(...xs);
-    const y2 = Math.max(...ys);
-    return [x1, y1, x2 - x1, y2 - y1];
-  }
-
-  function removeOverlappingEdgeBoxes(existingWalls, nextRect) {
-    const byBox = new Map();
-    const loose = [];
-    (existingWalls || []).forEach((item) => {
-      if (item.box_id) {
-        if (!byBox.has(item.box_id)) byBox.set(item.box_id, []);
-        byBox.get(item.box_id).push(item);
-      } else {
-        loose.push(item);
-      }
-    });
-    const keepBoxIds = new Set();
-    byBox.forEach((items, boxId) => {
-      const rect = edgeWallRect(items);
-      if (!rect || !rectsOverlap(rect, nextRect)) keepBoxIds.add(boxId);
-    });
-    const keepLoose = loose.filter((item) => {
-      const rect = edgeWallRect([item]);
-      return !rect || !rectsOverlap(rect, nextRect);
-    });
-    return [
-      ...Array.from(byBox.entries()).filter(([boxId]) => keepBoxIds.has(boxId)).flatMap(([, items]) => items),
-      ...keepLoose,
-    ];
-  }
-
   function addEdgeBarrierBox(start, end) {
     const x1 = Math.min(start.x, end.x);
     const y1 = Math.min(start.y, end.y);
@@ -749,14 +720,15 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     setEdgeBarrierBox([x1, y1, x2 - x1, y2 - y1]);
   }
 
-  // Edge 박스를 가상 벽 4개로 저장한다. 겹치는 기존 박스는 교체한다(크기 조절도 이 경로).
-  function setEdgeBarrierBox(nextRect, replaceMessage = "겹친 Edge 교체", addMessage = "Edge barrier box 추가") {
+  // Edge 박스를 가상 벽 4개로 저장한다. 크기 조절 시 자기 박스는 항상 교체하고,
+  // 다른 박스는 모서리 살짝 겹침은 허용하되 크게 겹칠 때만 교체한다.
+  function setEdgeBarrierBox(nextRect, replaceMessage = "겹친 Edge 교체", addMessage = "Edge barrier box 추가", options = {}) {
     const [x1, y1, w, h] = nextRect;
     const x2 = x1 + w;
     const y2 = y1 + h;
     const latest = guidanceRef.current || defaultGuidance(null);
     const id = `edge_box_${Date.now()}`;
-    const keptWalls = removeOverlappingEdgeBoxes(latest.virtual_walls || [], nextRect);
+    const keptWalls = removeOverlappingEdgeBoxes(latest.virtual_walls || [], nextRect, options);
     const walls = [
       [[x1, y1], [x2, y1]],
       [[x2, y1], [x2, y2]],
@@ -993,7 +965,21 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
     const view = vpRef.current.ensure(width, height, img);
     transformRef.current = { scale: view.scale, x: view.x, y: view.y, w: img.width, h: img.height };
+    const percent = Math.round(view.scale * 100);
+    const isFit = view.mode === "fit";
+    setZoomHud((cur) => (cur.ready && cur.percent === percent && cur.isFit === isFit ? cur : { percent, isFit, ready: true }));
+    const viewSig = `${Math.round(view.scale * 1000)}|${Math.round(view.x)}|${Math.round(view.y)}|${img.width}x${img.height}|${width}x${height}|${view.mode}`;
+    if (viewSig !== lastViewReportRef.current) {
+      lastViewReportRef.current = viewSig;
+      setViewTick((t) => t + 1);
+      onViewChangeRef.current?.({ scale: view.scale, x: view.x, y: view.y, imageWidth: img.width, imageHeight: img.height, hostWidth: width, hostHeight: height, mode: view.mode });
+    }
     base.add(new Konva.Image({ image: img, x: view.x, y: view.y, width: img.width * view.scale, height: img.height * view.scale }));
+    const cleanImg = cleaningImgRef.current;
+    const cleanAlpha = Math.max(0, Math.min(1, Number(cleaningOpacityRef.current) || 0));
+    if (cleanImg && cleanAlpha > 0 && !maskSinkRef.current && !currentImage.processing_excluded) {
+      base.add(new Konva.Image({ image: cleanImg, x: view.x, y: view.y, width: img.width * view.scale, height: img.height * view.scale, opacity: cleanAlpha }));
+    }
 
     const visibleRegions = currentLayers.regions && !currentImage.processing_excluded ? (currentImage?.regions?.regions || []).filter(region => !regionIsExcluded(region, currentGuidance)) : [];
     const promoted = promotedTgIds(visibleRegions);
@@ -1110,7 +1096,9 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
             selectedTgRef.current = null; setSelectedTg(null);
             selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
             const regionIds = siblings.map((item) => regionId(item)).sort((x, y) => x - y);
+            const splitGuideIds = matchingSplitGuideIds(guidanceRef.current?.split_guides || [], siblings);
             selectSplit({ key, parent_rect: parentRect, region_ids: regionIds,
+              split_guide_ids: splitGuideIds,
               anchor_ids: [...new Set(siblings.flatMap((item) => (item.anchor_ids || []).map(Number)))].sort((x, y) => x - y) });
             setStatus(`${regionIds.map((id) => `R${id}`).join("·")} 분할선 선택 · D 또는 Delete로 분할을 지우고 한 영역으로 합칩니다`);
           });
@@ -1136,11 +1124,15 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         // 벽 box는 점선으로 그려, 그 안쪽의 실제 지워진 영역(실선) 테두리와 겹쳐 보여도 구분되게 한다.
         drawGuideLine(overlay, item.line || item.polyline, EDGE_WALL_COLOR, labeled ? "" : "edge", { dash: [9, 6] });
       });
-      (currentGuidance.split_guides || []).forEach((item) => splitGuidesToDraw.push({
-        line: item.line,
-        color: "#f59e0b",
-        label: "split",
-      }));
+      (currentGuidance.split_guides || []).forEach((item) => {
+        // 반영되어 최적의 주황색 split_line이 그려진 수동선은 중복 노출하지 않는다.
+        if (isSplitGuideApplied(item, visibleRegions)) return;
+        splitGuidesToDraw.push({
+          line: item.line,
+          color: "#f59e0b",
+          label: "split",
+        });
+      });
       (currentGuidance.manual_regions || []).forEach((item) => {
         const isTextBased = regionProcessingBasis(item) === TEXT_BASED;
         const rect = isTextBased ? item.unboxed_rect || item.rect : item.bubble_rect || item.rect;
@@ -1396,7 +1388,13 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     if (x2 - x1 < 8 || y2 - y1 < 8) { redraw(); return; }
     const rect = [x1, y1, x2 - x1, y2 - y1];
     if (usesEdgeBarrier(region)) {
-      setEdgeBarrierBox(rect, `R${regionId(region)} Edge 크기 변경 · 변경사항 적용 시 반영`, `R${regionId(region)} Edge 크기 변경 · 변경사항 적용 시 반영`);
+      const existingBox = edgeBoxForRegion(guidanceRef.current || defaultGuidance(null), region);
+      setEdgeBarrierBox(
+        rect,
+        `R${regionId(region)} Edge 크기 변경 · 변경사항 적용 시 반영`,
+        `R${regionId(region)} Edge 크기 변경 · 변경사항 적용 시 반영`,
+        { replaceBoxId: existingBox?.boxId || null },
+      );
       return;
     }
     const latest = guidanceRef.current || defaultGuidance(null);
@@ -1612,13 +1610,124 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     };
   }, [image?.id, image?.input_url, baseUrl]);
 
+  const loadedCleaningPageRef = useRef(null);
+  useEffect(() => {
+    if (loadedCleaningPageRef.current !== image?.id) cleaningImgRef.current = null;
+    loadedCleaningPageRef.current = image?.id;
+    if (!cleaningUrl) {
+      cleaningImgRef.current = null;
+      redraw();
+      return undefined;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      cleaningImgRef.current = img;
+      redraw();
+    };
+    img.src = cleaningUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+    };
+  }, [image?.id, cleaningUrl]);
+
+  useEffect(() => {
+    if (vpRef.current?.view?.mode === "fit") vpRef.current.fit();
+    else redraw();
+  }, [reserveRightPanel]);
+
   useEffect(() => {
     redraw();
-  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit]);
+  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit, cleaningOpacity]);
 
   const menuAction = action => { setContextMenu(null); action(); };
   const automaticRegion = contextMenu?.region;
+
+  // 선택 영역 옆 Mask Peek: 텍스트 기반(LaMa 등) 영역의 마스킹 결과를 같은 배율로 바로 옆에 띄운다(호버=원본 비교).
+  const maskPeekNode = (() => {
+    void viewTick;
+    if (maskPeekMode === "off" || !cleaningUrl || !image || image.processing_excluded || maskSink || selectedRegionId == null) return null;
+    const host = hostRef.current;
+    const baseImg = imageObjRef.current;
+    if (!host || !baseImg || !baseImg.width || !baseImg.height) return null;
+    const region = imageRegions(image).find((item) => regionId(item) === Number(selectedRegionId) && !regionIsExcluded(item, guidance));
+    if (!region) return null;
+    const isTextBased = regionProcessingBasis(region) === TEXT_BASED;
+    if (maskPeekMode === "text_based" && !isTextBased) return null;
+    const rect = regionDisplayRect(region);
+    if (!Array.isArray(rect) || rect.length < 4 || rect[2] <= 0 || rect[3] <= 0) return null;
+    const pad = Math.max(12, Math.round(Math.max(rect[2], rect[3]) * 0.14));
+    const sx = Math.max(0, rect[0] - pad);
+    const sy = Math.max(0, rect[1] - pad);
+    const sw = Math.min(baseImg.width, rect[0] + rect[2] + pad) - sx;
+    const sh = Math.min(baseImg.height, rect[1] + rect[3] + pad) - sy;
+    if (sw <= 0 || sh <= 0) return null;
+    const wrapW = host.clientWidth || 0;
+    const wrapH = host.clientHeight || 0;
+    if (!wrapW || !wrapH) return null;
+    const t = transformRef.current;
+    const box = { x: t.x + rect[0] * t.scale, y: t.y + rect[1] * t.scale, width: rect[2] * t.scale, height: rect[3] * t.scale };
+    // 최소 가독 폭을 보장하되 캔버스의 36% 폭·55% 높이를 넘지 않게 배율을 맞춘다.
+    const desiredScale = Math.max(t.scale || 1, 130 / sw);
+    const k = Math.min(desiredScale, (wrapW * 0.36) / sw, (wrapH * 0.55) / sh);
+    const pw = Math.round(sw * k);
+    const ph = Math.round(sh * k);
+    const cardW = Math.max(146, pw + 12);
+    const cardH = ph + 36;
+    const gap = 14;
+    const hostTop = host.offsetTop || 0;
+    const hostLeft = host.offsetLeft || 0;
+    const rightX = hostLeft + box.x + box.width + gap;
+    const leftX = hostLeft + box.x - gap - cardW;
+    const left = rightX + cardW <= hostLeft + wrapW - 8 ? rightX : Math.max(hostLeft + 62, leftX);
+    const top = Math.min(Math.max(hostTop + 8, hostTop + box.y - 8), Math.max(hostTop + 8, hostTop + wrapH - cardH - 12));
+    const engineLabel = isTextBased ? (region.inpaint_engine_used ? String(region.inpaint_engine_used).toUpperCase() : "LaMa") : "경계";
+    return (
+      <div className="guidance-mask-peek" style={{ left, top, width: cardW }} aria-label={`R${regionId(region)} 마스킹 결과`}>
+        <div className="guidance-mask-peek-head">
+          <strong>R{regionId(region)} 마스킹 · {engineLabel}</strong>
+          <span>호버=원본</span>
+        </div>
+        <div className="guidance-mask-peek-body" style={{ width: pw, height: ph }} title="마우스를 올리면 원본과 바로 비교됩니다">
+          <div
+            className="guidance-mask-peek-img"
+            style={{
+              width: pw, height: ph,
+              backgroundImage: `url("${cleaningUrl}")`,
+              backgroundSize: `${baseImg.width * k}px ${baseImg.height * k}px`,
+              backgroundPosition: `${-sx * k}px ${-sy * k}px`,
+            }}
+          />
+          {image.input_url ? (
+            <div
+              className="guidance-mask-peek-orig"
+              style={{
+                width: pw, height: ph,
+                backgroundImage: `url("${image.input_url}")`,
+                backgroundSize: `${baseImg.width * k}px ${baseImg.height * k}px`,
+                backgroundPosition: `${-sx * k}px ${-sy * k}px`,
+              }}
+            />
+          ) : null}
+        </div>
+      </div>
+    );
+  })();
+
   return <><div id="stageHost" tabIndex="0" className={["tg-split", "wall", "region-split", "ubox", "bubble", "mask"].includes(tool) ? "drawing" : ""} ref={hostRef} />
+    {maskPeekNode}
+    {zoomHud.ready ? (
+      <div className="canvas-zoom-hud guidance-zoom-hud" role="group" aria-label="캔버스 배율 조작">
+        <button type="button" onClick={() => vpRef.current?.zoomBy(1 / 1.25)} title="축소 (⌘-)">−</button>
+        <button type="button" className="zoom-readout" onClick={() => (zoomHud.isFit ? vpRef.current?.zoom100() : vpRef.current?.fit())} title={zoomHud.isFit ? "100% 실제 크기로 보기 (Shift+0)" : "화면 맞춤 (Shift+1 / ⌘0)"}>
+          {zoomHud.percent}%
+        </button>
+        <button type="button" onClick={() => vpRef.current?.zoomBy(1.25)} title="확대 (⌘+)">+</button>
+        {!zoomHud.isFit ? <button type="button" className="zoom-fit-btn" onClick={() => vpRef.current?.fit()} title="화면 맞춤 (Shift+1 / ⌘0)">맞춤</button> : null}
+      </div>
+    ) : null}
     {contextMenu && createPortal(<div role="menu" aria-label="영역 편집 메뉴" ref={menuRef} className="canvas-context-menu"
       style={{left:contextMenu.x,top:contextMenu.y}} onContextMenu={event => event.preventDefault()} onKeyDown={event => {
         if (event.key === "Tab") { setContextMenu(null); return; }

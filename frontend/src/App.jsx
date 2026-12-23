@@ -1,5 +1,5 @@
 import LiveNumberInput from "./LiveNumberInput.jsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import EditorCanvas from "./EditorCanvas.jsx";
 import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
@@ -7,6 +7,7 @@ import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionL
 import ShortcutHelp from "./ShortcutHelp.jsx";
 import SourceLinks from "./SourceLinks.jsx";
 import PageJump from "./PageJump.jsx";
+import PageFilmstrip from "./PageFilmstrip.jsx";
 import StartScreen from "./StartScreen.jsx";
 import ImagePreview from "./ImagePreview.jsx";
 import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
@@ -67,6 +68,8 @@ import {
   patchTargetsRegion,
   FONT_SCALE_PRESETS,
   DEFAULT_FONT_SCALE_PRESET,
+  FONT_SET_PRESETS,
+  DEFAULT_FONT_SET,
   pxToPt,
   ptToPx,
   strokePxToPt,
@@ -94,7 +97,12 @@ import useGlobalKeyboard, { useShortcutToast } from "./hooks/useGlobalKeyboard.j
 import useReviewProgress from "./hooks/useReviewProgress.js";
 import useSpeakerNotes from "./hooks/useSpeakerNotes.js";
 import DialogHost from "./DialogHost.jsx";
-import { askConfirm, askText } from "./dialogs.js";
+import { askChoice, askConfirm, askText } from "./dialogs.js";
+
+// 상태 메시지가 실패/오류 성격인지 판정해 지속 오류 배너에 노출한다.
+const ERROR_STATUS_RE = /(실패|오류|에러|못했습니다|불러오지 못|중단|HTTP\s*[45]\d\d)/i;
+// "실패 0개"처럼 문제가 없었다는 집계 문구는 오류로 보지 않는다.
+const isErrorStatus = (text) => ERROR_STATUS_RE.test(String(text || "").replace(/(실패|오류)\s*:?\s*0(?!\d)/g, ""));
 
 
 // OCR·번역 AI 경로 이름(홈 화면·편집기 공용)
@@ -148,7 +156,18 @@ export default function App() {
   } = useRecentSessions();
   const [selectedId, setSelectedId] = useState("");
   const [folderPath, setFolderPath] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatusRaw] = useState("");
+  const [errorBanner, setErrorBanner] = useState(null);
+  const setStatus = useCallback((next) => {
+    setStatusRaw((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      const text = String(resolved || "").trim();
+      if (isErrorStatus(text)) {
+        setErrorBanner({ message: text, at: Date.now() });
+      }
+      return resolved;
+    });
+  }, []);
   const [ocrLog, setOcrLog] = useState("");
   const { busyTasks, setBusyTasks, taskLocksRef, runTask } = useBusyTasks(setStatus);
   const [activeTab, setActiveTab] = useState("guidance");
@@ -191,6 +210,29 @@ export default function App() {
   const [taskProgress, setTaskProgress] = useState(null);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [themeMode, setThemeMode] = useState(() => readStored("ct.themeMode", "light", (v) => ["light", "dark-canvas", "dark"].includes(v)));
+  useEffect(() => {
+    document.documentElement.dataset.theme = themeMode;
+  }, [themeMode]);
+  function cycleThemeMode() {
+    setThemeMode((cur) => {
+      const order = ["light", "dark-canvas", "dark"];
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      writeStored("ct.themeMode", next);
+      const label = next === "dark" ? "다크 모드" : next === "dark-canvas" ? "어두운 캔버스" : "라이트 모드";
+      setStatus(`화면 테마: ${label}`);
+      return next;
+    });
+  }
+  const [filmstripOpen, setFilmstripOpen] = useState(() => readStored("ct.filmstripOpen", false, (v) => typeof v === "boolean"));
+  const [editorViewState, setEditorViewState] = useState(null);
+  function toggleFilmstrip() {
+    setFilmstripOpen((cur) => {
+      const next = !cur;
+      writeStored("ct.filmstripOpen", next);
+      return next;
+    });
+  }
   function handlePageCropped(result) {
     if (Array.isArray(result?.images)) setImages(result.images);
     if (result?.image) {
@@ -275,13 +317,53 @@ export default function App() {
       return !current;
     });
   }
-  const [inspectorDocked, setInspectorDocked] = useState(() => readStored("ct.inspectorDocked", false, (v) => typeof v === "boolean"));
+  const [inspectorDocked, setInspectorDocked] = useState(() => readStored("ct.inspectorDocked", true, (v) => typeof v === "boolean"));
   function toggleInspectorDocked() {
     setInspectorDocked((current) => {
       writeStored("ct.inspectorDocked", !current);
       return !current;
     });
   }
+  const [cleaningLayerOn, setCleaningLayerOn] = useState(false);
+  const [cleaningLayerOpacity, setCleaningLayerOpacity] = useState(() => readStored("ct.cleaningLayerOpacity", 100, (v) => Number.isFinite(v) && v >= 0 && v <= 100));
+  const [maskPeekMode, setMaskPeekMode] = useState(() => readStored("ct.maskPeekMode.v2", "off", (v) => ["text_based", "all", "off"].includes(v)));
+  const [guidanceLayersOpen, setGuidanceLayersOpen] = useState(() => readStored("ct.guidanceLayersOpen", false, (v) => typeof v === "boolean"));
+  const [holdFlipMask, setHoldFlipMask] = useState(false);
+  function changeCleaningOpacity(val) {
+    const next = Math.max(0, Math.min(100, Number(val) || 0));
+    setCleaningLayerOpacity(next);
+    writeStored("ct.cleaningLayerOpacity", next);
+    if (next > 0 && !cleaningLayerOn) setCleaningLayerOn(true);
+  }
+  function changeMaskPeekMode(mode) {
+    setMaskPeekMode(mode);
+    writeStored("ct.maskPeekMode.v2", mode);
+  }
+  function toggleGuidanceLayersOpen() {
+    setGuidanceLayersOpen((cur) => {
+      writeStored("ct.guidanceLayersOpen", !cur);
+      return !cur;
+    });
+  }
+  // 영역 분석 탭에서 \ 키를 누르고 있는 동안 원본 ↔ 마스킹 결과를 즉시 반전 비교한다.
+  useEffect(() => {
+    if (!workspaceStarted || activeTab !== "guidance") { setHoldFlipMask(false); return undefined; }
+    const isTyping = (target) => ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName) || Boolean(target?.isContentEditable);
+    const onDown = (event) => {
+      if (event.code !== "Backslash" || event.repeat || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
+      setHoldFlipMask(true);
+    };
+    const onUp = (event) => { if (event.code === "Backslash") setHoldFlipMask(false); };
+    const onBlur = () => setHoldFlipMask(false);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [workspaceStarted, activeTab]);
   const [wideViewport, setWideViewport] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1280 : true));
   useEffect(() => {
     const onResize = () => setWideViewport(window.innerWidth >= 1280);
@@ -296,7 +378,18 @@ export default function App() {
   const [overlayFocusRect, setOverlayFocusRect] = useState(null);
   const [guidance, setGuidance] = useState(defaultGuidance(null));
   const [overlayGuidance, setOverlayGuidance] = useState(defaultOverlayGuidance(null));
-  const [layers, setLayers] = useState({ tg: true, regions: true, guidance: true });
+  const [layers, setLayersState] = useState(() => readStored(
+    "ct.guidanceLayers",
+    { tg: false, regions: true, guidance: true },
+    (v) => v && typeof v === "object" && typeof v.tg === "boolean" && typeof v.regions === "boolean" && typeof v.guidance === "boolean",
+  ));
+  function setLayers(next) {
+    setLayersState((cur) => {
+      const resolved = typeof next === "function" ? next(cur) : next;
+      writeStored("ct.guidanceLayers", resolved);
+      return resolved;
+    });
+  }
   const [extraPrompt, setExtraPrompt] = useState("");
   const [ocrModels, setOcrModels] = useState([]);
   const [ocrDefaultModel, setOcrDefaultModel] = useState("");
@@ -330,9 +423,8 @@ export default function App() {
   const [aiEraseMode, setAiEraseMode] = useState("erase");
   // 불러온 가로 이미지를 분석 시작 때 나눌지(기본 켜짐). 표지처럼 가운데 한 장인 이미지는 가운데만 남긴다.
   const [splitLandscape, setSplitLandscape] = useState(() => readStored("ct.splitLandscape", true, (v) => typeof v === "boolean"));
-  // 좁은 창(영역 분석 1279px 이하, 글자 입히기 1400px 이하)에서 보조 창(비교 미리보기·원본)을 접어 캔버스에 자리를 준다.
-  // 넓은 창에서는 CSS가 토글과 접힘을 무시하므로 레이아웃이 그대로다.
-  const [secondaryPanes, setSecondaryPanes] = useState(() => readStored("ct.secondaryPanes", { compare: true, original: true }, (v) => v && typeof v === "object"));
+  // 16:9 와이드 화면에서 세로형 만화 2장을 나란히 보는 편이 공간 활용이 좋아 기본 펼침으로 두고, 좁은 화면·집중 확대 시 '나란히 비교'로 접는다.
+  const [secondaryPanes, setSecondaryPanes] = useState(() => readStored("ct.secondaryPanes.v3", { compare: true, original: true }, (v) => v && typeof v === "object"));
   // 글자 입히기 오른쪽 패널의 세부 스타일(색·외곽선·기본 글꼴) 접기.
   // 9개 글자 스타일 그리드는 항상 한눈에 보이고, 세부 옵션만 접었다 펼쳐 대사 리스트 자리를 확보한다.
   const [overlayStyleOpen, setOverlayStyleOpen] = useState(() => readStored("ct.overlayStyleDetailsOpen", false, (v) => typeof v === "boolean"));
@@ -345,7 +437,7 @@ export default function App() {
   function toggleSecondaryPane(name) {
     setSecondaryPanes((current) => {
       const next = { ...current, [name]: current[name] === false };
-      writeStored("ct.secondaryPanes", next);
+      writeStored("ct.secondaryPanes.v3", next);
       return next;
     });
   }
@@ -361,13 +453,16 @@ export default function App() {
   const [autoOverlayPreview, setAutoOverlayPreview] = useState(true);
   // 프로젝트 글자 크기 프리셋(project.json overlay_font_scale_preset). 바꾸면 이미 그린 페이지를 모두 다시 그린다.
   const [fontScalePreset, setFontScalePreset] = useState(DEFAULT_FONT_SCALE_PRESET);
+  const [fontSet, setFontSet] = useState(DEFAULT_FONT_SET);
+  const [fontSets, setFontSets] = useState(FONT_SET_PRESETS);
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
   // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 작품마다 다르므로 기본값은 없다. 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
   const [bodyFontPt, setBodyFontPt] = useState("");
   const [bodyFontDraft, setBodyFontDraft] = useState("");
   const bodyFontLoadedRef = useRef("");
-  // 프로젝트를 만들기 전(홈 화면)에 고른 프리셋. 프로젝트가 생기면 처음 읽을 때 한 번 저장한다.
+  // 프로젝트를 만들기 전(홈 화면)에 고른 프리셋·폰트 세트. 프로젝트가 생기면 처음 읽을 때 한 번 저장한다.
   const pendingFontScaleRef = useRef("");
+  const pendingFontSetRef = useRef("");
   // 서버에 기록된 이 프로젝트의 마지막 페이지(refresh가 채운다)
   const serverLastImageIdRef = useRef("");
   const [overlayEditVersion, setOverlayEditVersion] = useState(0);
@@ -604,7 +699,8 @@ export default function App() {
   });
   // 확인한 페이지 집계와 번역 알림(60%·80%·마지막 페이지·자동 번역), 대사 검수 상태. 네 effect는 이 자리에서 원래 순서대로 돈다.
   const {
-    dialogueReview, setDialogueReview, ocrPromptOff, ocrAutoStart, lastPagePrompt, setLastPagePrompt,
+    dialogueReview, setDialogueReview, manualReviewedIds, toggleManualReviewed, persistDialogueReviewEntry,
+    ocrPromptOff, ocrAutoStart, lastPagePrompt, setLastPagePrompt,
     ocrBatchCandidates, ocrReachedMilestone, showOcrPrompt,
     translateRemainingFromLastPage, dismissOcrPrompt, markOcrMilestone, setProjectOcrAutoStart, changeOcrPromptOff,
   } = useReviewProgress({
@@ -632,6 +728,17 @@ export default function App() {
     const state = ocrStateForImage(img);
     return state === "failed";
   });
+  const askPageIds = useMemo(() => {
+    const ids = new Set();
+    Object.entries(dialogueReview || {}).forEach(([key, entry]) => {
+      if (entry?.status === "ask") {
+        const pageId = key.split("|")[0];
+        if (pageId) ids.add(pageId);
+      }
+    });
+    return ids;
+  }, [dialogueReview]);
+  const filmstripAttentionCount = ocrNeedsAttentionImages.length + askPageIds.size;
   const finalImages = images.filter((img) => Boolean(img.final_url));
   const unresolvedFinalImages = images.filter((img) => !img.final_url);
   const missingFinalImages = images.filter((img) => !img.processing_excluded && (!img.final_url || isImageGenerationFallback(img)));
@@ -680,7 +787,24 @@ export default function App() {
     setFontScalePreset(preset);
     if (!sid) { pendingFontScaleRef.current = preset; return; }
     const label = FONT_SCALE_PRESETS.find((item) => item.id === preset)?.label || preset;
-    if (!await redrawWithFontSettings(sid, { preset }, label)) setFontScalePreset(previous);
+    if (!await redrawWithFontSettings(sid, { preset }, label, "글자 크기")) setFontScalePreset(previous);
+  }
+
+  // 프로젝트 폰트 세트를 바꾸면 서버가 저장한 뒤 이미 그린 페이지를 모두 새 세트로 다시 그린다(유료 호출 없음).
+  async function changeFontSet(nextSet) {
+    const sid = sessionIdRef.current;
+    if (!nextSet || nextSet === fontSet || fontScaleBusy) return;
+    const previous = fontSet;
+    const previousFontPath = fontPath;
+    const nextMeta = fontSets.find((item) => item.id === nextSet);
+    setFontSet(nextSet);
+    if (nextMeta?.default_font) setFontPath(nextMeta.default_font);
+    if (!sid) { pendingFontSetRef.current = nextSet; return; }
+    const label = nextMeta?.label || nextSet;
+    if (!await redrawWithFontSettings(sid, { font_set: nextSet }, label, "폰트 세트")) {
+      setFontSet(previous);
+      setFontPath(previousFontPath);
+    }
   }
 
   // 대표 글자 크기를 정하면 자동 크기가 ±20% 안인 대사를 모두 그 크기로 맞춰 다시 그린다. 빈 값이면 끈다.
@@ -688,28 +812,28 @@ export default function App() {
     const sid = sessionIdRef.current;
     const next = value === "" ? "" : Math.round(Number(value));
     if (!sid || fontScaleBusy || next === bodyFontPt) return;
-    if (await redrawWithFontSettings(sid, { body_font_pt: next || 0 }, next ? `대표 ${next}pt` : "대표 크기 없음") && sessionIdRef.current === sid) {
+    if (await redrawWithFontSettings(sid, { body_font_pt: next || 0 }, next ? `대표 ${next}pt` : "대표 크기 없음", "글자 크기") && sessionIdRef.current === sid) {
       setBodyFontPt(next);
       setBodyFontDraft(next);
     }
   }
 
-  async function redrawWithFontSettings(sid, settings, label) {
+  async function redrawWithFontSettings(sid, settings, label, subject = "글자 크기") {
     setFontScaleBusy(true);
     try {
       let result = null;
       await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, ...settings, font_path: fontPath || null }) }, (event) => {
         if (sessionIdRef.current !== sid) return;
-        if (event.type === "start") setStatus(`글자 크기를 '${label}'로 바꾸고 ${event.total}장을 다시 그립니다.`);
-        if (event.type === "progress") setStatus(`글자 크기 '${label}' 다시 그리는 중 ${event.done}/${event.total}`);
+        if (event.type === "start") setStatus(`${subject}를 '${label}'로 바꾸고 ${event.total}장을 다시 그립니다.`);
+        if (event.type === "progress") setStatus(`${subject} '${label}' 다시 그리는 중 ${event.done}/${event.total}`);
         if (event.type === "complete") result = event;
       });
       if (sessionIdRef.current !== sid) return true;
       await refresh(sid);
-      setStatus(result ? `글자 크기를 '${label}'로 바꿨습니다. ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.` : `글자 크기를 '${label}'로 바꿨습니다.`);
+      setStatus(result ? `${subject}를 '${label}'로 바꿨습니다. ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.` : `${subject}를 '${label}'로 바꿨습니다.`);
       return true;
     } catch (err) {
-      setStatus(`글자 크기 변경 실패: ${String(err.message || err)}`);
+      setStatus(`${subject} 변경 실패: ${String(err.message || err)}`);
       return false;
     } finally {
       setFontScaleBusy(false);
@@ -829,6 +953,42 @@ export default function App() {
     currentGuidanceRef.current = cloneJson(nextItem.guidance);
     setGuidance(cloneJson(nextItem.guidance));
     setStatus(`Redo: ${nextItem.label}`);
+  }
+
+  function jumpGuidanceUndo(targetIndex) {
+    // targetIndex(0-based in guidanceUndoStack)의 스냅샷까지 한 번에 되돌린다.
+    if (targetIndex < 0 || targetIndex >= guidanceUndoStack.length) return;
+    const current = currentGuidanceRef.current || defaultGuidance(null);
+    const chosen = guidanceUndoStack[targetIndex];
+    const popped = guidanceUndoStack.slice(targetIndex + 1);
+    const nextRedo = [
+      ...guidanceRedoStack,
+      { guidance: cloneJson(current), label: guidanceUndoStack[guidanceUndoStack.length - 1]?.label || "편집" },
+      ...popped.reverse().map((item) => ({ guidance: cloneJson(item.guidance), label: item.label })),
+    ].slice(-30);
+    setGuidanceUndoStack(guidanceUndoStack.slice(0, targetIndex));
+    setGuidanceRedoStack(nextRedo);
+    currentGuidanceRef.current = cloneJson(chosen.guidance);
+    setGuidance(cloneJson(chosen.guidance));
+    setStatus(`Undo: ${chosen.label} 이전으로 복원`);
+  }
+
+  function jumpGuidanceRedo(targetIndex) {
+    // targetIndex(0-based in guidanceRedoStack, 끝이 가장 최근 Undo)까지 다시 실행한다.
+    if (targetIndex < 0 || targetIndex >= guidanceRedoStack.length) return;
+    const current = currentGuidanceRef.current || defaultGuidance(null);
+    const chosen = guidanceRedoStack[targetIndex];
+    const skipped = guidanceRedoStack.slice(targetIndex + 1);
+    const nextUndo = [
+      ...guidanceUndoStack,
+      { guidance: cloneJson(current), label: chosen.label },
+      ...skipped.reverse().map((item) => ({ guidance: cloneJson(item.guidance), label: item.label })),
+    ].slice(-30);
+    setGuidanceUndoStack(nextUndo);
+    setGuidanceRedoStack(guidanceRedoStack.slice(0, targetIndex));
+    currentGuidanceRef.current = cloneJson(chosen.guidance);
+    setGuidance(cloneJson(chosen.guidance));
+    setStatus(`Redo: ${chosen.label}`);
   }
 
   function setGuidanceDirect(nextGuidance, statusText) {
@@ -1070,8 +1230,11 @@ export default function App() {
       const manualSize = Number(override.font_size);
       const fontSizeManual = Number.isFinite(manualSize) && manualSize > 0;
       const fontSize = fontSizeManual ? Math.round(manualSize) : overlayItemFontSize(region);
+      const layoutEntry = overlayLayoutEntry(selected, region);
       const warnings = [];
       if (!translation && !preserved) warnings.push("빈 번역");
+      if (layoutEntry?.overflow) warnings.push("넘침");
+      if (layoutEntry?.min_font_clamped) warnings.push("최소 크기");
       return {
         rid,
         region: preserved ? { ...region, preserve_original: true } : region,
@@ -1090,14 +1253,42 @@ export default function App() {
     const row = dialogueRows().find((item) => item.rid === String(rid));
     if (!row || !selected) return false;
     const key = `${selected.id}|${row.rid}`;
+    const removing = Boolean(toggle && row.status === status);
+    const nextEntry = removing ? null : { status, text: row.translation };
     setDialogueReview((current) => {
       const next = { ...current };
-      if (toggle && row.status === status) delete next[key];
-      else next[key] = { status, text: row.translation };
+      if (removing) delete next[key];
+      else next[key] = nextEntry;
       writeStored(`ct.dialogueReview.${sessionId || ""}`, next);
       return next;
     });
+    persistDialogueReviewEntry(key, nextEntry);
     return true;
+  }
+
+  function jumpToNextNeedsReviewPage() {
+    if (!images.length) return;
+    const total = images.length;
+    const start = currentIndex >= 0 ? currentIndex : -1;
+    // 1순위: 질문 대사가 있는 다음 페이지, 2순위: 아직 수동 검토 완료가 아닌 다음 페이지
+    for (const mode of ["ask", "unreviewed"]) {
+      for (let step = 1; step <= total; step += 1) {
+        const idx = (start + step) % total;
+        const img = images[idx];
+        if (!img || img.processing_excluded) continue;
+        if (mode === "ask" && askPageIds.has(img.id)) {
+          selectImage(img);
+          setStatus(`질문 표시가 있는 ${idx + 1}쪽(${img.name || img.id})으로 이동했습니다.`);
+          return;
+        }
+        if (mode === "unreviewed" && !manualReviewedIds.has(img.id) && (activeTab !== "overlay" || img.final_url)) {
+          selectImage(img);
+          setStatus(`미검토 ${idx + 1}쪽(${img.name || img.id})으로 이동했습니다.`);
+          return;
+        }
+      }
+    }
+    setStatus("모든 처리 대상 페이지의 수동 검토가 완료되었습니다.");
   }
 
   function moveDialogue(step) {
@@ -1275,6 +1466,17 @@ export default function App() {
     } else {
       // 저장값이 없으면 서버가 정한 실제 적용값(프리셋 도입 전 프로젝트는 '말풍선 채우기')을 보여 준다.
       setFontScalePreset(savedFontScale || data.font_scale_preset || DEFAULT_FONT_SCALE_PRESET);
+    }
+    const savedFontSet = data.session?.overlay_font_set || "";
+    const pendingFontSet = pendingFontSetRef.current;
+    if (!savedFontSet && pendingFontSet) {
+      pendingFontSetRef.current = "";
+      setFontSet(pendingFontSet);
+      apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, font_set: pendingFontSet }) }, () => {})
+        .catch((err) => setStatus(`폰트 세트 저장 실패: ${String(err.message || err)}`));
+    } else {
+      const nextSet = savedFontSet || data.font_set || DEFAULT_FONT_SET;
+      setFontSet(nextSet);
     }
     // OCR·번역 모델(LLM 경로)은 프로젝트에 저장한다. 예전에 이 브라우저에만 저장한 값은 한 번 서버로 옮긴다.
     const serverOcrModel = data.session?.ocr_model || "";
@@ -1462,6 +1664,7 @@ export default function App() {
     api("/api/fonts").then((data) => {
       setFonts(data.fonts || []);
       setFontPath(data.default || "");
+      if (Array.isArray(data.font_sets) && data.font_sets.length) setFontSets(data.font_sets);
     }).catch(() => {});
     api("/api/ocr-models").then((data) => {
       setOcrModels(Array.isArray(data.models) ? data.models : []);
@@ -1537,7 +1740,7 @@ export default function App() {
   }, [overlayEditVersion]);
 
   // 보고 있는 페이지 자동 분석과 다음 페이지 미리 분석. 두 effect는 이 자리(페이지 상태 동기화 effect 다음)에서 이 순서로 돈다.
-  const { prefetchEnabled, prefetchingId, prefetchPromiseRef, changePrefetchEnabled, startEarlyAnalysis, earlyProgress } = useAutoAnalysis({
+  const { autoAnalyzeOnVisit, changeAutoAnalyzeOnVisit, prefetchEnabled, prefetchingId, prefetchPromiseRef, changePrefetchEnabled, startEarlyAnalysis, earlyProgress } = useAutoAnalysis({
     workspaceStarted, generationReviewMode, activeTab, selected, sessionId, images,
     inputBusy, analyzeBusy, guidanceBusy, routeBusy, busyTasks,
     autoAnalysisRequestedRef, sessionIdRef, taskLocksRef, setStatus, analyze, applyImageRecord,
@@ -1767,6 +1970,34 @@ export default function App() {
       const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
       showShortcutToast(`${label} ${{ left: "왼쪽", center: "가운데", right: "오른쪽" }[align]} 정렬`);
     },
+    "overlay.boldToggle": () => {
+      const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
+      if (!keys.length) return;
+      const allBold = keys.every((k) => overlayRegionValue(overlayGuidance, k).font_bold === true);
+      const next = !allBold;
+      updateOverlayStyle({ font_bold: next }, "bold");
+      const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
+      showShortcutToast(`${label} 굵게 ${next ? "켬" : "끔"}`);
+    },
+    "overlay.italicToggle": () => {
+      const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
+      if (!keys.length) return;
+      const allItalic = keys.every((k) => overlayRegionValue(overlayGuidance, k).font_italic === true);
+      const next = !allItalic;
+      updateOverlayStyle({ font_italic: next }, "italic");
+      const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
+      showShortcutToast(`${label} 기울임 ${next ? "켬" : "끔"}`);
+    },
+    "overlay.writingMode": (_event, mode) => {
+      const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
+      if (!keys.length) return;
+      const patch = mode === "vertical"
+        ? { force_vertical: true, force_horizontal: false }
+        : { force_horizontal: true, force_vertical: false };
+      updateOverlayStyle(patch, "writing");
+      const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
+      showShortcutToast(`${label} ${mode === "vertical" ? "세로쓰기" : "가로쓰기"}`);
+    },
     "overlay.orientation": () => cycleOverlayWritingMode(selectedRegionRefValue()),
     apply: (event) => {
       if (typeof event.target?.blur === "function" && event.target !== document.body) event.target.blur();
@@ -1876,17 +2107,23 @@ export default function App() {
   }
 
   // 폴더 선택 창에서 고른 경로는 state 반영 전에 바로 넘겨받는다. 버튼 클릭 이벤트는 경로로 쓰지 않는다.
-  async function importPath(pathOverride) {
-    const requestSid = sessionId;
+  // 기본은 항상 폴더 기준 새 프로젝트를 만들고, appendToCurrent=true일 때만 현재 준비 중인 프로젝트에 추가한다.
+  async function importPath(pathOverride, options = {}) {
+    const append = Boolean(options?.appendToCurrent && sessionId);
+    const requestSid = append ? sessionId : "";
     const path = typeof pathOverride === "string" ? pathOverride : folderPath;
-    await runTask("input", "폴더 import", async () => {
+    if (!append && sessionId) {
+      startEarlyAnalysis("");
+      projectNameDirtyRef.current = false;
+    }
+    await runTask("input", append ? "현재 프로젝트에 폴더 추가" : "새 프로젝트 불러오기", async () => {
       const result = await api("/api/import-path", { method: "POST", body: JSON.stringify({ session_id: requestSid, path, recursive: true }) });
       await adoptCreatedSession(requestSid, result.session_id);
       const imgs = await refresh(result.session_id);
       if (result.imported > 0) {
         scheduleLazyRefresh(result.session_id);
-        setImportNameFocusRequest((request) => request + 1);
-        // 방금 등록한 프로젝트가 홈의 최근 목록에 바로 보이게 한다.
+        if (!append) setImportNameFocusRequest((request) => request + 1);
+        // 방금 등록·갱신한 프로젝트가 홈의 최근 목록에 바로 보이게 한다.
         refreshRecentSessions();
       }
       setImageStatuses({});
@@ -1895,19 +2132,29 @@ export default function App() {
         selectedIdRef.current = imgs[0].id;
       }
       setActiveTab("guidance");
-      return { logs: `${result.imported}개 이미지 import 완료. 캐시 확인은 백그라운드에서 진행 중` };
+      return {
+        logs: append
+          ? `현재 프로젝트에 ${result.imported}개 이미지 추가 완료. 캐시 확인은 백그라운드에서 진행 중`
+          : `새 프로젝트로 ${result.imported}개 이미지 import 완료. 캐시 확인은 백그라운드에서 진행 중`,
+      };
     });
   }
 
-  async function uploadFromInput(input) {
-    await uploadFiles(Array.from(input.files || []), input);
+  async function uploadFromInput(input, options = {}) {
+    await uploadFiles(Array.from(input.files || []), input, options);
   }
 
   // 파일 input과 Start page 드롭 영역이 같은 업로드 경로를 쓴다.
-  async function uploadFiles(files, input = null) {
+  // 기본은 항상 새 프로젝트를 만들고, appendToCurrent=true일 때만 현재 준비 중인 프로젝트에 추가한다.
+  async function uploadFiles(files, input = null, options = {}) {
     if (!files.length) return;
-    const requestSid = sessionId;
-    await runTask("input", "업로드", async () => {
+    const append = Boolean(options?.appendToCurrent && sessionId);
+    const requestSid = append ? sessionId : "";
+    if (!append && sessionId) {
+      startEarlyAnalysis("");
+      projectNameDirtyRef.current = false;
+    }
+    await runTask("input", append ? "현재 프로젝트에 파일 추가" : "새 프로젝트 업로드", async () => {
       const form = new FormData();
       files.forEach((file) => form.append("files", file));
       const folderName = files[0]?.webkitRelativePath?.split("/")[0] || "";
@@ -1916,14 +2163,18 @@ export default function App() {
       await refresh(result.session_id);
       if (result.imported > 0) {
         scheduleLazyRefresh(result.session_id);
-        setImportNameFocusRequest((request) => request + 1);
-        // 방금 등록한 프로젝트가 홈의 최근 목록에 바로 보이게 한다.
+        if (!append) setImportNameFocusRequest((request) => request + 1);
+        // 방금 등록·갱신한 프로젝트가 홈의 최근 목록에 바로 보이게 한다.
         refreshRecentSessions();
       }
       setImageStatuses({});
       setActiveTab("guidance");
       if (input) input.value = "";
-      return { logs: `${result.imported}개 이미지 업로드 완료. 캐시 확인은 백그라운드에서 진행 중` };
+      return {
+        logs: append
+          ? `현재 프로젝트에 ${result.imported}개 이미지 추가 완료. 캐시 확인은 백그라운드에서 진행 중`
+          : `새 프로젝트로 ${result.imported}개 이미지 업로드 완료. 캐시 확인은 백그라운드에서 진행 중`,
+      };
     });
   }
 
@@ -2055,8 +2306,51 @@ export default function App() {
     api("/api/lama/release", { method: "POST" }).catch(() => {});
   }
 
-  function returnToStartPage() {
-    // 프로젝트는 저장된 채로 남으므로 확인을 묻지 않는다.
+  // 미적용 가이드(guidanceDirty)가 있을 때 페이지 이동·홈 이탈·창 닫기 전 유실을 막는다.
+  const guidanceDirtyRef = useRef(false);
+  guidanceDirtyRef.current = guidanceDirty;
+  useEffect(() => {
+    if (!workspaceStarted || !guidanceDirty) return undefined;
+    const onBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [workspaceStarted, guidanceDirty]);
+
+  async function confirmLeaveDirtyGuidance(destinationLabel = "다른 페이지로 이동") {
+    if (!guidanceDirtyRef.current || !selectedRef.current || selectedRef.current.processing_excluded) return true;
+    const choice = await askChoice({
+      title: "적용하지 않은 변경사항이 있습니다",
+      message: `${selectedRef.current.name || selectedRef.current.id}에 적용 전 영역 가이드 변경이 있습니다. ${destinationLabel} 전에 어떻게 할까요?`,
+      choices: [
+        { value: "cancel", label: "머무르기", cancel: true },
+        { value: "discard", label: "버리고 이동", danger: true },
+        { value: "apply", label: "적용 후 이동", primary: true },
+      ],
+    });
+    if (choice === "apply") {
+      clearTimeout(autoApplyTimerRef.current);
+      const ok = await applyGuidance();
+      return Boolean(ok);
+    }
+    return choice === "discard";
+  }
+
+  async function returnToStartPage() {
+    if (!await confirmLeaveDirtyGuidance("홈으로 이동")) return;
+    // 프로젝트는 저장된 채로 남기고, 홈은 항상 새 프로젝트를 바로 만들 수 있는 빈 상태로 돌아간다.
+    setErrorBanner(null);
+    startEarlyAnalysis("");
+    setSessionTracked("");
+    setProjectName("");
+    projectNameDirtyRef.current = false;
+    setImages([]);
+    setSelectedId("");
+    selectedIdRef.current = "";
+    setImageStatuses({});
+    setFolderPath("");
     setWorkspaceStarted(false);
     forgetOpenWorkspace();
     releaseLamaWorker();
@@ -2324,6 +2618,7 @@ export default function App() {
 
   async function runFinal(force = false) {
     if (!selected || !pageDetailReady()) return;
+    if (keepsAiTranslatedFinal(selected)) return;
     if (taskLocksRef.current.has("ocr")) {
       setStatus("번역 작업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
       return;
@@ -2776,17 +3071,21 @@ export default function App() {
     generateMissingFinals({ imageIds: [selected.id], force: true });
   }
 
-  function selectImage(img) {
+  async function selectImage(img, options = {}) {
     if (!img?.id) return;
+    if (!options.force && img.id !== selectedIdRef.current) {
+      const ok = await confirmLeaveDirtyGuidance(`${img.name || img.id}(으)로 이동`);
+      if (!ok) return;
+    }
     setSelectedId(img.id);
     selectedIdRef.current = img.id;
     setStatus(`${img.name} 선택`);
   }
 
-  function selectImageByIndex(index) {
+  function selectImageByIndex(index, options = {}) {
     if (!images.length) return;
     const nextIndex = Math.min(images.length - 1, Math.max(0, index));
-    selectImage(images[nextIndex]);
+    selectImage(images[nextIndex], options);
   }
 
   function ocrStateForImage(img) {
@@ -2895,6 +3194,35 @@ export default function App() {
     );
   }
 
+  // 굵게(B)·기울임(I) 토글. 여러 박스를 골랐으면 모두에 적용된다.
+  function renderEmphasisButtons() {
+    const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
+    const allBold = keys.length > 0 && keys.every((k) => overlayRegionValue(overlayGuidance, k).font_bold === true);
+    const allItalic = keys.length > 0 && keys.every((k) => overlayRegionValue(overlayGuidance, k).font_italic === true);
+    return (
+      <span className="overlay-align-buttons overlay-emphasis-buttons" role="group" aria-label="굵게·기울임">
+        <button
+          type="button"
+          className={allBold ? "active" : ""}
+          onClick={() => updateOverlayStyle({ font_bold: !allBold }, "bold")}
+          disabled={!keys.length}
+          title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 굵게 (B)` : "굵게 (B) — Bold 폰트 자동 교체 또는 보정"}
+          aria-label="굵게 (B)"
+          aria-pressed={allBold}
+        ><strong style={{ fontWeight: 800 }}>B</strong></button>
+        <button
+          type="button"
+          className={allItalic ? "active" : ""}
+          onClick={() => updateOverlayStyle({ font_italic: !allItalic }, "italic")}
+          disabled={!keys.length}
+          title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 기울임 (I)` : "기울임 (I) — 11° 기울임"}
+          aria-label="기울임 (I)"
+          aria-pressed={allItalic}
+        ><em style={{ fontStyle: "italic", fontFamily: "Georgia, serif" }}>I</em></button>
+      </span>
+    );
+  }
+
   // 쓰기 방향(가로·세로). 편집 툴바와 같은 아이콘이고, 여러 박스를 골랐으면 모두에 적용된다.
   function renderWritingModeButtons() {
     const choiceOf = (key) => {
@@ -2907,15 +3235,15 @@ export default function App() {
     const apply = (mode) => updateOverlayStyle(mode === "vertical" ? { force_vertical: true, force_horizontal: false } : { force_horizontal: true, force_vertical: false }, "writing");
     return (
       <span className="overlay-align-buttons overlay-writing-buttons" role="group" aria-label="쓰기 방향">
-        {[["horizontal", "가로쓰기"], ["vertical", "세로쓰기"]].map(([mode, label]) => (
+        {[["horizontal", "가로쓰기", "H"], ["vertical", "세로쓰기", "V"]].map(([mode, label, keyHint]) => (
           <button
             key={mode}
             type="button"
             className={current === mode ? "active" : ""}
             onClick={() => apply(mode)}
             disabled={!keys.length}
-            title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 ${label}` : `${label} (O 키로 전환)`}
-            aria-label={label}
+            title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 ${label} (${keyHint})` : `${label} (${keyHint} · O 키로 전환)`}
+            aria-label={`${label} (${keyHint})`}
           ><WritingIcon vertical={mode === "vertical"} /></button>
         ))}
       </span>
@@ -3300,6 +3628,8 @@ export default function App() {
       ocrModels={ocrModels} ocrModel={effectiveOcrModel} ocrDefaultModel={ocrDefaultModel} ocrKeyReady={ocrKeyReady}
       onOcrModelChange={changeOcrRoute}
       fontScalePreset={fontScalePreset} onFontScalePresetChange={changeFontScalePreset} fontScaleBusy={fontScaleBusy}
+      fontSet={fontSet} fontSets={fontSets} onFontSetChange={changeFontSet}
+      themeMode={themeMode} onCycleTheme={cycleThemeMode}
       earlyProgress={earlyProgress} prefetchEnabled={prefetchEnabled}
       status={status} setStatus={setStatus} homeNotice={homeNotice} onDismissHomeNotice={() => setHomeNotice("")}
     /><DialogHost /></>;
@@ -3352,24 +3682,34 @@ export default function App() {
   const guidanceInspectorBody = (selectedGuidanceRegion || selectedTg != null) ? (
     <div className="inspector">
       {selectedIsTextBased ? <div className="inspector-row">
-        <span className="inspector-label">지우기</span>
-        <div className="segmented" role="radiogroup" aria-label="지우기 방식">
-          {ERASE_OPTIONS.map(({ value, label, hint }) => {
-            const active = value === "ai" ? Boolean(regionAiPatch) : !regionAiPatch && effectiveEngine === value;
+        <span className="inspector-label">대사 지우기</span>
+        <div className="segmented erase-local-seg" role="radiogroup" aria-label="대사 지우기 방식">
+          {ERASE_OPTIONS.filter((opt) => opt.value !== "ai").map(({ value, label, hint }) => {
+            const active = !regionAiPatch && effectiveEngine === value;
             return (
               <button key={label} role="radio" aria-checked={active} className={active ? "active" : ""} disabled={anyBusy} onClick={() => chooseRegionErase(value)}
-                title={hint}>{label}{value === "ai" ? TOKEN_TAG : null}</button>
+                title={hint}>{label}</button>
             );
           })}
         </div>
+        <button
+          type="button"
+          className={`inspector-wide-button${regionAiPatch && regionAiPatch.mode !== "redraw" ? " active" : ""}`}
+          disabled={anyBusy}
+          onClick={() => chooseRegionErase("ai")}
+          title={ERASE_OPTIONS.find((opt) => opt.value === "ai")?.hint}
+        >
+          AI로 이 영역 지우기{TOKEN_TAG}
+        </button>
         {regionAiPatch ? <small className="inspector-pending">{regionAiPatch.mode === "redraw" ? `AI로 효과음을 다시 그림${regionAiPatch.redraw_text ? ` 「${regionAiPatch.redraw_text}」` : ""}` : "AI로 지운 배경"} 적용됨 · 다른 방식을 고르면 해제됩니다</small>
           : enginePending !== engineSaved ? <small className="inspector-pending">변경사항 적용 시 반영</small> : null}
       </div> : null}
       {selectedGuidanceRegion ? <div className="inspector-row">
-        <span className="inspector-label">효과음</span>
-        <button type="button" className="inspector-wide-button" disabled={anyBusy || selected?.processing_excluded}
+        <span className="inspector-label">효과음 다시 그리기</span>
+        <button type="button" className={`inspector-wide-button${regionAiPatch?.mode === "redraw" ? " active" : ""}`} disabled={anyBusy || selected?.processing_excluded}
           onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); }}
           title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 의성어(대응표·모델 제안)와 배치를 고른 뒤 실행합니다.">AI로 한국어 다시 그리기{TOKEN_TAG}</button>
+        <small className="inspector-note">번역 글자 상자 대신 선택한 영역의 효과음을 그림 위에 직접 한국어로 다시 그립니다. 확인 창에서 의성어·배치를 고릅니다.</small>
       </div> : null}
       <div className="inspector-row">
         <span className="inspector-label">원문 <small>CV</small></span>
@@ -3406,7 +3746,10 @@ export default function App() {
   return (
     <div className={`app workspace-mode ${toolsOpen ? "" : "tools-collapsed"} ${activeTab === "overlay" ? "overlay-mode" : ""} ${activeTab === "export" ? "export-mode" : ""} ${activeTab === "guidance" ? "guidance-mode" : ""} ${guidanceDocked ? "guidance-docked" : ""}`}>
       <header className="workspace-global-topbar">
-        <div className="workspace-brand-group"><button className="workspace-brand" type="button" onClick={returnToStartPage} title="홈으로 돌아가기">Comic Translator Studio</button><ServerStatus onRestarted={reloadAfterServerRestart} /></div>
+        <div className="workspace-brand-group">
+          <button className="workspace-brand" type="button" onClick={returnToStartPage} title="홈으로 돌아가기">Comic Translator</button>
+          <ServerStatus onRestarted={reloadAfterServerRestart} />
+        </div>
         <div className="project-identity">
         <input
           className="project-name-input"
@@ -3422,18 +3765,6 @@ export default function App() {
           placeholder="Untitled project"
         />
         <GlossaryPanel sessionId={sessionId} projectName={projectName} ocrBusy={ocrBusy} analysisReady={images.some((image) => image.has_analysis)} onMemoChange={setWorkMemo} />
-        <label className={`llm-route-badge ${ocrProvider}`}
-          title={`번역 경로(OCR·번역 모델): ${effectiveOcrModel || "기본"} · 이미지 작업(AI 글자 지우기·통번역): ${(ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai) || "-"}\n언제든 바꿀 수 있습니다. 이미 번역된 페이지는 그대로 두고, 바꾼 뒤 번역하는 페이지부터 새 경로로 갑니다. 프로젝트에 저장되어 다른 기기에서도 같습니다.`}>
-          {/* 무엇에 쓰는 모델인지 먼저 밝힌다. 이미지 모델(AI 글자 지우기·통번역)은 title에 둔다 */}
-          <em className="topbar-chip-label">OCR·번역</em>
-          <span>{ROUTE_NAMES[ocrProvider] || "OpenAI"}</span>
-          {(ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본").replace(/\s*\(.*\)$/, "").replace(/^GPT-/, "").replace(/^Gemini\s+/, "")}
-          <i aria-hidden="true">▾</i>
-          {/* 배지 전체를 덮는 투명한 선택 상자: 배지 어디를 눌러도 드롭다운이 열린다 */}
-          <select aria-label="번역 경로" value={effectiveOcrModel} onChange={(event) => changeOcrRoute(event.target.value)} disabled={!ocrModels.length || ocrBusy}>
-            {ocrModels.map((model) => <option key={model.id} value={model.id}>{(model.label || model.id).replace(/\s*\(.*\)$/, "")}</option>)}
-          </select>
-        </label>
         </div>
         <div className="topbar-mode-cluster">
           <nav className="workflow-tabs top-workflow-tabs">
@@ -3443,14 +3774,14 @@ export default function App() {
               </button>
             ))}
           </nav>
-          {/* 작업 칩 묶음. 좁은 화면에서는 탭과 떨어져 윗줄 오른쪽으로 간다 */}
+          {/* 작업 칩 묶음. 모델 선택은 이 드로어 안에서 한다 */}
           <div className="topbar-jobs">
           <button
             type="button"
             className={`jobs-drawer-trigger ${jobsChipTone}${jobsDrawerOpen ? " active" : ""}`}
             onClick={() => setJobsDrawerOpen((open) => !open)}
             aria-expanded={jobsDrawerOpen}
-            title={`번역·작업 드로어 열기/닫기 (${shortcutById("drawer.jobs")})`}
+            title={`번역·작업 드로어 열기/닫기 (${shortcutById("drawer.jobs")}) · 현재 모델: ${ROUTE_NAMES[ocrProvider] || "OpenAI"} ${(ocrModels.find((model) => model.id === effectiveOcrModel)?.label || effectiveOcrModel || "기본").replace(/\s*\(.*\)$/, "")}`}
           >
             <i className="jobs-dot" aria-hidden="true" />
             <span>{jobsChipLabel}</span>
@@ -3475,19 +3806,58 @@ export default function App() {
               title="이 페이지는 처리 제외 상태(원본 그대로 출력)입니다. 클릭하면 처리 대상으로 복원합니다."
             >제외됨</button>
           ) : null}
+          <button className="nav-step-btn" onClick={() => selectImageByIndex(currentIndex - 1)} disabled={currentIndex <= 0} title="이전 페이지 (← / PgUp)">‹</button>
           <PageJump key={selected?.id || "none"} current={currentIndex + 1} total={images.length} disabled={!images.length} onGo={(number) => selectImageByIndex(number - 1)} />
-          <button onClick={() => selectImageByIndex(currentIndex - 1)} disabled={currentIndex <= 0}>‹</button>
-          <select value={selected?.id || ""} onChange={(event) => selectImage(images.find((img) => img.id === event.target.value))}>
-            {images.map((img, index) => <option key={img.id} value={img.id}>{`${index + 1}. ${img.name || img.id}`}</option>)}
-          </select>
-          <button onClick={() => selectImageByIndex(currentIndex + 1)} disabled={currentIndex < 0 || currentIndex >= images.length - 1}>›</button>
-          <button className="shortcut-help-button" type="button" onClick={() => setHelpOpen((open) => !open)} title={`단축키 도움말 (${shortcutById("help.toggle")})`}>?</button>
+          <button className="nav-step-btn" onClick={() => selectImageByIndex(currentIndex + 1)} disabled={currentIndex < 0 || currentIndex >= images.length - 1} title="다음 페이지 (→ / PgDn)">›</button>
+          <button
+            type="button"
+            className={`filmstrip-toggle-btn${filmstripOpen ? " active" : ""}${filmstripAttentionCount ? " has-badge" : ""}`}
+            onClick={toggleFilmstrip}
+            aria-expanded={filmstripOpen}
+            disabled={!images.length}
+            title={filmstripOpen ? "썸네일 페이지 목록 접기" : "썸네일 페이지 목록·상태 배지 열기"}
+          >
+            목록{filmstripAttentionCount ? <em className="filmstrip-toggle-dot">{filmstripAttentionCount}</em> : null}
+          </button>
+          <button
+            type="button"
+            className={`manual-review-btn${selected && manualReviewedIds.has(selected.id) ? " active" : ""}`}
+            disabled={!selected || selected.processing_excluded}
+            aria-pressed={Boolean(selected && manualReviewedIds.has(selected.id))}
+            onClick={() => {
+              if (!selected) return;
+              const done = toggleManualReviewed(selected.id);
+              setStatus(done ? `${selected.name || selected.id} 수동 검토 완료로 표시했습니다.` : `${selected.name || selected.id} 수동 검토 완료 표시를 해제했습니다.`);
+            }}
+            title={`이 페이지의 수동 검토 완료를 기록합니다 (현재 ${manualReviewedIds.size}/${images.length}장 검토 완료)`}
+          >
+            {selected && manualReviewedIds.has(selected.id) ? "✓" : "검토"}
+          </button>
+          <button className="shortcut-help-button nav-step-btn" type="button" onClick={() => setHelpOpen((open) => !open)} title={`단축키 도움말 (${shortcutById("help.toggle")})`}>?</button>
           {/* 원본 연결은 원본을 못 찾을 때만 경고로 띄운다. 평소 진입점은 영역 분석 ⋯ 메뉴 */}
           {sessionId ? <SourceLinks key={sessionId} sessionId={sessionId} disabled={anyBusy} onChanged={() => refresh(sessionId)} onlyWhenMissing /> : null}
         </div>
       </header>
 
       <main className="workspace">
+        {errorBanner ? (
+          <div className="workspace-error-banner" role="alert">
+            <span className="workspace-error-icon" aria-hidden="true">!</span>
+            <span className="workspace-error-text">{errorBanner.message}</span>
+            <button type="button" className="icon-button" onClick={() => setErrorBanner(null)} aria-label="오류 알림 닫기" title="닫기">×</button>
+          </div>
+        ) : null}
+        {filmstripOpen && images.length ? (
+          <PageFilmstrip
+            images={images}
+            selectedId={selected?.id || ""}
+            ocrStateForImage={ocrStateForImage}
+            askPageIds={askPageIds}
+            manualReviewedIds={manualReviewedIds}
+            onSelect={(img) => selectImage(img)}
+            onClose={toggleFilmstrip}
+          />
+        ) : null}
         {activeTab === "guidance" ? (
         <div className="guidance-workspace">
           <div className={`viewer-grid guidance-grid${secondaryPanes.compare === false ? " secondary-collapsed" : ""}`}>
@@ -3564,33 +3934,112 @@ export default function App() {
                 restoreShapes={pendingDeletedShapes}
                 layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
                 layerOverlaySrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.cleaning_layer_url : null}
+                syncView={editorViewState}
+                compareBeforeSrc={effectiveGuidanceCompareMode !== "source" && effectiveGuidanceCompareMode !== "sheet" ? selected?.input_url : null}
               />
             </section>
 
             <section className="viewer-card guidance-editor-card">
               <div className="card-head editor-head">
                 <div className="editor-title">
-                  <button type="button" className="secondary-pane-toggle" onClick={() => toggleSecondaryPane("compare")} aria-pressed={secondaryPanes.compare !== false}
-                    title={secondaryPanes.compare === false ? "비교 미리보기 펼치기" : "비교 미리보기 접기 · 캔버스를 넓게"}>{secondaryPanes.compare === false ? "비교 ▸" : "◂ 비교"}</button>
-                  <span>영역 분석 작업 화면</span>
-                  {images.length ? <span className="page-counter" title="현재 페이지 / 전체 페이지. 괄호는 결과 이미지가 생성된 페이지 수(수동 검토 완료를 뜻하지 않음)">
-                    {currentIndex + 1}<small>({images.filter((img) => img.final_url).length})</small> / {images.length}
-                  </span> : null}
-                  <strong>{selectedGuidanceRegionId != null ? `R${selectedGuidanceRegionId}` : selectedTg ? `TG${selectedTg}` : selectedToolLabel}</strong>
+                  <button type="button" className={`secondary-pane-toggle${secondaryPanes.compare !== false ? " active" : ""}`} onClick={() => toggleSecondaryPane("compare")} aria-pressed={secondaryPanes.compare !== false}
+                    title={secondaryPanes.compare === false ? "왼쪽 비교 미리보기(마스크·원본·최종·OCR 시트)를 나란히 펼칩니다" : "비교 미리보기를 접고 단일 대형 캔버스로 봅니다"}>나란히 비교</button>
+                  {selectedGuidanceRegionId != null ? <strong className="editor-selection-pill">R{selectedGuidanceRegionId}</strong>
+                    : selectedTg != null ? <strong className="editor-selection-pill">TG{selectedTg}</strong> : null}
+                  {wideViewport && !guidanceDocked ? (
+                    <button type="button" className="dock-restore-btn" onClick={toggleInspectorDocked} title="접어 둔 우측 속성·레이어 패널을 다시 고정합니다">우측 패널 고정</button>
+                  ) : null}
                 </div>
                 <div className="guidance-topbar" ref={guidanceMenuRef}>
                   <ImageGenerationPanel key={`${sessionId}:${selected?.id}`} sessionId={sessionId} image={selected} onStatus={setGenerationStatus} />
-                  <span className={`guidance-change-state ${guidanceDirty ? "dirty" : ""}`} role="status">
-                    {selected?.processing_excluded ? "페이지 처리 제외 · 원본 출력" : guidanceDirty ? "미적용 변경 있음" : selected?.has_analysis && selected?.ocr_region_count === 0 ? "처리 대상 없음 · 원본 유지" : "적용할 변경 없음"}
-                  </span>
-                  <button className="primary guidance-apply" onClick={applyGuidance} onKeyDown={preventPlainAnalysisEnter} disabled={anyBusy || !selected?.detail_loaded || selected.processing_excluded} title="그어 둔 가이드로 마스크·OCR 영역을 다시 계산합니다. Cloud Vision·번역은 실행하지 않습니다.">변경사항 적용 <kbd>{shortcutById("guidance.apply")}</kbd></button>
+                  {selected?.processing_excluded || guidanceDirty || (selected?.has_analysis && selected?.ocr_region_count === 0) ? (
+                    <span className={`guidance-change-state ${guidanceDirty ? "dirty" : ""}`} role="status">
+                      {selected?.processing_excluded ? "처리 제외 · 원본 출력" : guidanceDirty ? "미적용 변경" : "처리 대상 없음"}
+                    </span>
+                  ) : null}
+                  <div className="topbar-popover-wrap">
+                    <span className="guidance-undo-group" role="group" aria-label="실행 취소·다시 실행·작업 내역">
+                      <button type="button" className="icon-button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && !guidanceHistory.length)} aria-label="실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
+                      <button type="button" className="icon-button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} aria-label="다시 실행" title={`다시 실행 (${shortcutById("edit.redo")})`}>↷</button>
+                      <button
+                        type="button"
+                        className={`icon-button history-drop-btn${guidanceMenu === "history" ? " active" : ""}`}
+                        onClick={() => setGuidanceMenu(guidanceMenu === "history" ? null : "history")}
+                        aria-expanded={guidanceMenu === "history"}
+                        aria-label="작업 내역 펼치기"
+                        title="편집 작업 내역·되돌리기 목록"
+                      >
+                        ▾{(guidanceUndoStack.length + guidanceHistory.length) > 0 ? <em>{guidanceUndoStack.length || guidanceHistory.length}</em> : null}
+                      </button>
+                    </span>
+                    {guidanceMenu === "history" ? (
+                      <div className="topbar-popover history-popover" role="dialog" aria-label="편집 작업 내역">
+                        <div className="history-popover-head">
+                          <strong>편집 작업 내역</strong>
+                          <span>실행 취소 {guidanceUndoStack.length} · 가이드 {guidanceHistory.length}</span>
+                        </div>
+                        {guidanceRedoStack.length ? (
+                          <div className="history-popover-section">
+                            <div className="history-sub-label">다시 실행 가능</div>
+                            {guidanceRedoStack.map((item, idx) => (
+                              <button key={`redo-${idx}`} type="button" className="history-step-row redo" onClick={() => { jumpGuidanceRedo(idx); setGuidanceMenu(null); }}>
+                                <span>↷ {item.label}</span>
+                                <em>다시 실행</em>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {guidanceUndoStack.length ? (
+                          <div className="history-popover-section">
+                            <div className="history-sub-label">방금 한 편집 (클릭 시 이전 상태로 복원)</div>
+                            {guidanceUndoStack.slice().reverse().map((item, revIdx) => {
+                              const realIdx = guidanceUndoStack.length - 1 - revIdx;
+                              return (
+                                <button key={`undo-${realIdx}`} type="button" className="history-step-row" onClick={() => { jumpGuidanceUndo(realIdx); setGuidanceMenu(null); }}>
+                                  <span>{realIdx + 1}. {item.label}</span>
+                                  <em>되돌리기</em>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                        <div className="history-popover-section">
+                          <div className="history-sub-label">현재 페이지 가이드 ({guidanceHistory.length}건 · 클릭 시 제거)</div>
+                          {guidanceHistory.length ? (
+                            <div className="history-list side-history-list">
+                              {guidanceHistory.slice().reverse().map((item) => (
+                                <div key={item.key} className="history-row-wrap">
+                                  <button className="history-row" title={`${item.detail || item.label} 제거`} onClick={() => removeGuidanceHistoryItem(item)}>
+                                    <span>{item.label}</span>
+                                    {item.detail ? <em>{item.detail}</em> : null}
+                                  </button>
+                                  {item.isTextBased ? (
+                                    <button
+                                      className={`history-engine-toggle${item.forcedLama ? " active" : ""}`}
+                                      title={item.forcedLama ? "LaMa 강제 해제 (배경에 따라 자동 선택)" : "이 텍스트 기반 영역을 LaMa로 지우기"}
+                                      onClick={() => toggleTextBasedForcedLama(item)}
+                                    >
+                                      LaMa
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="history-empty side-history-empty">아직 추가한 가이드가 없습니다.</div>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  <button className={`primary guidance-apply${guidanceDirty ? " is-dirty" : ""}`} onClick={applyGuidance} onKeyDown={preventPlainAnalysisEnter} disabled={anyBusy || !selected?.detail_loaded || selected.processing_excluded} title="그어 둔 가이드로 마스크·OCR 영역을 다시 계산합니다. Cloud Vision·번역은 실행하지 않습니다.">변경사항 적용 <kbd>{shortcutById("guidance.apply")}</kbd></button>
                   <button
                     type="button"
                     className={selected?.wide_spread_candidate ? "page-layout-btn highlight" : "page-layout-btn"}
                     disabled={!selected || anyBusy}
                     onClick={() => { setGuidanceMenu(null); setCropModalOpen(true); }}
                     title="현재 페이지의 좌우·상하 여백을 자르거나, 가로 펼침을 오른쪽→왼쪽 두 쪽으로 나눕니다."
-                  >자르기·분할</button>
+                  >여백·쪽 분할</button>
                   <div className="topbar-popover-wrap">
                     <button
                       type="button"
@@ -3651,10 +4100,7 @@ export default function App() {
                   <div className="topbar-popover-wrap">
                     <button className={guidanceMenu === "more" ? "active" : ""} onClick={() => setGuidanceMenu(guidanceMenu === "more" ? null : "more")} aria-expanded={guidanceMenu === "more"} aria-label="더 보기" title="실행 취소·편집 기록 · 표시 설정 · 고급 편집">⋯{guidanceHistory.length ? <span className="more-count-dot" aria-hidden="true" /> : null}</button>
                     {guidanceMenu === "more" ? <div className="topbar-popover more-popover" role="dialog" aria-label="더 보기">
-                      <div className="more-undo-row">
-                        <button type="button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && !guidanceHistory.length)} title={`실행 취소 (${shortcutById("edit.undo")})`}>↶ 실행 취소</button>
-                        <button type="button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} title={`다시 실행 (${shortcutById("edit.redo")})`}>↷ 다시 실행</button>
-                      </div>
+                      <div className="more-section-label">페이지 정책</div>
                       {/* 권당 한두 번 쓰는 페이지 지정. 상단 바 상시 버튼에서 옮겼다. 지정 상태는 쪽 이동 줄·상단 상태 문구로 보인다. */}
                       <div className="more-page-actions">
                         <button
@@ -3671,6 +4117,7 @@ export default function App() {
                           title="이 페이지를 표지로 지정합니다. OCR·번역 없이 AI 통번역(이미지 생성) 대상으로 넘깁니다. 되돌리려면 '기존 방식으로 처리'를 누릅니다."
                         >표지로 지정</button> : null}
                       </div>
+                      <div className="more-section-label">분석 · 표시</div>
                       <details className="guidance-disclosure">
                         <summary>편집 기록 {guidanceHistory.length ? <span>{guidanceHistory.length}건</span> : null}</summary>
                         <p className="hint">항목을 누르면 그 가이드를 지웁니다. 실행 취소로 되돌릴 수 있습니다.</p>
@@ -3700,15 +4147,19 @@ export default function App() {
                       </details>
                       <div className="prefetch-setting">
                         <label className="check">
+                          <input type="checkbox" checked={autoAnalyzeOnVisit} onChange={(e) => changeAutoAnalyzeOnVisit(e.target.checked)} />
+                          페이지 이동 시 자동 분석{autoAnalyzeOnVisit ? " (켜짐)" : " (꺼짐)"}
+                        </label>
+                        <label className="check">
                           <input type="checkbox" checked={prefetchEnabled} onChange={(e) => changePrefetchEnabled(e.target.checked)} />
                           다음 페이지 미리 분석{prefetchEnabled ? " (켜짐)" : " (꺼짐)"}
                         </label>
-                        <p className="hint">보고 있는 페이지 분석이 끝나면 뒤의 {PREFETCH_LOOKAHEAD}장까지 미리 분석합니다. 페이지마다 Cloud Vision이 호출됩니다.</p>
+                        <p className="hint">보고 있는 페이지 분석이 끝나면 뒤의 {PREFETCH_LOOKAHEAD}장까지 로컬 검출기(CTD)로 미리 분석합니다. 번역(LLM)은 호출하지 않습니다.</p>
                       </div>
                       <details className="guidance-disclosure">
                         <summary>표시 설정{Object.values(layers).some((visible) => !visible) ? <span>일부 숨김</span> : null}</summary>
           <p className="hint">겹친 표시를 확인할 때만 끕니다. 분석·출력 결과는 바뀌지 않습니다.</p>
-          <div className="region-color-legend"><span><i style={{color:"#22c55e"}}>●</i> Edge</span><span><i style={{color:"#1d4ed8"}}>●</i> Bubble</span><span><i style={{color:"#eab308"}}>●</i> Unboxed</span></div>
+          <div className="region-color-legend"><span><i style={{color:"#22c55e"}}>●</i> 경계 기반 (Edge)</span><span><i style={{color:"#1d4ed8"}}>●</i> 경계 기반</span><span><i style={{color:"#eab308"}}>●</i> 텍스트 기반</span></div>
           <div className="toggles">
             {Object.entries({ tg: "텍스트 묶음 (TG)", regions: "처리 영역 (R)", guidance: "가이드" }).map(([key, label]) => (
               <label className="check" key={key}>
@@ -3719,6 +4170,7 @@ export default function App() {
           </div>
                       </details>
                       {sessionId ? <SourceLinks key={sessionId} sessionId={sessionId} disabled={anyBusy} onChanged={() => refresh(sessionId)} inline /> : null}
+                      <div className="more-section-label danger">초기화 · 삭제</div>
                       <details className="guidance-disclosure guidance-advanced">
                         <summary>고급 편집·초기화</summary>
           <details className="guidance-json-editor"><summary>가이드 JSON 직접 편집</summary>
@@ -3756,11 +4208,15 @@ export default function App() {
                   ref={editorCanvasRef}
                   image={selected}
                   baseUrl={tool === "dots" ? (selected?.restore_preview_url || selected?.masked_url || guidanceEditorUrl) : guidanceEditorUrl}
+                  cleaningUrl={!pageExcluded ? (maskedCurrentUrl || null) : null}
+                  cleaningOpacity={holdFlipMask ? (cleaningLayerOn ? 0 : 1) : (cleaningLayerOn ? cleaningLayerOpacity / 100 : 0)}
+                  maskPeekMode={maskPeekMode}
+                  reserveRightPanel={!guidanceDocked}
                   guidance={guidance}
                   stale={guidanceDirty}
                   setGuidance={setGuidanceTracked}
                   tool={tool === "dots" ? "mask" : tool}
-                  layers={tool === "dots" ? DOTS_VIEW_LAYERS : layers}
+                  layers={tool === "dots" ? DOTS_VIEW_LAYERS : tool === "tg-split" ? { ...layers, tg: true } : layers}
                   maskSink={tool === "dots" ? fillDotsShape : null}
                   selectedTg={selectedTg}
                 setSelectedTg={setSelectedTg}
@@ -3768,11 +4224,20 @@ export default function App() {
                 setSelectedRegionId={setSelectedGuidanceRegionId}
                 onToolComplete={() => setTool("select")}
                 onRegionDeleted={onRegionDeleted}
+                onViewChange={setEditorViewState}
                 setStatus={setStatus}
                 maskBrushWidth={maskBrushWidth}
               />
-              {(tool === "dots" && !selected?.processing_excluded) || (sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded) ? (
+              {(tool === "dots" && !selected?.processing_excluded)
+                || (sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded)
+                || (!autoAnalyzeOnVisit && selected && !selected.processing_excluded && !selected.has_analysis && !generationRecommended && !analyzeBusy) ? (
                 <div className="guidance-canvas-banners">
+                  {!autoAnalyzeOnVisit && selected && !selected.processing_excluded && !selected.has_analysis && !generationRecommended && !analyzeBusy ? (
+                    <div className="manual-analyze-banner" role="status">
+                      <span>이 페이지는 아직 분석 전입니다 (이동 시 자동 분석 꺼짐)</span>
+                      <button type="button" className="primary" disabled={anyBusy} onClick={() => analyze(selected.id, { force: false })}>이 페이지 분석 실행</button>
+                    </div>
+                  ) : null}
                   {tool === "dots" && !selected?.processing_excluded ? (
                     <div
                       className="dots-mode-banner"
@@ -3783,7 +4248,7 @@ export default function App() {
                       onDoubleClick={(event) => { if (!event.target.closest("button")) moveDotsBanner({ x: 0, y: 0 }); }}
                     >
                       <strong>주변 채우기 모드</strong>
-                      <span>망점 위 얼룩은 Shift+드래그 사각형으로 넉넉히 감싸면 망점 간격에 맞춰 채움 · Alt(Option)+클릭: 도장 원본 지정 · 즉시 저장</span>
+                      <span>붓 {maskBrushWidth}px ([ ]) · Shift+드래그: 망점 사각형 채우기 · Alt+클릭: 도장 원본 · 즉시 저장</span>
                       <div className="dots-mode-actions">
                         <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title={`방금 채운 곳 되돌리기 (${shortcutById("edit.undo")})`}>되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button>
                         <button type="button" onClick={redoDotFill} disabled={dotsBusy || dotsUndoneCount === 0} title={`다시 실행 (${shortcutById("edit.redo")})`}>다시 실행</button>
@@ -3817,12 +4282,38 @@ export default function App() {
                   {guidanceInspectorBody}
                 </FloatingPanel>
               ) : null}
-              {TOOL_HINTS[tool] && !selected?.processing_excluded ? <div className="tool-hint" role="status">
+              {TOOL_HINTS[tool] && tool !== "dots" && !selected?.processing_excluded ? <div className="tool-hint" role="status">
                 <strong>{TOOL_LABELS.find(([id]) => id === tool)?.[1]} <kbd>{shortcutFor("guidance", "tool", tool)}</kbd></strong>
-                <span>{tool === "mask" || tool === "dots" ? `${TOOL_HINTS[tool]} · 굵기 ${maskBrushWidth}px ([ ])` : TOOL_HINTS[tool]}</span>
-                {tool === "dots" ? <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title="방금 채운 곳을 되돌립니다 (Ctrl+Z)">되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button> : null}
+                <span>{tool === "mask" ? `${TOOL_HINTS[tool]} · 굵기 ${maskBrushWidth}px ([ ])` : TOOL_HINTS[tool]}</span>
                 <em>Esc 취소</em>
               </div> : null}
+              <div className="guidance-quick-layers" role="group" aria-label="캔버스 레이어 빠른 표시">
+                {[["tg", "TG"], ["regions", "R"], ["guidance", "가이드"]].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={layers[key] ? "active" : ""}
+                    aria-pressed={layers[key]}
+                    onClick={() => setLayers({ ...layers, [key]: !layers[key] })}
+                    title={`${label} 레이어 ${layers[key] ? "숨기기" : "보이기"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {!pageExcluded && maskedCurrentUrl && tool !== "dots" ? (
+                <button
+                  type="button"
+                  className={`guidance-hold-flip${holdFlipMask ? " holding" : ""}`}
+                  onPointerDown={() => setHoldFlipMask(true)}
+                  onPointerUp={() => setHoldFlipMask(false)}
+                  onPointerLeave={() => setHoldFlipMask(false)}
+                  onPointerCancel={() => setHoldFlipMask(false)}
+                  title="누르고 있거나 키보드 \ 키를 홀드하면 원본과 마스킹 결과를 즉시 반전 비교합니다"
+                >
+                  {holdFlipMask ? (cleaningLayerOn ? "원본 보는 중" : "마스크 보는 중") : `${cleaningLayerOn ? "원본" : "마스크"} 홀드 (\\)`}
+                </button>
+              ) : null}
               <div className="floating-toolbox" aria-label="영역 분석 도구">
                 {TOOL_LABELS.map(([id, label]) => (
                   <button
@@ -3890,6 +4381,7 @@ export default function App() {
                     onMatchAllFontSize={matchAllOverlayFontSize}
                     setStatus={setStatus}
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
+                    fontSet={fontSet}
                   />
               </div>
             </section>
@@ -3971,25 +4463,6 @@ export default function App() {
                     >
                       AI로 다시 생성{TOKEN_TAG}
                     </button>
-                    <button
-                      type="button"
-                      onClick={exportFocusedPagePsd}
-                      disabled={anyBusy || !sessionId || !exportFocusedImage}
-                      title="현재 선택된 페이지를 Original·Cleaning·AI Retouch·Text 레이어가 분리된 PSD로 내려받습니다."
-                    >
-                      이 쪽 PSD
-                    </button>
-                    <button
-                      type="button"
-                      onClick={exportSessionPsd}
-                      disabled={anyBusy || !sessionId || !images.length}
-                      title="전체 페이지를 레이어 분리 PSD와 Photoshop 텍스트 생성 스크립트(.jsx) ZIP으로 내려받습니다."
-                    >
-                      PSD 레이어 ZIP
-                    </button>
-                    <button className="primary" onClick={exportSession} disabled={anyBusy || !sessionId || !images.length}>
-                      ZIP으로 내보내기
-                    </button>
                   </div>
                 </div>
                 <div className="export-preview-stage">
@@ -4019,11 +4492,99 @@ export default function App() {
         </div> : null}
 
         {guidanceDocked ? (
+          <>
           <div className="guidance-docked-body">
             {selectedGuidanceRegion ? <div className="docked-region-sub">{regionDetectionLabel(selectedGuidanceRegion)}</div> : null}
-            {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 지우기 방식·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
+            {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 대사 지우기·효과음·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
             <div className="guidance-docked-ai">{aiEraseNode}</div>
           </div>
+          <section className={`guidance-layers-dock${guidanceLayersOpen ? " open" : ""}`} aria-label="영역 분석 레이어">
+            <div className="guidance-layers-bar">
+              <button
+                type="button"
+                className="guidance-layers-toggle"
+                onClick={toggleGuidanceLayersOpen}
+                aria-expanded={guidanceLayersOpen}
+                title={guidanceLayersOpen ? "레이어 상세 접기" : "레이어 상세 펼치기"}
+              >
+                <span>{guidanceLayersOpen ? "▾" : "▸"}</span>
+                <strong>레이어</strong>
+              </button>
+              <button
+                type="button"
+                className={`layer-eye-btn${cleaningLayerOn ? " on" : ""}`}
+                disabled={!maskedCurrentUrl || pageExcluded}
+                aria-pressed={cleaningLayerOn}
+                onClick={() => setCleaningLayerOn((v) => !v)}
+                title={cleaningLayerOn ? "메인 캔버스에서 글자 지우기 레이어 숨기기" : "메인 캔버스에 글자 지우기 레이어 겹쳐 보기"}
+              >
+                {cleaningLayerOn ? "👁" : "○"}
+              </button>
+              <input
+                type="range"
+                className="layers-bar-slider"
+                min="0"
+                max="100"
+                step="5"
+                disabled={!maskedCurrentUrl || pageExcluded}
+                value={cleaningLayerOn ? cleaningLayerOpacity : 0}
+                aria-label="글자 지우기 레이어 투명도"
+                title="글자 지우기(마스킹) 레이어 투명도"
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v === 0) setCleaningLayerOn(false);
+                  else changeCleaningOpacity(v);
+                }}
+              />
+              <span className="layer-mini-meta">{cleaningLayerOn ? `${cleaningLayerOpacity}%` : "OFF"}</span>
+            </div>
+            {guidanceLayersOpen ? (
+              <div className="guidance-layers-detail">
+                <div className="layer-mini-list">
+                  <div className={`layer-mini-row${!Object.values(layers).some(Boolean) ? " is-off" : ""}`}>
+                    <span className="layer-mini-name">가이드</span>
+                    <div className="layer-mini-chips">
+                      {[["regions", "R"], ["tg", "TG"], ["guidance", "선"]].map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={layers[key] ? "active" : ""}
+                          aria-pressed={layers[key]}
+                          onClick={() => setLayers({ ...layers, [key]: !layers[key] })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className={`layer-mini-row${aiPatches.length ? "" : " is-muted"}`}>
+                    <span className="layer-mini-name">AI 보정·패치</span>
+                    <span className="layer-mini-meta">{aiPatches.length ? `${aiPatches.length}건 적용` : "없음"}</span>
+                  </div>
+                  <div className="layer-mini-row is-locked">
+                    <span className="layer-mini-name">원본 (Original)</span>
+                    <span className="layer-mini-meta">잠김 · \ 홀드</span>
+                  </div>
+                </div>
+                <div className="mask-peek-setting">
+                  <span>선택 영역 마스크 팝업</span>
+                  <div className="mask-peek-seg" role="group" aria-label="선택 영역 마스크 팝업 모드">
+                    {[["off", "끄기"], ["text_based", "텍스트만"], ["all", "전체 R"]].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={maskPeekMode === id ? "active" : ""}
+                        onClick={() => changeMaskPeekMode(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </section>
+          </>
         ) : null}
 
         {toolsOpen && !guidanceDocked ? <>
@@ -4062,6 +4623,7 @@ export default function App() {
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
+                    {renderEmphasisButtons()}
                     {renderWritingModeButtons()}
                   </div>
                   <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
@@ -4092,6 +4654,7 @@ export default function App() {
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
+                    {renderEmphasisButtons()}
                     {renderWritingModeButtons()}
                   </div>
                 </div>
@@ -4165,6 +4728,13 @@ export default function App() {
                 {renderColorField("외곽선색", "stroke_color", "#ffffff", "외곽선색. 기본은 흰색입니다")}
               </div>
               <div className="project-default-font-row">
+                <label>폰트 세트 <small>전체 다시 그림</small></label>
+                <select value={fontSet} disabled={fontScaleBusy} onChange={(e) => changeFontSet(e.target.value)}
+                  title="프로젝트 전체의 기본 폰트 묶음(Normal·Bold·Shout 등)을 바꿉니다. 바꾸면 이미 그린 페이지를 모두 다시 그립니다">
+                  {fontSets.map((item) => <option key={item.id} value={item.id} title={item.note}>{item.label}</option>)}
+                </select>
+              </div>
+              <div className="project-default-font-row">
                 <label>글자 크기 기준 <small>전체 다시 그림</small></label>
                 <select value={fontScalePreset} disabled={fontScaleBusy} onChange={(e) => changeFontScalePreset(e.target.value)}
                   title="프로젝트 전체의 자동 글자 크기 기준입니다. 바꾸면 이미 그린 페이지를 모두 다시 그립니다(직접 지정한 크기는 그대로)">
@@ -4207,73 +4777,46 @@ export default function App() {
               overlayCanvasRef.current?.ensureRegionVisible(rid);
             }}
             onStatus={setDialogueStatus}
+            onNextUnreviewedPage={jumpToNextNeedsReviewPage}
           />
         </div>
         </> : null}
         {activeTab === "export" ? <>
-        <div className="section export-log-section">
+        <div className="section export-primary-section">
           <div className="side-section-head">
-            <h2>내보내기 기록</h2>
-            <span>{exportBusy ? "실행 중" : "대기"}</span>
+            <h2>최종 내보내기</h2>
+            <span>{finalImages.length}/{images.length}장</span>
           </div>
-          <div className="log side-log">{exportLog || status || "대기 중"}</div>
+          <div className="export-primary-actions">
+            <button className="primary wide" onClick={exportSession} disabled={anyBusy || !sessionId || !images.length}>
+              전체 결과 ZIP 내보내기
+            </button>
+            <div className="export-secondary-row">
+              <button
+                type="button"
+                onClick={exportSessionPsd}
+                disabled={anyBusy || !sessionId || !images.length}
+                title="전체 페이지를 레이어 분리 PSD와 Photoshop 텍스트 생성 스크립트(.jsx) ZIP으로 내려받습니다."
+              >
+                PSD 레이어 ZIP
+              </button>
+              <button
+                type="button"
+                onClick={exportFocusedPagePsd}
+                disabled={anyBusy || !sessionId || !exportFocusedImage}
+                title="현재 선택된 페이지를 Original·Cleaning·AI Retouch·Text 레이어가 분리된 PSD로 내려받습니다."
+              >
+                이 쪽 PSD
+              </button>
+            </div>
+          </div>
         </div>
         <div className="section export-config-section">
           <div className="side-section-head">
-            <h2>AI 이미지 생성</h2>
+            <h2>미생성 페이지 AI 보완</h2>
             <span>{selectedExportMissingIds.length}/{missingFinalImages.length}</span>
           </div>
           <div className="export-side-config">
-            <label className="field compact-field">
-              <span>이미지 모델</span>
-              <input value={exportImageModel} onChange={(event) => setExportImageModel(event.target.value)} />
-            </label>
-            <div className="export-side-options">
-              <label className="field compact-field">
-                <span>품질</span>
-                <select value={exportImageQuality} onChange={(event) => setExportImageQuality(event.target.value)}>
-                  {["low", "medium", "high", "auto"].map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="field compact-field">
-                <span>크기</span>
-                <select value={exportImageSize} onChange={(event) => setExportImageSize(event.target.value)}>
-                  <option value="match_input">원본 크기에 맞춤 (16px 단위)</option>
-                  {["auto", "1024x1024", "1024x1536", "1536x1024", "2048x2048", "2048x1152", "3840x2160", "2160x3840"].map((value) => (
-                    <option key={value} value={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field compact-field">
-                <span>형식</span>
-                <select value={exportOutputFormat} onChange={(event) => setExportOutputFormat(event.target.value)}>
-                  {["jpeg", "png", "webp"].map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="field compact-field">
-                <span>압축률</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={exportOutputCompression}
-                  disabled={exportOutputFormat === "png"}
-                  onChange={(event) => setExportOutputCompression(Number(event.target.value || 0))}
-                />
-              </label>
-            </div>
-            <label className="field compact-field">
-              <span>번역 가이드 모델</span>
-              <input value={exportTextModel} onChange={(event) => setExportTextModel(event.target.value)} disabled={!exportAnalyzeFirst} />
-            </label>
-            <label className="auto-preview-toggle">
-              <input
-                type="checkbox"
-                checked={exportAnalyzeFirst}
-                onChange={(event) => setExportAnalyzeFirst(event.target.checked)}
-              />
-              <span>번역/레이아웃 가이드 추출</span>
-            </label>
             <label className="field compact-field">
               <span>추가 지시</span>
               <textarea
@@ -4291,7 +4834,69 @@ export default function App() {
             >
               선택한 {selectedExportMissingIds.length || ""}장 생성{TOKEN_TAG}
             </button>
+            <details className="export-advanced-details">
+              <summary>모델 · 품질 · 크기 고급 설정 <span>{exportImageModel || "기본"}</span></summary>
+              <div className="export-advanced-body">
+                <label className="field compact-field">
+                  <span>이미지 모델</span>
+                  <input value={exportImageModel} onChange={(event) => setExportImageModel(event.target.value)} />
+                </label>
+                <div className="export-side-options">
+                  <label className="field compact-field">
+                    <span>품질</span>
+                    <select value={exportImageQuality} onChange={(event) => setExportImageQuality(event.target.value)}>
+                      {["low", "medium", "high", "auto"].map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                  </label>
+                  <label className="field compact-field">
+                    <span>크기</span>
+                    <select value={exportImageSize} onChange={(event) => setExportImageSize(event.target.value)}>
+                      <option value="match_input">원본 크기에 맞춤 (16px 단위)</option>
+                      {["auto", "1024x1024", "1024x1536", "1536x1024", "2048x2048", "2048x1152", "3840x2160", "2160x3840"].map((value) => (
+                        <option key={value} value={value}>{value}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field compact-field">
+                    <span>형식</span>
+                    <select value={exportOutputFormat} onChange={(event) => setExportOutputFormat(event.target.value)}>
+                      {["jpeg", "png", "webp"].map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                  </label>
+                  <label className="field compact-field">
+                    <span>압축률</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={exportOutputCompression}
+                      disabled={exportOutputFormat === "png"}
+                      onChange={(event) => setExportOutputCompression(Number(event.target.value || 0))}
+                    />
+                  </label>
+                </div>
+                <label className="field compact-field">
+                  <span>번역 가이드 모델</span>
+                  <input value={exportTextModel} onChange={(event) => setExportTextModel(event.target.value)} disabled={!exportAnalyzeFirst} />
+                </label>
+                <label className="auto-preview-toggle">
+                  <input
+                    type="checkbox"
+                    checked={exportAnalyzeFirst}
+                    onChange={(event) => setExportAnalyzeFirst(event.target.checked)}
+                  />
+                  <span>번역/레이아웃 가이드 추출</span>
+                </label>
+              </div>
+            </details>
           </div>
+        </div>
+        <div className="section export-log-section">
+          <div className="side-section-head">
+            <h2>내보내기 기록</h2>
+            <span>{exportBusy ? "실행 중" : "대기"}</span>
+          </div>
+          <div className="log side-log">{exportLog || status || "대기 중"}</div>
         </div>
         <div className="section">
           <h2>선택한 페이지</h2>
@@ -4317,12 +4922,47 @@ export default function App() {
         </> : null}
       </aside>
 
-      <footer className="status-bar">
-        {activeTab === "overlay"
-          ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"} | 영역: ${selectedRegion ? overlayItemLabel(selectedRegion) : "-"}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`
-          : activeTab === "export"
-            ? `상태: ${anyBusy ? "실행 중" : "대기"} | 결과: ${finalImages.length}/${images.length} | 프로젝트: ${sessionId || "-"}`
-            : `상태: ${guidanceBusy || analyzeBusy ? "실행 중" : "대기"} | 도구: ${TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool} | 파일: ${selected?.name || "-"}${prefetchingName ? ` | 미리 분석: ${prefetchingName}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`}
+      <footer className="status-bar" role="status">
+        <span className="status-bar-meta">
+          {activeTab === "overlay"
+            ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"} | 영역: ${selectedRegion ? overlayItemLabel(selectedRegion) : "-"}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`
+            : activeTab === "export"
+              ? `상태: ${anyBusy ? "실행 중" : "대기"} | 결과: ${finalImages.length}/${images.length} | 프로젝트: ${sessionId || "-"}`
+              : `상태: ${guidanceBusy || analyzeBusy ? "실행 중" : "대기"} | 도구: ${TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool} | 파일: ${selected?.name || "-"}${prefetchingName ? ` | 미리 분석: ${prefetchingName}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`}
+        </span>
+        {activeTab === "guidance" ? (
+          <span className="status-bar-pills">
+            <button
+              type="button"
+              className={`status-pill${autoAnalyzeOnVisit ? " on" : ""}`}
+              onClick={() => changeAutoAnalyzeOnVisit(!autoAnalyzeOnVisit)}
+              title="페이지 이동 시 미분석 페이지 자동 분석(기본 로컬 CTD 검출·마스킹, 번역 호출 없음) 켜기/끄기"
+            >
+              자동분석 {autoAnalyzeOnVisit ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              className={`status-pill${prefetchEnabled ? " on" : ""}`}
+              onClick={() => changePrefetchEnabled(!prefetchEnabled)}
+              title={`뒤 ${PREFETCH_LOOKAHEAD}장 미리 분석(기본 로컬 CTD 검출·마스킹, 번역 호출 없음) 켜기/끄기`}
+            >
+              미리분석 {prefetchEnabled ? "ON" : "OFF"}
+            </button>
+          </span>
+        ) : null}
+        {status ? (
+          <span className={`status-bar-message${isErrorStatus(status) ? " is-error" : ""}`} title={status}>
+            {String(status).split("\n").filter(Boolean).at(-1)}
+          </span>
+        ) : null}
+        <button
+          className="status-pill status-theme-btn"
+          type="button"
+          onClick={cycleThemeMode}
+          title={`화면 테마 전환 (현재: ${themeMode === "dark" ? "다크" : themeMode === "dark-canvas" ? "어두운 캔버스" : "라이트"})`}
+        >
+          {themeMode === "dark" ? "☾ 다크" : themeMode === "dark-canvas" ? "◐ 어두운 캔버스" : "☀ 라이트"}
+        </button>
       </footer>
       <OcrJobsDrawer
         open={jobsDrawerOpen}

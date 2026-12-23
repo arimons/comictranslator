@@ -71,6 +71,28 @@ export function normalizeOverlayRegionOverride(value) {
     if (strokeWidth !== null) next.stroke_width = strokeWidth;
     else delete next.stroke_width;
   }
+  if ("text_tremble" in next) {
+    const tremble = Number(next.text_tremble || 0);
+    if (Number.isFinite(tremble) && tremble > 0.01) {
+      next.text_tremble = Math.max(0.05, Math.min(1.5, Math.round(tremble * 100) / 100));
+    } else {
+      delete next.text_tremble;
+    }
+  }
+  if ("char_size_jitter" in next) {
+    const jitter = Number(next.char_size_jitter || 0);
+    if (Number.isFinite(jitter) && jitter > 0.01) {
+      next.char_size_jitter = Math.max(0.05, Math.min(0.35, Math.round(jitter * 100) / 100));
+    } else {
+      delete next.char_size_jitter;
+    }
+  }
+  if ("font_bold" in next && next.font_bold !== true) {
+    delete next.font_bold;
+  }
+  if ("font_italic" in next && next.font_italic !== true) {
+    delete next.font_italic;
+  }
   if ("restore_original" in next && next.restore_original !== true) {
     delete next.restore_original;
   }

@@ -17,7 +17,7 @@ export function dialogueFilterMatches(row, filter) {
   return row.status === filter;
 }
 
-export default function DialogueList({ rows, selectedKey, extraKeys = [], filter, onFilter, onSelect, onStatus }) {
+export default function DialogueList({ rows, selectedKey, extraKeys = [], filter, onFilter, onSelect, onStatus, onNextUnreviewedPage = null }) {
   const activeRef = useRef(null);
   // 원문은 번역 검수에만 쓰고 글자 입히기 편집에서는 가치가 낮아 기본으로 숨긴다. 켠 상태는 브라우저에 기억한다.
   const [showOriginal, setShowOriginal] = useState(() => {
@@ -34,6 +34,7 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
   const visible = rows.filter((row) => dialogueFilterMatches(row, filter));
   const okCount = rows.filter((row) => row.status === "ok").length;
   const askCount = rows.filter((row) => row.status === "ask").length;
+  const warnCount = rows.filter((row) => row.warnings.length > 0).length;
 
   // 선택한 대사를 목록 안에서만 보이게 한다. scrollIntoView는 페이지까지 굴려서,
   // 휴대폰 화면(패널이 캔버스 아래에 있음)에서는 박스를 누르는 순간 캔버스가 밀려 올라간다.
@@ -56,12 +57,16 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
       <div className="dialogue-list-head">
         <strong>대사 {okCount}/{rows.length}</strong>
         {askCount ? <span className="dialogue-ask-count">질문 {askCount}</span> : null}
+        {warnCount ? <span className="dialogue-warn-count">경고 {warnCount}</span> : null}
         <div className="dialogue-filters" role="group" aria-label="대사 필터">
           {DIALOGUE_FILTERS.map(([id, label]) => (
             <button key={id} type="button" className={filter === id ? "active" : ""} onClick={() => onFilter(id)}>{label}</button>
           ))}
         </div>
         <button type="button" className={`dialogue-original-toggle ${showOriginal ? "active" : ""}`} onClick={toggleOriginal} title="대사 리스트에 일본어 원문을 함께 보입니다">원문 {showOriginal ? "숨기기" : "보기"}</button>
+        {onNextUnreviewedPage ? (
+          <button type="button" className="dialogue-next-page-btn" onClick={onNextUnreviewedPage} title="질문 표시가 있거나 아직 수동 검토 완료되지 않은 다음 페이지로 이동합니다">다음 검수 →</button>
+        ) : null}
       </div>
       {visible.length ? visible.map((row) => {
         const active = row.rid === selectedKey;

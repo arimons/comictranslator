@@ -558,22 +558,32 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertEqual(overlay_override_for_cluster(cluster, {}, overrides), {})
 
     def test_light_font_style_uses_light_font(self) -> None:
-        expected = Path("Fonts/Freesentation-3Light.ttf")
+        expected = Path("Fonts/SCoreDreamCond-2ExtraLight.otf")
+        if not expected.exists():
+            expected = Path("Fonts/SCoreDreamCond-3Light.otf")
+        if not expected.exists():
+            expected = Path("Fonts/Freesentation-3Light.ttf")
         if not expected.exists():
             self.skipTest(f"font not found: {expected}")
 
-        self.assertEqual(font_path_for_style("light", FONT_PATH), expected)
+        self.assertEqual(font_path_for_style("light", FONT_PATH).resolve(), expected.resolve())
 
     def test_serif_bold_font_style_uses_bold_serif_font(self) -> None:
-        expected = Path("Fonts/SqRoundCondB.ttf")
+        expected = Path("Fonts/SourceHanSerifKCond-SemiBold.otf")
+        if not expected.exists():
+            expected = Path("Fonts/SourceHanSerifKCond-Bold.otf")
+        if not expected.exists():
+            expected = Path("Fonts/SqRoundCondB.ttf")
         if not expected.exists():
             self.skipTest(f"font not found: {expected}")
 
-        self.assertEqual(font_path_for_style("serif_bold", FONT_PATH), expected)
+        self.assertEqual(font_path_for_style("serif_bold", FONT_PATH).resolve(), expected.resolve())
 
     def test_non_etc_font_style_ignores_stale_custom_font_path(self) -> None:
         stale_font = Path("Fonts/RIDIBatang.otf")
-        bold_font = Path("Fonts/Freesentation-7Bold.ttf")
+        bold_font = Path("Fonts/SCoreDreamCond-4Regular.otf")
+        if not bold_font.exists():
+            bold_font = Path("Fonts/Freesentation-7Bold.ttf")
         if not stale_font.exists() or not bold_font.exists():
             self.skipTest("font not found")
 
@@ -583,7 +593,116 @@ class RenderTextOverlayTest(unittest.TestCase):
             {},
         )
 
-        self.assertEqual(resolved, bold_font)
+        self.assertEqual(resolved.resolve(), bold_font.resolve())
+
+    def test_font_sets_and_gungseo_style_resolution(self) -> None:
+        self.assertEqual(
+            font_path_for_style("normal", FONT_PATH, font_set="editorial_light").name,
+            "SCoreDreamCond-3Light.otf",
+        )
+        self.assertEqual(
+            font_path_for_style("bold", FONT_PATH, font_set="editorial_light").name,
+            "SCoreDreamCond-4Regular.otf",
+        )
+        self.assertEqual(
+            font_path_for_style("impact", FONT_PATH, font_set="editorial_light").name,
+            "SCoreDreamCond-5Medium.otf",
+        )
+        self.assertEqual(
+            font_path_for_style("gungseo", FONT_PATH, font_set="editorial_light").name,
+            "ChosunGs.ttf",
+        )
+        self.assertEqual(
+            font_path_for_style("normal", FONT_PATH, font_set="editorial_regular").name,
+            "SCoreDreamCond-4Regular.otf",
+        )
+        self.assertEqual(
+            font_path_for_style("impact", FONT_PATH, font_set="editorial_regular").name,
+            "SCoreDreamCond-6Bold.otf",
+        )
+        self.assertEqual(
+            font_path_for_style("normal", FONT_PATH, font_set="legacy_freesentation").name,
+            "Freesentation-5Medium.ttf",
+        )
+        self.assertEqual(
+            font_path_for_style("serif_bold", FONT_PATH, font_set="legacy_freesentation").name,
+            "SqRoundCondB.ttf",
+        )
+
+    def test_visual_scale_normalizes_korean_glyph_height_across_fonts(self) -> None:
+        import statistics
+        from pipeline.font_sets import visual_scale_for_font
+        from pipeline.render_text_overlay import load_font
+
+        probe = "가나다라마바사아자차카타파하"
+        candidates = [
+            Path("Fonts/Freesentation-5Medium.ttf"),
+            Path("Fonts/SCoreDreamCond-3Light.otf"),
+            Path("Fonts/SourceHanSerifKCond-Bold.otf"),
+            Path("Fonts/NanumGiBbeumBarkEum.ttf"),
+            Path("Fonts/ChosunGs.ttf"),
+            Path("Fonts/Cafe24Dongdong.ttf"),
+        ]
+        existing = [p for p in candidates if p.exists()]
+        if len(existing) < 2:
+            self.skipTest("not enough fonts for visual scale comparison")
+
+        self.assertAlmostEqual(visual_scale_for_font(Path("Fonts/Freesentation-5Medium.ttf")), 1.0, places=2)
+        medians = []
+        for path in existing:
+            f = load_font(path, 36)
+            med = statistics.median(f.getbbox(ch)[3] - f.getbbox(ch)[1] for ch in probe)
+            medians.append(med)
+        self.assertLessEqual(max(medians) - min(medians), 4.0)
+
+    def test_hybrid_bold_and_italic_render(self) -> None:
+        from pipeline.render_text_overlay import draw_text_block, resolve_overlay_font
+
+        # 5 Round + B -> 진짜 Bold 파일(SqRoundCondB.ttf) 교체, faux_bold=False
+        round_bold, round_faux = resolve_overlay_font({"font_style": "memory_serif", "font_bold": True}, FONT_PATH, {})
+        self.assertEqual(round_bold.name, "SqRoundCondB.ttf")
+        self.assertFalse(round_faux)
+
+        # 6 Serif + B -> SemiBold에서 Bold(SourceHanSerifKCond-Bold.otf) 교체, faux_bold=False
+        serif_bold, serif_faux = resolve_overlay_font({"font_style": "serif_bold", "font_bold": True}, FONT_PATH, {})
+        self.assertEqual(serif_bold.name, "SourceHanSerifKCond-Bold.otf")
+        self.assertFalse(serif_faux)
+
+        # 4 궁서(단일 웨이트) + B -> ChosunGs.ttf 유지 + faux_bold=True
+        gs_path, gs_faux = resolve_overlay_font({"font_style": "gungseo", "font_bold": True}, FONT_PATH, {})
+        self.assertEqual(gs_path.name, "ChosunGs.ttf")
+        self.assertTrue(gs_faux)
+
+        canvas = np.full((220, 240, 3), 255, dtype=np.uint8)
+        plain, _ = draw_text_block(canvas.copy(), "오해로군", [20, 40, 200, 140], gs_path, text_stroke_width=0)
+        bolded, _ = draw_text_block(canvas.copy(), "오해로군", [20, 40, 200, 140], gs_path, text_stroke_width=0, faux_bold=True)
+        italic, _ = draw_text_block(canvas.copy(), "오해로군", [20, 40, 200, 140], gs_path, text_stroke_width=0, font_italic=True)
+
+        plain_ink = int(np.count_nonzero(plain < 200))
+        bold_ink = int(np.count_nonzero(bolded < 200))
+        self.assertGreater(bold_ink, plain_ink)
+        self.assertTrue(np.any(plain != italic))
+
+    def test_text_tremble_char_size_jitter_and_handwritten_soft_bold_render(self) -> None:
+        from pipeline.render_text_overlay import draw_text_block, overlay_override_char_size_jitter, overlay_override_text_tremble
+
+        self.assertEqual(overlay_override_text_tremble({"text_tremble": 0.45}), 0.45)
+        self.assertEqual(overlay_override_text_tremble({"text_tremble": 9.9}), 1.5)
+        self.assertEqual(overlay_override_char_size_jitter({"char_size_jitter": 0.15}), 0.15)
+        self.assertEqual(overlay_override_char_size_jitter({"char_size_jitter": 2.0}), 0.35)
+
+        canvas = np.full((220, 220, 3), 255, dtype=np.uint8)
+        plain, _ = draw_text_block(canvas.copy(), "미안하다.", [20, 20, 180, 180], FONT_PATH, text_stroke_width=1, text_stroke_fill=(255, 255, 255))
+        trembled, _ = draw_text_block(canvas.copy(), "미안하다.", [20, 20, 180, 180], FONT_PATH, text_stroke_width=1, text_stroke_fill=(255, 255, 255), text_tremble=0.45)
+        jittered, _ = draw_text_block(canvas.copy(), "부들...", [20, 20, 180, 180], FONT_PATH, text_stroke_width=1, text_stroke_fill=(255, 255, 255), char_size_jitter=0.22)
+        self.assertGreater(int(np.count_nonzero(trembled < 200)), 50)
+        self.assertGreater(int(np.count_nonzero(jittered < 200)), 50)
+        self.assertTrue(np.any(plain != trembled))
+
+        hand = Path("Fonts/NanumGiBbeumBarkEum.ttf")
+        if hand.exists():
+            hw_img, _ = draw_text_block(canvas.copy(), "남작가의 셋째", [20, 20, 180, 180], hand, text_stroke_width=1, text_stroke_fill=(255, 255, 255))
+            self.assertGreater(int(np.count_nonzero(hw_img < 200)), 50)
 
     def test_overlay_override_font_weight_is_normalized(self) -> None:
         self.assertEqual(overlay_override_font_weight({"font_style": "etc", "font_weight": 700}), 700)
@@ -1316,7 +1435,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         layout = choose_layout(
             draw,
             "보고도\n못 본 척을 하며…",
-            [438, 451, 200, 314],
+            [438, 451, 240, 314],
             image.size,
             FONT_PATH,
             src_line_count=2,

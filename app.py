@@ -524,6 +524,7 @@ class SessionFontScaleRequest(BaseModel):
     session_id: str
     preset: str = ""  # 비우면 프리셋은 그대로 둔다
     body_font_pt: int | None = None  # 대표 글자 크기. None이면 그대로 두고, 0이면 끈다
+    font_set: str | None = None  # 프로젝트 폰트 세트 id. None/빈 값이면 그대로 둔다
     font_path: str | None = None
 
 
@@ -850,7 +851,24 @@ def session_home_progress(base: Path, images: list[dict[str, Any]], updated_ts: 
                 analysis_count += 1
             elif kind == "final":
                 final_count += 1
-    return {"analysis_count": analysis_count, "final_count": final_count, "_updated_ts": updated_ts}
+    manual_reviewed_count = 0
+    review_path = base / "work" / "review_state.json"
+    try:
+        if review_path.is_file():
+            updated_ts = max(updated_ts, review_path.stat().st_mtime)
+            review_data = load_json(review_path, default={})
+            reviewed_map = review_data.get("manual_reviewed") if isinstance(review_data, dict) else None
+            if isinstance(reviewed_map, dict):
+                valid_ids = {str(img.get("id")) for img in images if img.get("id")}
+                manual_reviewed_count = sum(1 for img_id, done in reviewed_map.items() if done is True and img_id in valid_ids)
+    except OSError:
+        pass
+    return {
+        "analysis_count": analysis_count,
+        "final_count": final_count,
+        "manual_reviewed_count": manual_reviewed_count,
+        "_updated_ts": updated_ts,
+    }
 
 
 def list_recent_sessions(limit: int | None = 10, offset: int = 0) -> list[dict[str, Any]]:
@@ -1711,6 +1729,28 @@ class PageProcessingRequest(BaseModel):
     session_id: str
     image_id: str
     excluded: bool
+
+
+class ReviewStateUpdateRequest(BaseModel):
+    session_id: str
+    manual_reviewed: dict[str, bool] | None = None
+    dialogue_review: dict[str, dict[str, Any] | None] | None = None
+
+
+def review_state_path(session_id: str) -> Path:
+    return session_dir(session_id) / "work" / "review_state.json"
+
+
+def load_review_state(session_id: str) -> dict[str, Any]:
+    raw = load_json(review_state_path(session_id), default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    manual = raw.get("manual_reviewed")
+    dialogue = raw.get("dialogue_review")
+    return {
+        "manual_reviewed": {str(k): True for k, v in manual.items() if v is True} if isinstance(manual, dict) else {},
+        "dialogue_review": {str(k): v for k, v in dialogue.items() if isinstance(v, dict)} if isinstance(dialogue, dict) else {},
+    }
 
 
 def image_record(
@@ -2658,10 +2698,22 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
         restore_state_path=Path(record["restore_state_json"]) if Path(record["restore_state_json"]).exists() else None,
         source_font_scale=project_font_scale_for_record(record),
         body_font_pt=project_body_font_pt_for_record(record),
+        font_set=project_font_set_for_record(record),
     )
     if log_callback is not None:
         log_callback(f"  ✅ overlay 렌더 완료: {count}개")
     clear_export_recovery_metadata(record)
+
+
+def project_font_set_for_record(record: dict[str, Any]) -> str:
+    """페이지가 속한 프로젝트의 폰트 세트 id. 프로젝트를 못 찾으면 기본 폰트 세트."""
+    from pipeline.font_sets import DEFAULT_FONT_SET, effective_font_set
+
+    try:
+        session_id = Path(record["integrated_json"]).parents[2].name
+        return effective_font_set(load_session(session_id))
+    except (KeyError, IndexError, OSError, ValueError, HTTPException):
+        return DEFAULT_FONT_SET
 
 
 def project_font_scale_for_record(record: dict[str, Any]) -> float | None:
@@ -2690,24 +2742,31 @@ def project_body_font_pt_for_record(record: dict[str, Any]) -> int | None:
 
 
 def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
-    """프로젝트 글자 크기 설정(프리셋·대표 크기)을 저장하고, 이미 그린 페이지를 모두 다시 그린다(유료 호출 없음).
+    """프로젝트 글자 크기·폰트 세트 설정을 저장하고, 이미 그린 페이지를 모두 다시 그린다(유료 호출 없음).
 
     AI 통번역으로 바꾼 최종 출력과 처리 제외 페이지는 건드리지 않는다.
     """
+    from pipeline.font_sets import FONT_SETS, is_builtin_set_normal_font
     from pipeline.source_font_size import BODY_FONT_PT_LIMITS, FONT_SCALE_PRESETS
 
     low, high = BODY_FONT_PT_LIMITS
     if req.body_font_pt and not low <= req.body_font_pt <= high:
         raise HTTPException(status_code=400, detail=f"대표 글자 크기는 {low}-{high}pt로 정해 주세요.")
-    if (req.preset or req.body_font_pt is None) and req.preset not in FONT_SCALE_PRESETS:
+    font_set = (req.font_set or "").strip()
+    if font_set and font_set not in FONT_SETS:
+        raise HTTPException(status_code=400, detail=f"알 수 없는 폰트 세트입니다: {font_set}")
+    if (req.preset or (req.body_font_pt is None and not font_set)) and req.preset not in FONT_SCALE_PRESETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
     data = load_session(req.session_id)
     if req.preset:
         data["overlay_font_scale_preset"] = req.preset
     if req.body_font_pt is not None:
         data["overlay_body_font_pt"] = req.body_font_pt
+    if font_set:
+        data["overlay_font_set"] = font_set
     save_session(data)
     items = load_session(req.session_id).get("images", [])
+    effective_req_font = None if (font_set and is_builtin_set_normal_font(req.font_path)) else req.font_path
 
     def events():
         targets = []
@@ -2718,11 +2777,11 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
                 continue
             if Path(record["final_jpg"]).exists() and Path(record["integrated_json"]).exists() and Path(record["masked_jpg"]).exists():
                 targets.append((item, record))
-        yield json.dumps({"type": "start", "preset": req.preset, "total": len(targets)}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "start", "preset": req.preset, "font_set": font_set, "total": len(targets)}, ensure_ascii=False) + "\n"
         failed = 0
         for index, (item, record) in enumerate(targets, start=1):
             try:
-                render_overlay_for_record(record, req.font_path)
+                render_overlay_for_record(record, effective_req_font)
                 status = "done"
             except HTTPException as exc:
                 failed += 1
@@ -3198,6 +3257,7 @@ def _export_page_psd_for_record(record: dict[str, Any], output_psd_path: Path) -
         processing_excluded=bool(record.get("processing_excluded")),
         source_font_scale=project_font_scale_for_record(record),
         body_font_pt=project_body_font_pt_for_record(record),
+        font_set=project_font_set_for_record(record),
     )
 
 

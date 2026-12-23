@@ -1825,3 +1825,167 @@ def test_overlapping_auto_text_regions_merge_into_union_shape():
     assert merged["source_rect"] == [40, 40, 100, 160]
     assert "unboxed_overlap_merged" in merged["quality_flags"]
     assert out[1] is near and out[2] is manual
+
+
+def test_slightly_overlapping_manual_edge_boxes_assign_shared_tg_to_wider_owner(monkeypatch):
+    """살짝 겹친 두 수동 Edge 박스가 같은 TG를 걸치면 더 넓게 포함하는 쪽에만 귀속되고 두 영역 모두 살아남는다."""
+    from pipeline.dialogue_extractor import _dedupe_dialogue_crops
+
+    image = np.full((240, 240, 3), 245, dtype=np.uint8)
+    # TG1은 위 박스에 거의 전부 포함되고 아래 박스에는 20% 정도만 스친다.
+    groups = [
+        {"text_group_id": 1, "fallback_rect": [90, 20, 40, 80], "text": "上"},
+        {"text_group_id": 2, "fallback_rect": [25, 115, 45, 80], "text": "下"},
+    ]
+    walls = [
+        {"box_id": "edge_box_top", "line": [[80, 10], [180, 10]]},
+        {"box_id": "edge_box_top", "line": [[180, 10], [180, 110]]},
+        {"box_id": "edge_box_top", "line": [[180, 110], [80, 110]]},
+        {"box_id": "edge_box_top", "line": [[80, 110], [80, 10]]},
+        # 위 박스와 [80..115, 80..110] 모서리만 살짝 겹침 (TG1 아래쪽을 20x25 정도 스침)
+        {"box_id": "edge_box_bot", "line": [[15, 80], [115, 80]]},
+        {"box_id": "edge_box_bot", "line": [[115, 80], [115, 210]]},
+        {"box_id": "edge_box_bot", "line": [[115, 210], [15, 210]]},
+        {"box_id": "edge_box_bot", "line": [[15, 210], [15, 80]]},
+    ]
+
+    def fake_rescue(_image, _target_groups, source_rect, **_kwargs):
+        x, y, w, h = source_rect
+        mask = np.zeros((240, 240), dtype=np.uint8)
+        mask[y:y + h, x:x + w] = 255
+        return {
+            "success": True,
+            "seed": [x + w // 2, y + h // 2],
+            "rescue_rect": source_rect,
+            "mask": mask,
+            "score": {"mask_page_ratio": 0.1, "rect_anchor_ratio": 2.0, "rank_score": 1.0},
+            "best_label": "fake",
+        }
+
+    monkeypatch.setattr("pipeline.edge_barrier_flood_rescue.run_edge_barrier_rescue_auto", fake_rescue)
+
+    diagnostics = []
+    regions = _manual_edge_barrier_regions(image, groups, walls, diagnostics=diagnostics)
+
+    assert len(regions) == 2
+    assert regions[0]["anchor_ids"] == [1]
+    assert regions[1]["anchor_ids"] == [2]
+    assert [d["anchor_ids"] for d in diagnostics] == [[1], [2]]
+
+    crops = [
+        {
+            "type": "bubble",
+            "source_method": r["method"],
+            "source_rect": r["bubble_rect"],
+            "anchor_ids": r["anchor_ids"],
+            "quality_flags": r["quality_flags"],
+        }
+        for r in regions
+    ]
+    deduped = _dedupe_dialogue_crops(crops)
+    assert len(deduped) == 2
+
+
+def test_manual_split_guide_attaches_split_guide_id_to_children():
+    """수동 split_guides가 반영되면 자식 영역에 split_guide_id가 기록된다."""
+    from pipeline.dialogue_extractor import _split_region_variants
+
+    mask = np.zeros((200, 120), dtype=np.uint8)
+    mask[20:180, 20:100] = 255
+    region = {
+        "is_valid": True,
+        "method": "flood",
+        "bubble_rect": [20, 20, 80, 160],
+        "mask": mask,
+        "anchor_ids": [1, 2],
+    }
+    groups_by_id = {
+        1: {"text_group_id": 1, "fallback_rect": [35, 35, 50, 45]},
+        2: {"text_group_id": 2, "fallback_rect": [35, 115, 50, 45]},
+    }
+    split_guides = [{"id": "split_999", "line": [[10, 100], [110, 100]]}]
+
+    variants = _split_region_variants(region, groups_by_id, split_guides, image_shape=(200, 120))
+    assert len(variants) == 2
+    assert all(item.get("split_guide_id") == "split_999" for item in variants)
+    assert all(item.get("split_line") for item in variants)
+
+
+def test_split_siblings_share_unsplit_ocr_tile_and_keep_layout_rects(tmp_path):
+    """살아남은 Split 형제는 배치 박스는 유지하고, OCR 시트만 안 잘린 통합 1타일로 공유한다."""
+    from pipeline.dialogue_extractor import _prepare_split_ocr_groups, _write_dialogue_indexed_sheet
+
+    image = np.full((260, 260, 3), 255, dtype=np.uint8)
+    # 계단형 연결 말풍선 경계에 걸치는 글자 픽셀(검정)을 찍어 둔다.
+    image[115:135, 115:135] = 0
+
+    parent_mask = np.zeros((260, 260), dtype=np.uint8)
+    parent_mask[20:140, 110:230] = 255   # 오른쪽 위 칸
+    parent_mask[100:240, 20:150] = 255   # 왼쪽 아래 칸
+
+    mask_top = np.zeros((260, 260), dtype=np.uint8)
+    mask_top[20:140, 110:230] = 255
+    mask_bot = np.zeros((260, 260), dtype=np.uint8)
+    mask_bot[100:240, 20:150] = 255
+
+    parent_rect = [20, 20, 210, 220]
+    parent_key = tuple(parent_rect)
+    crops = [
+        {"region_id": 1, "source_rect": [110, 20, 120, 120], "mask": mask_top, "crop": np.full((120, 120, 3), 255, dtype=np.uint8)},
+        {"region_id": 2, "source_rect": [20, 100, 130, 140], "mask": mask_bot, "crop": np.full((140, 130, 3), 255, dtype=np.uint8)},
+    ]
+    output_regions = [
+        {
+            "region_id": 1,
+            "type": "bubble",
+            "anchor_ids": [1],
+            "bubble_rect": [110, 20, 120, 120],
+            "safe_text_rect": [130, 30, 80, 100],   # 8,000
+            "split_parent_rect": parent_rect,
+        },
+        {
+            "region_id": 2,
+            "type": "bubble",
+            "anchor_ids": [1],
+            "bubble_rect": [20, 100, 130, 140],
+            "safe_text_rect": [30, 110, 100, 120],  # 12,000
+            "split_parent_rect": parent_rect,
+        },
+    ]
+
+    _prepare_split_ocr_groups(image, crops, output_regions, {parent_key: parent_mask}, set())
+
+    # 배치 박스는 각자 유지, OCR 메타·통합 crop만 공유
+    assert output_regions[0]["safe_text_rect"] == [130, 30, 80, 100]
+    assert output_regions[1]["safe_text_rect"] == [30, 110, 100, 120]
+    assert output_regions[0]["ocr_group_region_ids"] == [1, 2]
+    assert output_regions[1]["ocr_group_region_ids"] == [1, 2]
+    assert output_regions[0]["ocr_area_share"] == pytest.approx(0.4, abs=0.01)
+    assert output_regions[1]["ocr_area_share"] == pytest.approx(0.6, abs=0.01)
+    assert [r["ocr_position_hint"] for r in output_regions] == ["오른쪽 위", "왼쪽 아래"]
+    assert output_regions[0]["ocr_crop_rect"] == parent_rect
+    assert output_regions[1]["ocr_crop_rect"] == parent_rect
+    # 경계 위 글자 픽셀이 통합 crop에 잘리지 않고 살아 있다.
+    assert int(crops[0]["crop"][125 - 20, 125 - 20].min()) == 0
+
+    sheet_path = tmp_path / "indexed.jpg"
+    total_w, total_h = _write_dialogue_indexed_sheet(crops, output_regions, 48, 220, len(crops), 10, str(sheet_path))
+    # 2개 타일이 아니라 1개 통합 타일 너비(라벨 48 + 통합 폭 210)
+    assert total_w == 48 + 210
+    assert total_h == 220
+    assert output_regions[0]["indexed_sheet_rect"] == output_regions[1]["indexed_sheet_rect"] == [0, 0, 258, 220]
+    assert output_regions[0]["sheet_rect"] == output_regions[1]["sheet_rect"] == [0, 0, 210, 220]
+
+
+def test_single_surviving_split_sibling_stays_standalone():
+    """형제 중 하나가 삭제돼 1개만 남으면 통합 타일로 묶지 않는다."""
+    from pipeline.dialogue_extractor import _prepare_split_ocr_groups
+
+    image = np.full((200, 200, 3), 255, dtype=np.uint8)
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    mask[20:100, 20:100] = 255
+    crops = [{"region_id": 1, "source_rect": [20, 20, 80, 80], "mask": mask, "crop": np.full((80, 80, 3), 255, dtype=np.uint8)}]
+    output_regions = [{"region_id": 1, "type": "bubble", "bubble_rect": [20, 20, 80, 80], "split_parent_rect": [20, 20, 80, 160]}]
+
+    _prepare_split_ocr_groups(image, crops, output_regions, {}, set())
+    assert "ocr_group_region_ids" not in output_regions[0]

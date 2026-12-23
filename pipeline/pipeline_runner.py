@@ -16,7 +16,12 @@ import cv2
 import numpy as np
 
 PIPELINE_DIR = Path(__file__).parent
-DEFAULT_FONT = str(PIPELINE_DIR.parent / "Fonts" / "Freesentation-5Medium.ttf")
+_DEFAULT_FONT_CANDIDATES = (
+    PIPELINE_DIR.parent / "Fonts" / "SCoreDreamCond-3Light.otf",
+    PIPELINE_DIR.parent / "Fonts" / "SCoreDreamCond-4Regular.otf",
+    PIPELINE_DIR.parent / "Fonts" / "Freesentation-5Medium.ttf",
+)
+DEFAULT_FONT = str(next((p for p in _DEFAULT_FONT_CANDIDATES if p.exists()), _DEFAULT_FONT_CANDIDATES[0]))
 PYTHON = sys.executable
 LogCallback = Callable[[str], None]
 

@@ -55,7 +55,7 @@ class FontStyleAnalyzerTest(unittest.TestCase):
     def test_memory_serif_maps_to_nanum_square_round_regular_font(self) -> None:
         font_path = font_path_for_cluster({"render_hint_final": "memory_serif"}, Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path, Path("Fonts/SqRoundCondR.ttf"))
+        self.assertEqual(font_path.resolve(), Path("Fonts/SqRoundCondR.ttf").resolve())
 
     def test_legacy_efx_cluster_maps_to_serif_emphasis_font(self) -> None:
         default_font = Path("Fonts/Freesentation-5Medium.ttf")
@@ -67,7 +67,7 @@ class FontStyleAnalyzerTest(unittest.TestCase):
     def test_overlay_manual_serif_maps_to_nanum_square_round_regular_font(self) -> None:
         font_path = font_path_for_style("memory_serif", Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path, Path("Fonts/SqRoundCondR.ttf"))
+        self.assertEqual(font_path.resolve(), Path("Fonts/SqRoundCondR.ttf").resolve())
 
     def test_overlay_manual_efx_and_serif_emphasis_map_to_atractor_font(self) -> None:
         # a트랙터는 재배포할 수 없어 git으로 추적하지 않는다(Fonts/README.md). 없는 환경에서는 건너뛴다.
@@ -84,7 +84,7 @@ class FontStyleAnalyzerTest(unittest.TestCase):
     def test_overlay_manual_handwritten_maps_to_nanum_gibbeum_font(self) -> None:
         font_path = font_path_for_style("handwritten", Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path, Path("Fonts/NanumGiBbeumBarkEum.ttf"))
+        self.assertEqual(font_path.resolve(), Path("Fonts/NanumGiBbeumBarkEum.ttf").resolve())
 
     def test_long_dialogue_text_is_not_preserved_by_sparse_single_style_false_positive(self) -> None:
         features = {
