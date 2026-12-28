@@ -158,6 +158,7 @@ export default function App() {
   // 홈 화면 위쪽에 잠깐 띄우는 안내(예: 기억해 둔 프로젝트를 찾지 못함)
   const [homeNotice, setHomeNotice] = useState("");
   const [projectName, setProjectName] = useState("");
+  const [projectRedraw, setProjectRedraw] = useState(null); // 홈의 전체 다시 그리기 { recent, open, running, done, total, result, error }
   const [images, setImages] = useState([]);
   // 선택한 페이지의 전체 레코드(regions, integrated 등). 목록(images)은 요약만 담는다.
   const [pageDetail, setPageDetail] = useState(null);
@@ -854,6 +855,49 @@ export default function App() {
       setBodyFontPt(next);
       setBodyFontDraft(next);
     }
+  }
+
+  // 홈의 "전체 다시 그리기": 편집기를 열지 않고 프로젝트 하나를 고른 설정으로 다시 그린다. 한 번에 하나만 돌린다.
+  function openProjectRedraw(recent) {
+    setRecentMenuId("");
+    setProjectRedraw((job) => job?.running ? { ...job, open: true } : { recent, open: true, running: false, done: 0, total: 0 });
+  }
+
+  async function startProjectRedraw(recent, settings) {
+    const sid = recent.session_id;
+    const title = recent.project_name || recent.source_folder_name || "이름 없는 프로젝트";
+    const patch = (change) => setProjectRedraw((job) => job?.recent.session_id === sid ? { ...job, ...change } : job);
+    // 바꾸지 않은 값은 보내지 않는다. 기본값을 따르던 프로젝트가 지금 기본값으로 굳지 않게 한다.
+    const changed = {
+      ...(settings.font_set !== recent.font_set ? { font_set: settings.font_set } : {}),
+      ...(settings.preset !== recent.font_scale_preset ? { preset: settings.preset } : {}),
+    };
+    patch({ running: true, done: 0, total: 0, error: "" });
+    try {
+      let result = null;
+      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, redraw: true, ...changed }) }, (event) => {
+        if (event.type === "start") patch({ total: event.total });
+        if (event.type === "progress") patch({ done: event.done });
+        if (event.type === "complete") result = event;
+      });
+      if (!result) throw new Error("서버 연결이 끊겨 끝까지 그리지 못했습니다. 다시 실행하세요.");
+      patch({ running: false, result });
+      setStatus(`‘${title}’ ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.`);
+      if (sessionIdRef.current === sid) {
+        if (changed.preset) setFontScalePreset(changed.preset);
+        if (changed.font_set) {
+          setFontSet(changed.font_set);
+          const nextFont = fontSets.find((item) => item.id === changed.font_set)?.default_font;
+          if (nextFont) setFontPath(nextFont);
+        }
+        await refresh(sid);
+      }
+    } catch (err) {
+      const message = String(err.message || err);
+      patch({ running: false, error: message });
+      setStatus(`‘${title}’ 전체 다시 그리기 실패: ${message}`);
+    }
+    refreshRecentSessions();
   }
 
   async function redrawWithFontSettings(sid, settings, label, subject = "글자 크기") {
@@ -3926,6 +3970,8 @@ export default function App() {
       removeLoadedImage={removeLoadedImage} openRecentSession={openRecentSession} openSessionForSetup={openSessionForSetup}
       recentMenuId={recentMenuId} setRecentMenuId={setRecentMenuId}
       renameRecentSession={renameRecentSession} deleteRecentSession={deleteRecentSession}
+      projectRedraw={projectRedraw} openProjectRedraw={openProjectRedraw} startProjectRedraw={startProjectRedraw}
+      closeProjectRedraw={() => setProjectRedraw((job) => job?.running ? { ...job, open: false } : null)}
       ocrModels={ocrModels} ocrModel={effectiveOcrModel} ocrDefaultModel={ocrDefaultModel} ocrKeyReady={ocrKeyReady}
       onOcrModelChange={changeOcrRoute}
       imageCatalog={imageCatalog} imageRoutes={imageRoutes} onImageRouteChange={changeImageRoute}

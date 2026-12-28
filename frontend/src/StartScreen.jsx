@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ServerStatus from "./ServerStatus.jsx";
 import ServerFolderPicker from "./ServerFolderPicker.jsx";
+import ProjectRedrawDialog from "./ProjectRedrawDialog.jsx";
 import ImageRouteSettings from "./ImageRouteSettings.jsx";
 import { IMAGE_JOBS, routeInfo } from "./imageRoutes.js";
 import { FONT_SCALE_PRESETS, FONT_SET_PRESETS, DEFAULT_FONT_SET } from "./lib.js";
@@ -31,7 +32,9 @@ export default function StartScreen({
   folderPath, setFolderPath, fileRef, uploadFiles, uploadFromInput, importPath,
   inputBusy, analyzeBusy, analyzeWorkers, setAnalyzeWorkers, analysisPolicy, setAnalysisPolicy,
   startRegionAnalysis, splitLandscape, setSplitLandscape, removeLoadedImage, openRecentSession, openSessionForSetup, recentMenuId, setRecentMenuId,
-  renameRecentSession, deleteRecentSession, status, setStatus, homeNotice = "", onDismissHomeNotice, ocrModelLabel,
+  renameRecentSession, deleteRecentSession,
+  projectRedraw = null, openProjectRedraw, startProjectRedraw, closeProjectRedraw,
+  status, setStatus, homeNotice = "", onDismissHomeNotice, ocrModelLabel,
   earlyProgress = null, prefetchEnabled = true,
   ocrModels = [], ocrModel = "", ocrDefaultModel = "", ocrKeyReady = {}, onOcrModelChange,
   imageCatalog = null, imageRoutes = {}, onImageRouteChange,
@@ -200,7 +203,9 @@ export default function StartScreen({
                         <div className="recent-project-info">
                           <h3 title={title}>{title}</h3>
                           <time dateTime={date} title="프로젝트와 저장된 작업 파일의 마지막 변경 시각">{workDate(date)}</time>
-                          <span className="recent-project-progress">결과 생성 <strong>{recent.final_count ?? 0} / {recent.image_count}장</strong></span>
+                          {projectRedraw?.running && projectRedraw.recent.session_id === recent.session_id
+                            ? <span className="recent-project-progress">다시 그리는 중 <strong>{projectRedraw.done} / {projectRedraw.total}장</strong></span>
+                            : <span className="recent-project-progress">결과 생성 <strong>{recent.final_count ?? 0} / {recent.image_count}장</strong></span>}
                           {recent.manual_reviewed_count > 0 ? <span className="recent-project-reviewed">검토 완료 표시 <strong>{recent.manual_reviewed_count} / {recent.image_count}장</strong></span> : null}
                           <span className="recent-project-analysis">분석 {recent.analysis_count ?? 0} / {recent.image_count}장</span>
                           {recent.last_page_number ? <span className="recent-project-last-page" title={`어느 기기에서든 마지막으로 본 쪽${recent.last_page_at ? ` (${recent.last_page_at.replace("T", " ")})` : ""}. 열면 이 쪽에서 이어 갑니다.`}>마지막 작업 <strong>{recent.last_page_number}쪽</strong></span> : null}
@@ -217,6 +222,7 @@ export default function StartScreen({
                         <div className="recent-session-menu" onKeyDown={(event) => { if (event.key === "Escape") setRecentMenuId(""); }}>
                           <button onClick={() => safely(() => openSessionForSetup(recent))} title="편집기로 들어가지 않고 이미지 제외·가로 이미지 나누기를 다시 봅니다">준비 화면에서 열기</button>
                           <button onClick={() => safely(() => renameRecentSession(recent))}>이름 변경</button>
+                          <button onClick={() => openProjectRedraw(recent)} title="폰트 세트·글자 크기를 골라 이미 그린 결과 이미지를 모두 다시 그립니다">전체 다시 그리기</button>
                           <button className="danger-text" onClick={() => safely(() => deleteRecentSession(recent))}>프로젝트 삭제</button>
                         </div>
                       </>}
@@ -337,6 +343,9 @@ export default function StartScreen({
         </div>
       </main>
       <footer className="status-bar" role="status"><span className={`home-status-dot${inputBusy ? " busy" : ""}`} />{inputBusy ? "이미지 불러오는 중…" : status ? status.split("\n").filter(Boolean).at(-1) : "준비됨"}</footer>
+      {projectRedraw?.open ? <ProjectRedrawDialog key={projectRedraw.recent.session_id} job={projectRedraw} fontSets={fontSets}
+        title={projectRedraw.recent.project_name || projectRedraw.recent.source_folder_name || "이름 없는 프로젝트"}
+        onStart={startProjectRedraw} onClose={closeProjectRedraw} /> : null}
     </div>
   );
 }

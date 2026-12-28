@@ -69,9 +69,58 @@ def test_font_scale_preset_saves_and_rerenders_drawn_pages(tmp_path, monkeypatch
     response = client.post("/api/session/overlay-font-scale", json={"session_id": "book", "preset": "mobile"})
     assert response.status_code == 200
     events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
-    assert events[-1] == {"type": "complete", "rendered": 1, "failed": 0}
+    assert events[-1] == {"type": "complete", "rendered": 1, "failed": 0, "skipped_ai": 0, "skipped_missing": 0}
     assert rendered == [("00001", 1.3)]
     assert app.load_session("book")["overlay_font_scale_preset"] == "mobile"
+
+
+def test_redraw_all_without_changing_settings(tmp_path, monkeypatch):
+    # 홈의 전체 다시 그리기: 설정을 저장하지 않고, 한 쪽이 깨져도 나머지를 그리며, AI 통번역 쪽은 건너뛴다.
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from PIL import Image
+
+    import app
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    data = app.ensure_session("book")
+    data["images"] = []
+    for name in ("00001", "00002", "00003", "00004", "00005"):
+        original = app.session_dir("book") / f"input/{name}.png"
+        Image.new("RGB", (40, 60), "white").save(original)
+        item = app.image_manifest_item(original, app.file_sha256(original))
+        data["images"].append(item)
+        record = app.image_record("book", original, item["image_sha256"])
+        for key in ("integrated_json", "masked_jpg", "final_jpg"):
+            Path(record[key]).parent.mkdir(parents=True, exist_ok=True)
+            Path(record[key]).write_text("x")
+        if name == "00003":
+            Path(record["export_recovery_json"]).write_text(json.dumps({"status": "generated"}))
+        if name == "00004":  # 글자가 없어 번역을 건너뛴 쪽은 실패로 세지 않는다
+            Path(record["integrated_json"]).write_text(json.dumps({"skipped": True, "reason": "no text"}))
+        if name == "00005":
+            Path(record["masked_jpg"]).unlink()
+    app.save_session(data)
+    client = TestClient(app.create_app())
+    body = {"session_id": "book", "redraw": True}
+    during = []
+
+    def render(record, font, *args, **kwargs):
+        during.append(client.post("/api/session/overlay-font-scale", json=body).status_code)
+        if record["id"] == "00001":
+            raise ValueError("깨진 파일")
+
+    monkeypatch.setattr(app, "render_overlay_for_record", render)
+    response = client.post("/api/session/overlay-font-scale", json=body)
+    events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+    assert events[-1] == {"type": "complete", "rendered": 1, "failed": 1, "skipped_ai": 1, "skipped_missing": 1}
+    assert during == [409, 409]  # 그리는 동안 겹친 요청은 거절한다
+    saved = app.load_session("book")
+    assert not saved.get("overlay_font_set") and not saved.get("overlay_font_scale_preset")
+    assert not app._OVERLAY_REDRAW_SESSIONS
+    recent = app.recent_sessions_page(None)[0][0]
+    assert recent["font_set"] == "editorial_kopub" and recent["font_scale_preset"]
 
 
 def test_legacy_project_without_preset_keeps_fill_mode():

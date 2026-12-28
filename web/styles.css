@@ -3466,6 +3466,8 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .ai-erase-facts dd { margin: 0; }
 .ai-erase-facts small { color: var(--muted, #64748b); }
 .ai-erase-dialog .ai-erase-note { color: var(--ink-amber); font-size: 12px; }
+.ai-erase-dialog .image-routes + p { margin-top: 14px; }
+.redraw-progress { width: 100%; height: 8px; margin: 0 0 8px; accent-color: #0b57d0; }
 .ai-erase-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .ai-erase-applied { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ai-erase-applied > span { flex: 1 1 auto; font-size: 12px; }

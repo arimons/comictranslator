@@ -5,8 +5,8 @@ Python 3.11 / macOS Apple Silicon 환경에서 검증한다. 다른 플랫폼은
 
 | 파일 | 용도 |
 |---|---|
-| requirements.txt | FastAPI 편집기, MCP, REST Cloud Vision, OpenAI, Gemini(google-genai), CV·렌더, LaMa |
-| requirements-dev.txt | 기본 설치 + pytest·HTTP 테스트 |
+| requirements.txt | FastAPI 편집기, MCP, REST Cloud Vision, OpenAI, Gemini(google-genai), CV·렌더, LaMa, 로컬 글자 검출(onnxruntime·pyclipper·shapely) |
+| requirements-dev.txt | 기본 설치 + pytest·HTTP 테스트, 글꼴 파생본 생성(fonttools) |
 | batch/requirements.txt | 기본 설치 진입점. google-genai는 기본 requirements에 포함 |
 | requirements-lock-macos-arm64-py311.txt | 정리한 실제 환경의 전체 설치 버전. 개발·선택 배치 포함 |
 
@@ -42,6 +42,14 @@ wrapper 0.1.2가 Pillow<10 및 NumPy<2를 요구하여 해당 제한을 유지�
 위 파일이 있으면 LAMA_MODEL로 사용하며, 사용자가 명시한 TORCH_HOME/LAMA_MODEL은 덮어쓰지 않는다.
 모델이 없는 기기에서는 처음 사용할 때 wrapper가 다운로드한다. 맥 미니에 모델 파일도 복사하면 다운로드가 필요 없다.
 이 모델 캐시는 cache/cv 및 cache/analysis와 별개다. 입력 cache/input은 프로젝트 원본 연결을 유지하므로 함부로 비우지 않는다.
+
+## 글자 검출 모델 (comic-text-detector)
+
+Cloud Vision을 쓰지 않고 글자 묶음을 찾는 로컬 검출기(`pipeline/ctd_text_detector.py`)는 onnxruntime으로 약 95MB의 ONNX 모델을 돌린다.
+기본 위치는 `~/ComicTranslator/cache/models/ctd/comictextdetector.pt.onnx`이고, 환경변수 `CTD_MODEL_PATH`로 바꿀 수 있다.
+onnxruntime·pyclipper·shapely는 numpy 1.26.4와 함께 도는 버전으로 고정했다.
+
+## LaMa 실행 장치
 
 LAMA_DEVICE는 자동 선택(cuda → mps → cpu)을 유지한다. GPU 초기화 실패 시 CPU로 전환하는 기존 동작도 유지한다.
 시각적 복원 품질을 자동 판정하지 않는다. 이번 검증은 파일 동일성·모델 로딩·출력 크기·테스트 통과 여부만 확인한다.

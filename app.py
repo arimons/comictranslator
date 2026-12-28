@@ -93,6 +93,8 @@ _GLOSSARY_STORES: dict[str, GlossaryStore] = {}
 _GLOSSARY_STORE_LOCK = threading.Lock()
 # 이미지 경로를 연달아 바꾸면 요청이 겹쳐 먼저 저장한 작업이 사라진다. 읽고 다시 쓰는 동안 하나씩 처리한다.
 _IMAGE_ROUTES_LOCK = threading.Lock()
+# 전체 다시 그리기를 하고 있는 프로젝트. 홈과 편집기에서 같은 프로젝트를 겹쳐 그리지 않게 한다.
+_OVERLAY_REDRAW_SESSIONS: set[str] = set()
 
 
 def glossary_store() -> GlossaryStore:
@@ -538,6 +540,7 @@ class SessionFontScaleRequest(BaseModel):
     preset: str = ""  # 비우면 프리셋은 그대로 둔다
     body_font_pt: int | None = None  # 대표 글자 크기. None이면 그대로 두고, 0이면 끈다
     font_set: str | None = None  # 프로젝트 폰트 세트 id. None/빈 값이면 그대로 둔다
+    redraw: bool = False  # 바꿀 설정이 없어도 지금 설정으로 모두 다시 그린다(홈의 전체 다시 그리기)
     font_path: str | None = None
 
 
@@ -949,6 +952,9 @@ def recent_sessions_page(limit: int | None, offset: int = 0, sort: str = "recent
 
     sort="recent"는 최근 작업순, "name"은 프로젝트 이름(없으면 원본 폴더명) 자연순이다.
     """
+    from pipeline.font_sets import effective_font_set
+    from pipeline.source_font_size import effective_font_scale_preset
+
     raw_sessions: list[dict[str, Any]] = []
     for session_json in manifest_files(SESSION_ROOT):
         data = load_json(session_json, default={})
@@ -964,6 +970,8 @@ def recent_sessions_page(limit: int | None, offset: int = 0, sort: str = "recent
             "session_id": data.get("session_id") or session_json.parent.name,
             "project_name": data.get("project_name", ""),
             "ocr_model": data.get("ocr_model", ""),
+            "font_set": effective_font_set(data),
+            "font_scale_preset": effective_font_scale_preset(data),
             "source_folder_name": data.get("source_folder_name", ""),
             "created_at": data.get("created_at", ""),
             "updated_at": dt.datetime.fromtimestamp(mtime).isoformat(timespec="seconds"),
@@ -2817,8 +2825,11 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
     font_set = (req.font_set or "").strip()
     if font_set and font_set not in FONT_SETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 폰트 세트입니다: {font_set}")
-    if (req.preset or (req.body_font_pt is None and not font_set)) and req.preset not in FONT_SCALE_PRESETS:
+    nothing_to_do = req.body_font_pt is None and not font_set and not req.redraw
+    if (req.preset or nothing_to_do) and req.preset not in FONT_SCALE_PRESETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
+    if req.session_id in _OVERLAY_REDRAW_SESSIONS:
+        raise HTTPException(status_code=409, detail="이 프로젝트는 이미 전체를 다시 그리고 있습니다. 끝난 뒤 다시 시도하세요.")
     data = load_session(req.session_id)
     if req.preset:
         data["overlay_font_scale_preset"] = req.preset
@@ -2830,14 +2841,22 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
     items = load_session(req.session_id).get("images", [])
     effective_req_font = None if (font_set and is_builtin_set_normal_font(req.font_path)) else req.font_path
 
-    def events():
+    def redraw_events():
         targets = []
+        skipped_ai = skipped_missing = 0
         for item in items:
             record = image_record(req.session_id, Path(item["input_path"]), item.get("image_sha256"))
             recovery = load_json(record["export_recovery_json"], default={})
-            if record.get("processing_excluded") or (isinstance(recovery, dict) and recovery.get("status") == "generated"):
+            if record.get("processing_excluded"):
                 continue
-            if Path(record["final_jpg"]).exists() and Path(record["integrated_json"]).exists() and Path(record["masked_jpg"]).exists():
+            if isinstance(recovery, dict) and recovery.get("status") == "generated":
+                skipped_ai += 1
+                continue
+            if not Path(record["final_jpg"]).exists():
+                continue
+            if not Path(record["integrated_json"]).exists() or not Path(record["masked_jpg"]).exists():
+                skipped_missing += 1
+            elif not integrated_skip_detail(load_json(Path(record["integrated_json"]), default={})):  # 글자가 없는 쪽은 그릴 것이 없다
                 targets.append((item, record))
         yield json.dumps({"type": "start", "preset": req.preset, "font_set": font_set, "total": len(targets)}, ensure_ascii=False) + "\n"
         failed = 0
@@ -2848,8 +2867,19 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
             except HTTPException as exc:
                 failed += 1
                 status = f"failed: {exc.detail}"
+            except Exception as exc:  # 한 쪽의 파일이 깨져도 나머지 쪽은 끝까지 그린다
+                failed += 1
+                status = f"failed: {exc}"
             yield json.dumps({"type": "progress", "image_id": item["id"], "done": index, "total": len(targets), "status": status}, ensure_ascii=False) + "\n"
-        yield json.dumps({"type": "complete", "rendered": len(targets) - failed, "failed": failed}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "complete", "rendered": len(targets) - failed, "failed": failed, "skipped_ai": skipped_ai, "skipped_missing": skipped_missing}, ensure_ascii=False) + "\n"
+
+    def events():
+        # 시작하지 않은 스트림이 표시를 남기지 않도록 실제로 그리기 시작할 때 올린다. 연결이 끊기면 finally에서 내린다.
+        _OVERLAY_REDRAW_SESSIONS.add(req.session_id)
+        try:
+            yield from redraw_events()
+        finally:
+            _OVERLAY_REDRAW_SESSIONS.discard(req.session_id)
 
     return events()
 

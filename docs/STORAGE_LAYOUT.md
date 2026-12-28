@@ -12,6 +12,7 @@
 | `projects/{id}/` | 사용자 작업물. input, work, output 포함하여 백업. 화자 지정·R별 번역 메모는 `work/speakers/` |
 | `cache/input/` | 이전 프로젝트의 호환·대체 입력 사본. 신규 일반 페이지는 직접 참조 |
 | `cache/cv/`, `cache/analysis/` | 재생성 가능한 분석 결과. 재생성 시 API 비용 발생 가능 |
+| `cache/models/` | 모델 파일(LaMa, 글자 검출 comic-text-detector). 없으면 처음 쓸 때 다시 받음 |
 | `glossaries/` | 작품 메모·용어집. 백업 |
 | `inbox/image_generation/` | 외부 생성 결과 수신 |
 | `exports/` | 내보낸 zip. config.json의 exports_dir로 위치 변경 가능 |

@@ -19,7 +19,9 @@ class GlyphFallbackTest(unittest.TestCase):
 
     def test_missing_glyphs_use_fallback_fonts(self):
         self.assertTrue(glyph_font(self.font, "💢").path.endswith("NotoEmoji.ttf"))
-        self.assertTrue(glyph_font(self.font, "♡").path.endswith("Pretendard-Medium.otf"))
+        # 기본 글꼴은 ♡가 있을 수도 있으므로, ♡가 없는 글꼴로 대체를 확인한다.
+        without_heart = cached_truetype_font(str(FONT_PATH.parent / "Freesentation-5Medium.ttf"), 42)
+        self.assertTrue(glyph_font(without_heart, "♡").path.endswith("Pretendard-Medium.otf"))
         self.assertIs(glyph_font(self.font, "칫"), self.font)
         self.assertIs(glyph_font(self.font, "※"), self.font)
 

@@ -1219,13 +1219,15 @@ python3 run_pipeline.py \
 
   <h4>폰트 선택 로직 (render_hint_final 기준)</h4>
   <div class="tbl-wrap"><table>
-    <tr><th>render_hint_final</th><th>사용 폰트</th></tr>
-    <tr><td><code>normal</code></td><td><code>Freesentation-5Medium.ttf</code> (기본 대화)</td></tr>
-    <tr><td><code>semibold</code></td><td><code>Freesentation-6SemiBold.ttf</code></td></tr>
-    <tr><td><code>bold</code></td><td><code>Freesentation-7Bold.ttf</code></td></tr>
-    <tr><td><code>impact</code></td><td><code>Pretendard-Black.otf</code></td></tr>
+    <tr><th>render_hint_final</th><th>사용 폰트 (기본 세트 <code>editorial_kopub</code>)</th></tr>
+    <tr><td><code>normal</code>, <code>semibold</code></td><td><code>KpDotumT-Medium.ttf</code> (기본 대화)</td></tr>
+    <tr><td><code>bold</code></td><td><code>KpDotumT-Bold.ttf</code></td></tr>
+    <tr><td><code>impact</code></td><td><code>MobilePopCond.otf</code></td></tr>
+    <tr><td><code>memory_serif</code> (자동 분류된 내레이션)</td><td><code>KpBatangT-Medium.ttf</code>. 편집기에서 직접 고른 Round는 <code>SqRoundCondR.ttf</code></td></tr>
     <tr><td><code>serif_emphasis</code></td><td><code>a트랙터.ttf</code> (serif 강조체)</td></tr>
   </table></div>
+
+  <p>폰트는 프로젝트마다 고른 폰트 세트를 따릅니다. 세트별 폰트와, 파일이 없을 때 대신 쓰는 순서는 <code>pipeline/font_sets.py</code>의 <code>FONT_SETS</code>에 있습니다. 세트를 고른 적 없는 프로젝트는 <code>DEFAULT_FONT_SET</code>을 쓰므로, 기본값을 바꾸면 다음에 다시 그릴 때부터 새 폰트가 적용됩니다.</p>
 
   <h4>dash 선과 점 run 그리기</h4>
   <p>대사 앞이나 뒤에 붙은 dash run(단일 <code>-</code> 포함)은 글리프 대신 최소 0.9em 길이의 가로선으로 그립니다.
@@ -1234,7 +1236,7 @@ python3 run_pipeline.py \
   Freesentation 폰트에는 U+FF65·U+30FB 글리프가 없어서 그대로 그리면 점이 보이지 않기 때문입니다. 점만 있는 텍스트나 세로쓰기 줄 끝 점 run은 기존처럼 합성 점으로 직접 그립니다.</p>
 
   <h4>텍스트 기반 렌더링 및 원본 보존</h4>
-  <p>번역문 뒤에는 배경 박스를 깔지 않습니다(2026-11-12 제거). 예전에는 텍스트 기반 영역에 반투명 흰 박스를 깔아 덜 지워진 배경에서도 글자가 보이게 했지만, 지워진 배경이 하얗게 떠 보이는 부작용이 있어 없앴습니다. 가독성은 글자 외곽선이 맡습니다. 밝은 배경은 검정 글씨 + 흰 외곽선 1, 어두운 배경(dark_background/dark_flood)은 같은 색에 외곽선 2입니다. 덜 지워진 자리는 배경을 고치는 쪽(AI 지우기, 지우기 보정)으로 해결합니다.</p>
+  <p>번역문 뒤에는 배경 박스를 깔지 않습니다(2026-11-12 제거). 예전에는 텍스트 기반 영역에 반투명 흰 박스를 깔아 덜 지워진 배경에서도 글자가 보이게 했지만, 지워진 배경이 하얗게 떠 보이는 부작용이 있어 없앴습니다. 가독성은 글자 외곽선이 맡습니다. 밝은 배경은 검정 글씨만 그리고, 어두운 배경이나 어두운 그림에 걸친 글자에는 흰 외곽선 3을 둡니다. 덜 지워진 자리는 배경을 고치는 쪽(AI 지우기, 지우기 보정)으로 해결합니다.</p>
   <p><strong>원본 보존 처리</strong>: 다음 케이스는 번역 렌더링을 건너뛰고 원본 이미지 픽셀을 복원합니다.
   (<code>_should_preserve_original_cluster()</code>의 판정 조건)</p>
   <ul>
@@ -1270,7 +1272,7 @@ python3 run_pipeline.py \
     <tr><td><code>safe_text_rect</code>, <code>segment_mode</code></td><td>글자 영역 직접 지정, 세그먼트 합치기·나누기.</td></tr>
   </table></div>
   <p><strong>원본 글자 크기 상한(2026-12-04).</strong> 자동 배치는 말풍선에 들어가는 가장 큰 크기를 고르므로 원본보다 1.6배쯤 커져 꽉 찬 느낌이 났습니다. 그래서 <code>pipeline/source_font_size.py</code>가 <code>regions.json</code>의 <code>clusters</code>가 가리키는 text_groups에서 영역별 원본 글자 크기(세로쓰기는 글줄 폭, 가로쓰기는 높이, 후리가나처럼 좁은 줄 제외)를 구하고, 렌더러는 그 <code>SOURCE_FONT_SCALE</code>(1.1)배를 넘지 않게 <code>choose_layout(max_font_size=…, strict_max_font_size=True)</code>로 줄을 다시 나눕니다. 영역마다 원본 크기를 따르므로 말풍선끼리의 크기 차이는 남습니다. Cloud Vision과 로컬 CTD 모두 같은 글줄 상자를 쓰며, CTD가 넓게 잡는 한 줄짜리 영역은 페이지 중앙값의 0.75〜1.35배로 당기고, 중앙값의 2배를 넘는 큰 글자(효과음 등)에는 상한을 걸지 않습니다. 직접 지정한 크기(<code>font_size</code>·<code>font_size_delta</code>)는 건드리지 않습니다.</p>
-  <p><strong>Serif 계열 글꼴(2026-12-04).</strong> <code>memory_serif</code>는 <code>NanumSquareRoundR.ttf</code>, <code>serif_bold</code>는 <code>NanumSquareRoundB.ttf</code>를 씁니다. 일본 만화의 명조 서술체를 한글 명조로 옮기면 획 대비가 강해 그림체와 어긋났기 때문입니다. 파일이 없으면 본명조로 내려갑니다.</p>
+  <p><strong>Round와 Serif 글꼴(2026-12-28).</strong> <code>memory_serif</code>(편집기의 Round)는 나눔스퀘어라운드 장체 <code>SqRoundCondR.ttf</code>, <code>serif_bold</code>(편집기의 Serif)는 기본 세트에서 <code>KpBatangT-Medium.ttf</code>를 씁니다. 자동으로 분류된 내레이션은 기본 세트의 <code>auto_styles</code> 설정에 따라 Serif로 그립니다. 정발본이 내레이션을 바탕체로 싣기 때문입니다. 다른 세트에서는 자동 내레이션도 Round로 그립니다.</p>
   <p><strong>자동 배치는 처음 한 번.</strong> <code>font_size</code>와 <code>text_override</code>가 모두 있고 줄이 둘 이상이면(한 줄이어도 세로쓰기 지정이 아니면) 줄바꿈과 크기를 다시 계산하지 않고 <code>layout_from_manual_lines_with_font_size()</code>로 그대로 씁니다. 편집기는 박스를 처음 손댈 때 현재 렌더 값을 이 두 값에 채워 고정합니다.</p>
   <p><strong>외곽선과 자간.</strong> 외곽선 기본 두께는 <code>TEXT_STROKE_WIDTH = 0</code>(밝은 배경), <code>DARK_TEXT_STROKE_WIDTH = 3</code>(어두운 배경: 검정 글자 + 흰 외곽선)입니다. 어두운 배경 두께는 세로 1920px 이하에서 3px로 고정하고 그보다 큰 페이지만 비율로 키웁니다. 저해상도까지 줄이면 반올림 때문에 해상도마다 두께가 튀기 때문입니다. 원문 자리가 밝아도 한글이 어두운 그림에 걸치면(<code>text_spills_onto_dark()</code>) 같은 외곽선을 둡니다. 두께가 2 이상이면 이웃 글자의 외곽선이 붙어 겹쳐 보이므로 자간을 <code>두께 ÷ 2</code>(내림)px 넓히고, 외곽선을 모두 그린 뒤 글자를 올립니다. 걸친 글자에 자동으로 붙는 외곽선은 배치를 바꾸지 않도록 자간을 넓히지 않습니다. <code>set_stroke_tracking()</code>이 <code>tracking_for_font()</code>의 추가 값을 정하며, 박스마다 레이아웃 계산 전과 그리기 직전에 호출해서 측정과 그리기가 같은 자간을 씁니다. 두께 1 이하이면 추가 자간이 0입니다.</p>
   <p><strong>draw 기록.</strong> <code>draw_text_block_pil(draw_record=…)</code>가 실제로 그린 줄 위치와 <code>font_size</code>, <code>line_height</code>, <code>ascent</code>, <code>descent</code>, <code>tracking</code>, <code>stroke_width</code>, <code>text_align</code>, <code>inner_rect</code>, <code>block_y</code> 등을 채우고, 렌더가 끝난 뒤 <code>*_overlay_layout.json</code>의 영역별 <code>draw</code>로 저장합니다. 편집기의 제자리 편집이 렌더와 같은 글자 위치를 그리는 데 쓰입니다.</p>

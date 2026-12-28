@@ -92,8 +92,7 @@
       "role": "canonical",
       "topic": "작업 폴더 규칙",
       "sources": [
-        "run_pipeline.py",
-        "pipeline/pipeline_runner.py"
+        "run_pipeline.py"
       ]
     },
     "AGENTS.md": {
@@ -246,8 +245,8 @@
         "pipeline/image_generation_bridge.py",
         "scripts/run_editor_mcp.py",
         "frontend/src/ImageGenerationPanel.jsx",
-        "app.py",
-        "routers"
+        "routers/final.py",
+        "pipeline/final_edits.py"
       ]
     },
     "docs/TOOLBAR_UX_REVIEW.md": {
@@ -283,8 +282,8 @@
         "requirements-dev.txt",
         "batch/requirements.txt",
         "pipeline/paths.py",
-        "pipeline/dialogue_extractor.py",
-        "batch/submit_batch_folder.py"
+        "batch/submit_batch_folder.py",
+        "pipeline/ctd_text_detector.py"
       ]
     },
     "docs/OPERATIONS.md": {
