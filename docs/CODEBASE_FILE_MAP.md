@@ -482,7 +482,7 @@ Probe      TG 주변 흰 seed에서 FloodFill (magic-wand 방식)
 Validation bimodality·형태 점수로 bubble_region 승격 판정. 탈락은 삭제하지 않고 bbox_fallback으로 강등
 Rescue     비율 초과 anchor 합류, Edge Barrier(edge_barrier_flood_rescue.py) 등으로 탈락 후보 구제
 Finalize   is_valid 확정 후에만 region_type 부여. 남은 bbox_fallback은 텍스트 기반 후처리 대상
-split      2개 이상 anchor 공유 → inflection line (1차) → erosion CC (2차, disjoint bbox 조건)
+split      2개 이상 anchor 공유 → inflection line (1차) → erosion CC (2차, disjoint bbox 조건) → 모양 분할 (묶음 1개도 대상)
 ```
 
 region_type 분류 (`_classify_anchor_region`): `bubble`, `narration_like`, `noise_like`, `failed_candidate`. `dark_bg_text`, `symbol_only`, `metadata` 후보는 flood 전에 걸러진다.
@@ -510,6 +510,7 @@ region_type 분류 (`_classify_anchor_region`): `bubble`, `narration_like`, `noi
 - `collect_inflection_candidates(mask, anchor_centers, min_defect_depth, anchor_rects)`: convexity defect pair 전체를 평가해 후보 목록 반환. `anchor_rects` 지정 시 split line이 anchor center로부터 `min(bbox_w, bbox_h) * 0.25` 이상 떨어져야 유효 (`bboxes_clear` 플래그). 메인 로직과 시각화 공유.
 - `split_mask_by_inflection_line(mask, anchor_ids, anchor_centers, anchor_rects)`: `collect_inflection_candidates` 결과로 split line 선택. ATG가 선 양쪽에 갈리고 각 sub-mask 안에 center가 포함되어야 수락. 계산은 mask·anchor를 담는 영역(+8px)만 잘라서 하고 결과 좌표를 페이지로 되돌린다(`_split_crop_box`, `_uncrop_split_item`). 후보마다 페이지 전체 크기 배열을 만들던 때는 무거운 페이지에서 Step 3 시간의 85%를 썼다. geometry fallback의 최소 분할 면적은 `image_area`로 페이지 면적 기준을 유지한다.
 - `split_mask_by_erosion_components(mask, anchor_ids, anchor_centers)`: inflection 실패 후 점진적 erosion으로 CC가 분리될 때까지 침식 후 Voronoi 할당. `all_anchor_rects_are_disjoint` 통과 시에만 호출 (bbox 겹침 있는 anchor는 erosion split 시 Voronoi 오배정 위험).
+- `split_mask_by_shape(mask, line_rects)`: 글자 묶음 수를 조건으로 쓰지 않고, 오목한 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록해지는지로 맞붙은 말풍선을 나눈다. 글자 줄은 선이 글자를 자르지 않는지와 양쪽에 글이 있는지 확인하는 데만 쓴다. `bubble_detector._split_region_by_shape()`가 앞의 분할이 모두 실패했거나 묶음이 1개일 때 부른다.
 - `all_anchor_rects_are_disjoint(anchor_rects)`: anchor bbox가 모두 비겹침인지 확인 — erosion split 사전 조건.
 - `_line_segment_intersects_rect(p1, p2, rect)`: Liang-Barsky 알고리즘으로 선분-직사각형 교차 판단.
 

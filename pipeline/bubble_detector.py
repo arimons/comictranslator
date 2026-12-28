@@ -63,6 +63,7 @@ try:
         collect_inflection_candidates,
         split_mask_by_erosion_components,
         split_mask_by_inflection_line,
+        split_mask_by_shape,
     )
 except ImportError:
     from flood_split import (
@@ -70,6 +71,7 @@ except ImportError:
         collect_inflection_candidates,
         split_mask_by_erosion_components,
         split_mask_by_inflection_line,
+        split_mask_by_shape,
     )
 try:
     from pipeline.bubble_text_filters import (
@@ -2080,6 +2082,32 @@ def _is_textless_split_sliver(sub: Dict[str, Any], char_size: Optional[float]) -
     return _mask_inscribed_diameter(sub_mask) < char_size * SPLIT_TEXTLESS_MIN_THICKNESS_CHARS
 
 
+def _split_region_by_shape(region: Dict[str, Any], clusters_by_id: Dict[int, Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+    """글자 묶음 수와 상관없이 말풍선 모양만으로 나눈다. 각 묶음은 자기 줄이 가장 많이 놓인 조각에 붙는다."""
+    mask = region.get("mask")
+    if not isinstance(mask, np.ndarray):
+        return None
+    lines: List[List[int]] = []
+    line_owner: Dict[Tuple[int, ...], int] = {}
+    for aid in region["anchor_ids"]:
+        for line in (clusters_by_id.get(aid) or {}).get("lines") or []:
+            bbox = line.get("bbox") if isinstance(line, dict) else None
+            if bbox and len(bbox) >= 4 and min(bbox[2], bbox[3]) > 0:
+                rect = [int(v) for v in bbox[:4]]
+                lines.append(rect)
+                line_owner[tuple(rect)] = aid
+    pieces = split_mask_by_shape(mask, lines)
+    if pieces is None:
+        return None
+    for piece in pieces:
+        piece["anchor_ids"] = []
+    for aid in region["anchor_ids"]:
+        counts = [sum(line[2] * line[3] for line in piece["line_rects"] if line_owner[tuple(line)] == aid) for piece in pieces]
+        if any(counts):
+            pieces[int(np.argmax(counts))]["anchor_ids"].append(aid)
+    return pieces
+
+
 def _expanded_split_ocr_rect(
     child_rect: List[int],
     parent_rect: List[int],
@@ -3583,7 +3611,7 @@ def _split_and_crop_regions(
                 or not _is_stable_edge_rescue_region(region)
             )
         )
-        if region["is_valid"] and len(anchor_ids) >= 2 and allow_split:
+        if region["is_valid"] and anchor_ids and allow_split:
             anchor_rects = [
                 _tight_text_group_rect(clusters_by_id[aid])
                 for aid in anchor_ids
@@ -3593,7 +3621,7 @@ def _split_and_crop_regions(
                 anchor_centers = [_bbox_center(r) for r in anchor_rects]
                 split_result = split_mask_by_inflection_line(
                     region["mask"], anchor_ids, anchor_centers, anchor_rects=anchor_rects
-                )
+                ) if len(anchor_ids) >= 2 else None
                 if split_result is None and len(anchor_ids) == 2:
                     split_result = _split_same_column_continuation_bubble(
                         region["mask"],
@@ -3623,6 +3651,11 @@ def _split_and_crop_regions(
                             )
                             if split_result is not None:
                                 region["quality_flags"].append("deep_erosion_split_retry")
+
+                if split_result is None and region.get("method") != "edge_barrier_rescue":
+                    split_result = _split_region_by_shape(region, clusters_by_id)
+                    if split_result is not None:
+                        region["quality_flags"].append(f"shape_split={len(split_result)}")
 
                 # continuation_column_split_suppressed 비활성화:
                 # split 후보 자체에서 line geometry를 검증한다.
@@ -3656,6 +3689,9 @@ def _split_and_crop_regions(
                             for aid in sub["anchor_ids"]
                             if aid in clusters_by_id
                         ]
+                        if "line_rects" in sub:
+                            # 묶음 bbox는 옆 말풍선 글까지 덮으므로 이 조각의 줄만 쓴다.
+                            sub_anchor_rects = sub["line_rects"]
                         ocr_rect = _expanded_split_ocr_rect(child_rect, parent_rect, sub_anchor_rects)
                         ocr_text_rects = _padded_text_restore_rects(sub_anchor_rects, parent_rect)
                         sub_seeds = [
@@ -3712,7 +3748,7 @@ def _split_and_crop_regions(
                         region["method"] = "bbox_fallback"
                         region["region_type"] = "bbox_fallback"
                         region.setdefault("quality_flags", []).append("edge_split_all_children_anchorless")
-                elif not continuation_split_suppressed:
+                elif not continuation_split_suppressed and len(anchor_ids) >= 2:
                     region["quality_flags"].append("shared_flood_no_inflection_merge")
 
         # TG=1 bubble: CV 누락 텍스트 복구를 위한 single-TG split 시도

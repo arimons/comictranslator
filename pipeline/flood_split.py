@@ -1218,3 +1218,126 @@ def split_mask_by_erosion_components(
             return result
 
     return None
+
+
+# --- 모양만 보고 나누기 -------------------------------------------------------
+# 글자 검출기(CTD)는 맞붙은 두 말풍선의 글을 한 묶음으로 내놓는 일이 많아, 묶음 수를 조건으로 쓰면 나눌 기회가 없다.
+# 그래서 오목하게 들어간 두 점을 잇는 선으로 갈랐을 때 양쪽이 모두 볼록한 도형이 되는지로 판단한다.
+# 글자 줄은 "선이 글자를 자르지 않는가", "양쪽에 글이 있는가"를 확인하는 데만 쓴다.
+# 기준값은 2026-12-28 저장 프로젝트 3개(영역 662개)를 눈으로 대조해 정했다.
+_SHAPE_WORK_SIZE = 300
+_SHAPE_PAD = 12
+_SHAPE_MIN_DEPTH = 9.0
+_SHAPE_MAX_POINTS = 10
+_SHAPE_MIN_AREA_RATIO = 0.10
+_SHAPE_MAX_LOST_RATIO = 0.02
+_SHAPE_MAX_DEPTH = 2
+# (볼록함 증가 하한, 조각 볼록함 하한, 자르는 길이/조각 크기 상한, 글자 줄 침범 상한)
+_SHAPE_RULES = ((0.035, 0.88, 1.35, 0.25), (0.025, 0.97, 1.40, 0.10))
+
+
+def _solidity(binary: np.ndarray) -> float:
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return 0.0
+    contour = max(contours, key=cv2.contourArea)
+    return float(cv2.contourArea(contour) / max(1.0, cv2.contourArea(cv2.convexHull(contour))))
+
+
+def _best_shape_cut(mask: np.ndarray, line_rects: List[List[int]]) -> Optional[Dict[str, Any]]:
+    rect = _mask_bbox(mask)
+    if rect is None or len(line_rects) < 2:
+        return None
+    x, y, w, h = rect
+    scale = _SHAPE_WORK_SIZE / max(w, h)
+    small = cv2.resize((mask[y:y + h, x:x + w] > 0).astype(np.uint8) * 255, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    inner_h, inner_w = small.shape[:2]
+    pad = _SHAPE_PAD
+    small = cv2.copyMakeBorder(small, pad, pad, pad, pad, cv2.BORDER_CONSTANT)
+    # 글자 구멍을 메우고 말꼬리·뾰족한 테두리를 깎아 몸통 모양만 남긴다.
+    small = cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    small = cv2.morphologyEx(small, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)))
+    contours, _ = cv2.findContours(small, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea)
+    small[:] = 0
+    cv2.drawContours(small, [contour], -1, 255, -1)
+    area = float(cv2.contourArea(contour))
+    if area <= 0 or len(contour) < 4:
+        return None
+    try:
+        defects = cv2.convexityDefects(contour, cv2.convexHull(contour, returnPoints=False))
+    except cv2.error:
+        return None
+    if defects is None:
+        return None
+    points = sorted(
+        ((depth / 256.0, tuple(int(v) for v in contour[far][0])) for _, _, far, depth in defects[:, 0] if depth / 256.0 >= _SHAPE_MIN_DEPTH),
+        reverse=True,
+    )[:_SHAPE_MAX_POINTS]
+    base = _solidity(small)
+    lines = [[int((r[0] - x) * scale) + pad, int((r[1] - y) * scale) + pad, max(1, int(r[2] * scale)), max(1, int(r[3] * scale))] for r in line_rects]
+    best: Optional[Dict[str, Any]] = None
+    for i, (depth_a, p) in enumerate(points):
+        for depth_b, q in points[i + 1:]:
+            cut = small.copy()
+            cv2.line(cut, p, q, 0, 3)
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(cut, connectivity=4)
+            sizes = {t: int(stats[t, cv2.CC_STAT_AREA]) for t in range(1, count)}
+            big = [t for t, size in sizes.items() if size >= _SHAPE_MIN_AREA_RATIO * area]
+            if len(big) != 2 or sum(size for t, size in sizes.items() if t not in big) > _SHAPE_MAX_LOST_RATIO * area:
+                continue
+            solid = [_solidity((labels == t).astype(np.uint8) * 255) for t in big]
+            weights = [sizes[t] for t in big]
+            gain = (solid[0] * weights[0] + solid[1] * weights[1]) / sum(weights) - base
+            length = float(np.hypot(p[0] - q[0], p[1] - q[1])) / float(np.sqrt(min(weights)))
+            crossed = 0.0
+            owners: List[Optional[int]] = []
+            for lx, ly, lw, lh in lines:
+                part = labels[max(0, ly):ly + lh, max(0, lx):lx + lw]
+                hits = [int(np.count_nonzero(part == t)) for t in big]
+                owners.append(None if not sum(hits) else int(hits[1] > hits[0]))
+                if sum(hits):
+                    crossed = max(crossed, min(hits) / sum(hits))
+            if 0 not in owners or 1 not in owners:
+                continue
+            if not any(gain >= g and min(solid) >= s and length <= l and crossed <= c for g, s, l, c in _SHAPE_RULES):
+                continue
+            score = gain + 0.0015 * min(depth_a, depth_b) - 0.05 * length
+            if best is None or score > best["score"]:
+                best = {"score": score, "labels": labels, "big": big, "owners": owners, "p": p, "q": q}
+    if best is None:
+        return None
+    # 깎아 낸 말꼬리와 자른 선은 가까운 쪽 조각에 붙여 원래 마스크를 빠짐없이 나눈다.
+    side = np.where(best["labels"] == best["big"][0], 1, np.where(best["labels"] == best["big"][1], 2, 0)).astype(np.uint8)
+    near_first = cv2.distanceTransform((side != 1).astype(np.uint8), cv2.DIST_L2, 5)
+    near_second = cv2.distanceTransform((side != 2).astype(np.uint8), cv2.DIST_L2, 5)
+    first = (near_first <= near_second).astype(np.uint8)[pad:pad + inner_h, pad:pad + inner_w]
+    first = cv2.resize(first, (w, h), interpolation=cv2.INTER_NEAREST) > 0
+    masks = []
+    for keep in (first, ~first):
+        sub = np.zeros(mask.shape[:2], dtype=np.uint8)
+        sub[y:y + h, x:x + w][(mask[y:y + h, x:x + w] > 0) & keep] = 255
+        masks.append(sub)
+    to_page = lambda pt: [int(round((pt[0] - pad) / scale)) + x, int(round((pt[1] - pad) / scale)) + y]
+    return {"masks": masks, "owners": best["owners"], "split_line": [to_page(best["p"]), to_page(best["q"])]}
+
+
+def split_mask_by_shape(mask: np.ndarray, line_rects: List[List[int]], _depth: int = 0) -> Optional[List[Dict[str, Any]]]:
+    """맞붙은 말풍선 마스크를 모양만으로 나눈다. 나눌 모양이 아니면 None.
+
+    line_rects는 이 영역 안의 글자 줄 bbox다. 각 조각은 sub_mask, bubble_rect, line_rects, split_line을 가진다.
+    """
+    cut = _best_shape_cut(mask, line_rects)
+    if cut is None:
+        return None
+    pieces: List[Dict[str, Any]] = []
+    for index, sub in enumerate(cut["masks"]):
+        rect = _mask_bbox(sub)
+        if rect is None or int(np.count_nonzero(sub)) < MIN_SPLIT_SUBREGION_AREA:
+            return None
+        lines = [line for line, owner in zip(line_rects, cut["owners"]) if owner == index]
+        deeper = split_mask_by_shape(sub, lines, _depth + 1) if _depth + 1 < _SHAPE_MAX_DEPTH else None
+        pieces.extend(deeper or [{"sub_mask": sub, "bubble_rect": rect, "line_rects": lines, "split_line": cut["split_line"]}])
+    return pieces
