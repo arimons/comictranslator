@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from pipeline import bubble_detector as detector
+from pipeline import render_text_overlay as rto
 from pipeline.flood_split import split_mask_by_shape
 
 
@@ -48,3 +49,9 @@ def test_single_text_group_is_shared_by_line_position():
     assert pieces is not None
     assert sorted(p["anchor_ids"] for p in pieces) == [[], [7]]
     assert all(p["line_rects"] for p in pieces)
+
+
+def test_piece_without_text_group_follows_parent_text_size():
+    assert rto.source_size_anchor_ids({"matched_cluster": [3], "overlay_ref": "tg:3"}) == [3]
+    assert rto.source_size_anchor_ids({"matched_cluster": [], "overlay_ref": "tg:2,5/s1#0"}) == [2, 5]
+    assert rto.source_size_anchor_ids({"matched_cluster": [], "overlay_ref": "guide:abc"}) == []

@@ -888,6 +888,7 @@ python3 run_pipeline.py \
   <ul>
     <li><strong>Inflection Split</strong> — convexity defect 쌍을 찾아 절단선으로 분리. 최소 defect 각도 35°, 절단 폭 비율 ≤ 8% (<code>_SPLIT_MAX_CUT_RATIO=0.08</code>). 재귀 최대 깊이 2. 후보 평가는 해당 flood region 영역만 잘라서 계산합니다(결과는 페이지 전체로 계산했을 때와 같음).</li>
     <li><strong>Erosion Split</strong> (fallback) — 점진적 침식 후 connected component가 분리되면 Voronoi 경계로 TG 할당. 최소 subregion 면적 2000px².</li>
+    <li><strong>모양 분할</strong> (<code>split_mask_by_shape</code>) — 글자 검출기가 맞붙은 두 말풍선의 글을 한 묶음으로 내놓는 일이 많아, 묶음 수를 조건으로 쓰지 않습니다. 오목하게 들어간 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록한 도형이 되면 나눕니다. 글자 줄은 선이 글자를 자르지 않는지, 양쪽에 글이 있는지 확인하는 데만 씁니다.</li>
   </ul>
 
   <h3>Sub-Step B · 텍스트 기반 글자 지우기</h3>

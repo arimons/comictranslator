@@ -41,6 +41,7 @@ try:
         format_overlay_key,
         is_free_box_key,
         normalize_overlay_guidance,
+        parse_ref,
         piece_texts_by_ref,
         reconcile_overlay_guidance,
         resolve_cluster_refs,
@@ -69,6 +70,7 @@ except ImportError:
         format_overlay_key,
         is_free_box_key,
         normalize_overlay_guidance,
+        parse_ref,
         piece_texts_by_ref,
         reconcile_overlay_guidance,
         resolve_cluster_refs,
@@ -961,7 +963,7 @@ def overlay_layout_summary(
         # 원문 글자 크기(px). 화면이 번역문 크기를 "원문 ×배율"로 함께 보여 준다.
         glyphs = [
             float(flood_info_by_anchor.get(int(aid), {}).get("source_glyph_px") or 0)
-            for aid in cluster.get("matched_cluster", [])
+            for aid in source_size_anchor_ids(cluster)
         ]
         glyphs = [value for value in glyphs if value > 0]
         if glyphs:
@@ -5608,7 +5610,7 @@ def prepare_page_layouts(
             else:
                 caps = [
                     int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
-                    for aid in cluster.get("matched_cluster", [])
+                    for aid in source_size_anchor_ids(cluster)
                 ]
                 caps = [cap for cap in caps if cap > 0]
                 if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
@@ -5684,7 +5686,7 @@ def prepare_page_layouts(
         if not has_manual_font_size_override and raw is not None:
             caps = [
                 int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
-                for aid in cluster.get("matched_cluster", [])
+                for aid in source_size_anchor_ids(cluster)
             ]
             caps = [cap for cap in caps if cap > 0]
             if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
@@ -6275,6 +6277,16 @@ def _overlay_is_newer_than_integrated(overlay_path: Path | None, integrated_path
         return Path(overlay_path).stat().st_mtime >= Path(integrated_path).stat().st_mtime
     except (OSError, TypeError):
         return True
+
+
+def source_size_anchor_ids(cluster: dict) -> list[int]:
+    """원문 글자 크기를 읽을 TG 목록. TG 없이 나뉜 조각(`tg:2/s1`)은 나뉘기 전 말풍선의 TG를 따른다.
+
+    크기를 모르면 상한이 걸리지 않아, 같은 말풍선에서 나뉜 두 칸 중 한쪽 글자만 커진다."""
+    matched = [int(aid) for aid in cluster.get("matched_cluster") or []]
+    if matched:
+        return matched
+    return [int(aid) for aid in parse_ref(str(cluster.get("overlay_ref") or "").partition("#")[0]).get("tg_ids", ())]
 
 
 def attach_source_font_sizes(flood_info: dict[int, dict], regions_json: Path | None, source_font_scale: float | None) -> None:
