@@ -5714,8 +5714,9 @@ button:disabled .paid-tag { opacity: .55; }
 .overlay-peek-hold button.holding { background: #f59e0b; border-color: #d97706; color: #111827; }
 .overlay-canvas-wrap.peeking .inplace-editor,
 .overlay-canvas-wrap.peeking .source-peek,
-.inplace-toolbar-dock.peeking { opacity: 0; pointer-events: none; }
-.inplace-toolbar-dock.peeking .inplace-toolbar { pointer-events: none; }
+.inplace-toolbar-dock.peeking,
+.inplace-toolbar-dock.typing { opacity: 0; pointer-events: none; }
+.inplace-toolbar-dock:is(.peeking, .typing) .inplace-toolbar { pointer-events: none; }
 
 /* 번역 알림과 AI 작업 카드가 함께 뜨면 겹치지 않게 옆으로 나란히 둔다. 좁은 화면에서는 위로 올린다. */
 body:has(.ocr-batch-toast:not(.image-gen-toast)) .ai-progress-stack { right: 372px; bottom: 48px; }
@@ -5797,6 +5798,13 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
   html.touch-ui .inplace-toolbar .inplace-size button { min-width: 42px; }
   html.touch-ui .inplace-toolbar .inplace-size input { width: 56px; }
   html.touch-ui .inplace-toolbar .inplace-group > button:not(.icon):not(.swatch), html.touch-ui .inplace-row.presets .preset-chip { font-size: 13px; padding: 0 12px; }
+  /* 좁은 캔버스에서 툴바가 다섯 줄로 늘어나 글을 가리지 않게, 이름은 아이콘으로 줄이고 구분선을 뺀다 */
+  html.touch-ui .inplace-toolbar-dock { container-type: inline-size; }
+  @container (max-width: 700px) {
+    html.touch-ui .inplace-toolbar :is(.inplace-sep, .writing-label) { display: none; }
+    html.touch-ui .inplace-toolbar .inplace-size { gap: 2px; }
+    html.touch-ui .inplace-toolbar .inplace-size input { width: 46px; }
+  }
   html.touch-ui .inplace-toolbar button.swatch { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
   html.touch-ui .floating-panel button, html.touch-ui .app.workspace-mode .tools button { min-height: 40px; }
   html.touch-ui .app.workspace-mode.overlay-mode .tools :is(.compact-section .row, .font-style-toolbar) button { min-height: 40px; }

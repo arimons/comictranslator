@@ -280,6 +280,8 @@ const TOOLBAR_GAP_ABOVE = ROTATION_HANDLE_OFFSET + 14;
 const TOOLBAR_GAP_BELOW = 10;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
 const TOOLBAR_HEIGHT_GUESS = 300;
+// 보이는 화면이 이보다 많이 줄면 화면 키보드가 뜬 것으로 본다(px). 외장 키보드의 보조 막대는 이보다 낮다.
+const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
@@ -1138,23 +1140,34 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return Math.max(0, toolbarHeight + TOOLBAR_GAP_ABOVE + TOOLBAR_VIEWPORT_MARGIN - hostTop);
   }
 
-  // 툴바 자리(화면 좌표): 박스 바로 위. 위쪽 화면이 모자라면 박스 아래, 둘 다 안 되면 화면 맨 위.
+  // 툴바 자리(화면 좌표): 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
+  // 화면 키보드가 떠 있으면 실제로 보이는 범위(visualViewport) 안에서 고른다.
   function toolbarPlacement(box) {
     const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
     if (!wrapBounds) return null;
+    const visual = window.visualViewport;
+    const keyboard = TOUCH_UI && visual && visual.scale <= 1.01 && Math.max(window.innerHeight, document.documentElement.clientHeight) - visual.height > KEYBOARD_MIN_HEIGHT;
+    const viewTop = keyboard ? visual.offsetTop : 0;
+    // 터치 화면에서는 아래 조작 막대(실행 취소·적용)를 덮지 않는다.
+    const viewBottom = Math.min(TOUCH_UI && window.innerWidth > 600 ? wrapBounds.bottom : window.innerHeight, keyboard ? viewTop + visual.height : Infinity);
     const boxTop = wrapBounds.top + box.top;
     const boxBottom = boxTop + box.height;
-    let top = boxTop - TOOLBAR_GAP_ABOVE - toolbarHeight;
-    if (top < TOOLBAR_VIEWPORT_MARGIN) {
-      if (boxBottom + TOOLBAR_GAP_BELOW + toolbarHeight <= window.innerHeight - TOOLBAR_VIEWPORT_MARGIN) {
-        top = boxBottom + TOOLBAR_GAP_BELOW;
-      } else {
-        top = TOOLBAR_VIEWPORT_MARGIN;
-      }
+    const first = viewTop + TOOLBAR_VIEWPORT_MARGIN;
+    const last = viewBottom - TOOLBAR_VIEWPORT_MARGIN - toolbarHeight;
+    const above = boxTop - TOOLBAR_GAP_ABOVE - toolbarHeight;
+    const below = boxBottom + TOOLBAR_GAP_BELOW;
+    let top;
+    let covers = false;
+    if (above >= first) top = Math.min(above, Math.max(first, last));
+    else if (below <= last) top = Math.max(below, first);
+    else {
+      const overlap = (y) => Math.max(0, Math.min(y + toolbarHeight, boxBottom) - Math.max(y, boxTop));
+      top = last > first && overlap(last) < overlap(first) ? last : first;
+      covers = overlap(top) > 0;
     }
     // 휴대폰 폭에서는 왼쪽 도구 칸이 없으므로 화면 폭을 다 쓴다
-    if (window.innerWidth <= 600) return { left: 6, width: window.innerWidth - 12, top: Math.round(top) };
-    return { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64), top: Math.round(top) };
+    const across = window.innerWidth <= 600 ? { left: 6, width: window.innerWidth - 12 } : { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64) };
+    return { ...across, top: Math.round(top), typingHidden: Boolean(keyboard && covers) };
   }
 
   // 박스를 눌렀을 때: 그 박스로 확대하고, 같은 자리·같은 글자 크기의 편집 박스를 겹쳐 띄운다.
@@ -1284,6 +1297,28 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const height = toolbarRef.current?.offsetHeight;
     if (height && Math.abs(height - toolbarHeight) > 1) setToolbarHeight(height);
   });
+
+  // 툴바는 화면 좌표로 놓이므로, 화면 키보드·창 크기 변화로 캔버스가 밀리면 자리를 다시 잡는다.
+  const toolbarOpen = Boolean(floatingEditor);
+  useEffect(() => {
+    if (!toolbarOpen) return undefined;
+    let frame = 0;
+    const replace = () => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; setViewTick((tick) => tick + 1); });
+    };
+    const visual = window.visualViewport;
+    window.addEventListener("scroll", replace);
+    window.addEventListener("resize", replace);
+    visual?.addEventListener("scroll", replace);
+    visual?.addEventListener("resize", replace);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", replace);
+      window.removeEventListener("resize", replace);
+      visual?.removeEventListener("scroll", replace);
+      visual?.removeEventListener("resize", replace);
+    };
+  }, [toolbarOpen]);
 
   useImperativeHandle(ref, () => ({
     fit: () => vpRef.current.fit(),
@@ -2326,7 +2361,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         return (
           <>
           {createPortal(<div
-            className={`inplace-toolbar-dock${peek ? " peeking" : ""}`}
+            className={`inplace-toolbar-dock${peek ? " peeking" : ""}${placement?.typingHidden && editorCaret.focused ? " typing" : ""}`}
             style={placement ? { left: placement.left, width: placement.width, top: placement.top } : undefined}
             {...guard}
           >
@@ -2361,8 +2396,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="쓰기 방향">
-                  <button type="button" className={choice === "horizontal" ? "active" : ""} title="가로쓰기 (H)" onClick={() => patch({ force_horizontal: true, force_vertical: false })}><WritingIcon />가로쓰기</button>
-                  <button type="button" className={choice === "vertical" ? "active" : ""} title="세로쓰기 (V)" onClick={() => patch({ force_vertical: true, force_horizontal: false })}><WritingIcon vertical />세로쓰기</button>
+                  <button type="button" className={choice === "horizontal" ? "active" : ""} title="가로쓰기 (H)" aria-label="가로쓰기 (H)" onClick={() => patch({ force_horizontal: true, force_vertical: false })}><WritingIcon /><span className="writing-label">가로쓰기</span></button>
+                  <button type="button" className={choice === "vertical" ? "active" : ""} title="세로쓰기 (V)" aria-label="세로쓰기 (V)" onClick={() => patch({ force_vertical: true, force_horizontal: false })}><WritingIcon vertical /><span className="writing-label">세로쓰기</span></button>
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group inplace-popover-anchor">
