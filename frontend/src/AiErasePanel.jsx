@@ -4,6 +4,7 @@ import SfxRedrawEditor from "./SfxRedrawEditor.jsx";
 import { toRequestAreas } from "./sfxAreas.js";
 import EraseRegionPicker from "./EraseRegionPicker.jsx";
 import { patchLabel } from "./aiEraseJobs.js";
+import { isAiTranslatedFinal } from "./ocrStatus.js";
 import { routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
@@ -54,6 +55,10 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     setEngine("");
   }, [confirmOpen, confirmMode]);
   const redrawing = mode === "redraw";
+  // 통번역된 쪽은 통번역 이미지를 원본처럼 보고, 감싼 곳만 다시 그려 최종 출력에 얹는다.
+  const translated = isAiTranslatedFinal(page);
+  const onFinal = redrawing && translated;
+  const target = onFinal ? "final" : "original";
   const imageJob = redrawing ? "redraw" : "erase";
   const pickedRoutes = engine ? { [imageJob]: engine } : imageRoutes;
   const pickedRoute = routeInfo(imageCatalog, pickedRoutes, imageJob);
@@ -62,23 +67,23 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const pageKey = page ? `${sessionId}:${page.id}` : "";
 
   // 적용된 AI 지움 목록을 화면의 영역 정보 패널이 볼 수 있게 알린다(영역 옵션의 "AI" 선택 상태 표시용).
-  useEffect(() => { onPatches?.(applied); }, [applied]);
+  useEffect(() => { onPatches?.(applied.filter((patch) => patch.target !== "final")); }, [applied]);
 
   // 페이지가 바뀌거나 작업이 끝나면(patchesVersion) 이미 적용된 AI 지움 패치가 있는지 확인한다.
   useEffect(() => {
     setError("");
     // 다른 쪽의 적용 목록이 새 쪽 화면에 잠깐 표시되지 않도록 먼저 비운다.
     if (applied.some((p) => p._pageKey !== pageKey)) setApplied([]);
-    if (!sessionId || !page?.id || !page.restore_patch_count) {
+    if (!sessionId || !page?.id || !(page.restore_patch_count || translated)) {
       setApplied([]);
       return undefined;
     }
     let cancelled = false;
     api(`/api/restore/info?session_id=${encodeURIComponent(sessionId)}&image_id=${encodeURIComponent(page.id)}`)
-      .then((info) => { if (!cancelled) setApplied(tagPatches(info.patches, pageKey)); })
+      .then((info) => { if (!cancelled) setApplied(tagPatches([...info.patches, ...(info.final_patches || [])], pageKey)); })
       .catch(() => { if (!cancelled) setApplied([]); });
     return () => { cancelled = true; };
-  }, [pageKey, page?.restore_patch_count, patchesVersion]);
+  }, [pageKey, page?.restore_patch_count, translated, patchesVersion]);
 
   async function start() {
     setError("");
@@ -87,23 +92,23 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       const extra = regionId != null && !redrawing ? extraIds.filter((id) => id !== regionId) : [];
       // 다시 그리기는 직접 그린 사각형으로 보낸다. 사각형마다 그릴 글이 짝지어 있다.
       const body = redrawing
-        ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", areas: toRequestAreas(areas), engine: engine || null }
+        ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", target, areas: toRequestAreas(areas), engine: engine || null }
         : { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx", mode: "erase", engine: engine || null };
       // 진행과 결과는 오른쪽 아래 카드(AiEraseProgress)가 알린다. 쪽·탭을 옮겨도 App이 계속 지켜본다.
       await onStart(body);
       const ids = [regionId, ...extra].map((id) => `R${id}`).join("·");
-      setStatus?.(redrawing ? `효과음 ${areas.length}곳을 한국어로 다시 그립니다. 30초 안팎 걸립니다.` : regionId != null ? `${ids} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
+      setStatus?.(redrawing ? `${onFinal ? "통번역 이미지" : "효과음"} ${areas.length}곳을 한국어로 다시 그립니다. 30초 안팎 걸립니다.` : regionId != null ? `${ids} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
     } catch (exc) {
       setError(String(exc.message || exc));
     }
   }
 
-  async function remove(patchId) {
+  async function remove(patch) {
     setBusy(true);
     try {
-      const info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: patchId }) });
-      setApplied(tagPatches(info.patches, pageKey));
-      setStatus?.("AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
+      const info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: patch.id }) });
+      setApplied(tagPatches([...info.patches, ...(info.final_patches || [])], pageKey));
+      setStatus?.(patch.target === "final" ? "다시 그린 곳을 되돌렸습니다. 그 자리는 통번역 이미지로 돌아갑니다." : "AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
       onRemoved?.();
     } catch (exc) {
       setError(String(exc.message || exc));
@@ -122,7 +127,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     setEstimate((current) => (current ? { ...current, loading: true } : { loading: true }));
     const regionId = region?.id ?? null;
     const body = redrawing
-      ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", areas: toRequestAreas(areas), engine: engine || null }
+      ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", target, areas: toRequestAreas(areas), engine: engine || null }
       : { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: regionId != null ? extraIds : [], mode: "erase", engine: engine || null };
     api("/api/restore/ai-erase/estimate", { method: "POST", body: JSON.stringify(body) })
       .then((result) => { if (!cancelled) setEstimate(result); })
@@ -206,8 +211,8 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
           {applied.map((patch) => (
             <div className="ai-erase-applied" key={patch.id}>
               <span>{patchLabel(patch)} 적용됨{patch.accepted_at ? ` · ${patch.accepted_at.replace("T", " ").slice(5, 16)}` : ""}</span>
-              <button className="danger" onClick={() => remove(patch.id)} disabled={busy || running}
-                title="이 AI 지움을 취소하고 기본 지우기 결과(LaMa 등)로 되돌립니다">되돌리기</button>
+              <button className="danger" onClick={() => remove(patch)} disabled={busy || running}
+                title={patch.target === "final" ? "다시 그린 곳을 통번역 이미지로 되돌립니다" : "이 AI 지움을 취소하고 기본 지우기 결과(LaMa 등)로 되돌립니다"}>되돌리기</button>
             </div>
           ))}
           {error ? <div className="restore-error">{error}</div> : null}
@@ -219,11 +224,11 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
           <div className={`ai-erase-dialog${redrawing ? " xwide" : picking ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
-            <h2 id="ai-erase-title">{redrawing ? "효과음을 한국어로 다시 그리기" : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
+            <h2 id="ai-erase-title">{onFinal ? "통번역 이미지에서 일부만 다시 그리기" : redrawing ? "효과음을 한국어로 다시 그리기" : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
             <div className={redrawing || picking ? "ai-erase-columns" : undefined}>
             {picking ? <EraseRegionPicker imageUrl={page.input_url} region={region} nearby={nearbyRegions} extraIds={extraIds} onToggle={toggleExtra} /> : null}
             {redrawing ? (
-              <SfxRedrawEditor key={pageKey} sessionId={sessionId} page={page} ocrModel={ocrModel} areas={areas} setAreas={setAreas}>
+              <SfxRedrawEditor key={pageKey} sessionId={sessionId} page={page} ocrModel={ocrModel} onFinal={onFinal} areas={areas} setAreas={setAreas}>
                 {modeChoice}
                 {facts}
               </SfxRedrawEditor>
@@ -259,9 +264,9 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             </div>}
             </div>
             <div className="ai-erase-actions">
-              {redrawing && areas.length ? <small>{blankCount ? `글을 비운 ${blankCount}곳은 모델이 알아서 옮깁니다. ` : ""}{pageRegions.length ? "겹친 말풍선은 그대로 둡니다." : "영역 분석 전이라 겹친 말풍선도 함께 바뀔 수 있습니다."}</small> : null}
+              {redrawing && areas.length ? <small>{blankCount ? `글을 비운 ${blankCount}곳은 모델이 알아서 옮깁니다. ` : ""}{onFinal ? "감싼 곳만 바뀌고 되돌릴 수 있습니다." : pageRegions.length ? "겹친 말풍선은 그대로 둡니다." : "영역 분석 전이라 겹친 말풍선도 함께 바뀔 수 있습니다."}</small> : null}
               <button ref={cancelRef} onClick={() => onConfirmClose?.()}>취소</button>
-              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy || (redrawing && !areas.length)}>{redrawing ? (areas.length ? `효과음 ${areas.length}곳 다시 그리기` : "효과음을 먼저 지정하세요") : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
+              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy || (redrawing && !areas.length)}>{redrawing ? (areas.length ? `${onFinal ? "" : "효과음 "}${areas.length}곳 다시 그리기` : onFinal ? "고칠 곳을 먼저 지정하세요" : "효과음을 먼저 지정하세요") : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
             </div>
           </div>
         </div>

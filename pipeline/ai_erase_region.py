@@ -66,8 +66,19 @@ def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original
     )
 
 
-def areas_redraw_prompt(items: list[dict], crop: list[int]) -> str:
-    """위치마다 그릴 한국어가 정해진 효과음들({rect, korean, original, layout})을 한 번에 다시 그리게 하는 프롬프트."""
+# 통번역된 쪽에서 덜 된 곳만 다시 그릴 때 앞에 붙인다. 지정한 곳은 일본어가 남았을 수도, 틀린 한국어일 수도 있다
+_TRANSLATED_PAGE = (
+    "This page has already been translated into Korean, but the lettering in the area(s) given below was left in Japanese or is wrong. "
+    "Redraw only that lettering, whichever language it is in now. All other Korean lettering is final: keep every other letter exactly as it is.\n"
+)
+
+
+def areas_redraw_prompt(items: list[dict], crop: list[int], translated: bool = False) -> str:
+    """위치마다 그릴 한국어가 정해진 효과음들({rect, korean, original, layout})을 한 번에 다시 그리게 하는 프롬프트.
+
+    translated는 보내는 그림이 원본이 아니라 AI 통번역 이미지일 때 켠다."""
+    if translated:
+        return _TRANSLATED_PAGE + areas_redraw_prompt(items, crop)
     if len(items) == 1:
         item = items[0]
         return redraw_prompt([item["rect"]], crop, item["korean"], item["original"], item["layout"])

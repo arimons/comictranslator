@@ -717,6 +717,8 @@ class AiEraseRequest(BaseModel):
     # redraw에서 다시 그릴 효과음들. 하나하나가 서로 다른 효과음이고, 한 번에 보내되 패치는 효과음마다 따로 남긴다(scope=area).
     # 효과음은 영역(R)으로 잘 잡히지 않아 영역 대신 이것을 쓴다. 주면 region_id는 무시한다.
     areas: list[SfxAreaItem] = []
+    # areas를 그릴 바탕. original=원본에서 그려 배경 복원 패치로, final=AI 통번역 이미지에서 그려 최종 출력에 바로 얹는다(좌표도 그 이미지 기준)
+    target: Literal["original", "final"] = "original"
     engine: str | None = None  # 이번 한 번만 쓸 경로(openai / vertex / gemini / codex). 비우면 프로젝트 설정(image_routes), 그것도 없으면 기본 경로
 
 
@@ -725,6 +727,7 @@ class SfxSuggestRequest(BaseModel):
     image_id: str
     region_id: int | None = None
     rects: list[list[float]] = []  # 직접 그린 효과음 사각형. 주면 영역 대신 이것을 본다
+    target: Literal["original", "final"] = "original"  # rects의 좌표 기준. 장면은 일본어가 남아 있는 원본에서 본다
     original: str | None = None  # 알고 있는 일본어 읽기(효과음 찾기 결과 등)
     extra_region_ids: list[int] = []  # 한 효과음이 여러 영역으로 나뉘어 잡혔을 때 함께 보낸다(「ギ」와 「ン」처럼)
     ocr_model: str | None = None  # 비우면 프로젝트의 OCR·번역 모델로 묻는다
@@ -3757,6 +3760,8 @@ def write_restore_preview(record: dict[str, Any]) -> None:
 def restore_info(record: dict[str, Any]) -> dict[str, Any]:
     from pipeline.background_restore import is_grayscale_image
 
+    from pipeline.final_edits import load_edits
+
     original = _read_bgr(record["input_path"])
     state = _restore_state(record)
     return {
@@ -3778,6 +3783,8 @@ def restore_info(record: dict[str, Any]) -> dict[str, Any]:
             }
             for patch in state.get("patches", [])
         ],
+        # 통번역 이미지에서 다시 그려 최종 출력에 얹은 곳(배경 복원 패치와 따로 둔다)
+        "final_patches": load_edits(final_edits_dir(record), Path(record["final_jpg"]))["patches"] if is_ai_translated_final(record) else [],
     }
 
 
@@ -3946,7 +3953,12 @@ def suggest_sfx_for_region(req: SfxSuggestRequest) -> dict[str, Any]:
     record = _restore_record(req.session_id, req.image_id)
     if req.rects:
         page = _read_bgr(record["input_path"])
-        area = clean_area_rects(req.rects, page.shape[1], page.shape[0])
+        rects = req.rects
+        if req.target == "final":
+            final = _read_bgr(record["final_jpg"])
+            sx, sy = page.shape[1] / final.shape[1], page.shape[0] / final.shape[0]
+            rects = [[x * sx, y * sy, w * sx, h * sy] for x, y, w, h in rects]
+        area = clean_area_rects(rects, page.shape[1], page.shape[0])
         if not area:
             raise HTTPException(status_code=400, detail="지정한 사각형이 쪽 밖이거나 너무 작습니다")
         texts = redraw_texts_for(record, req.region_id, req.extra_region_ids, req.original)
@@ -4038,6 +4050,26 @@ def _ai_erase_area_info(rects: list[list[int]], w: int, h: int) -> dict[str, Any
     return {"area_rects": rects, "context_rect": context_rect(union_rect(rects), w, h)}
 
 
+def final_edits_dir(record: dict[str, Any]) -> Path:
+    return Path(record["work_dir"]) / "final_edits" / record["id"]
+
+
+def is_ai_translated_final(record: dict[str, Any]) -> bool:
+    recovery = load_json(record["export_recovery_json"], default={})
+    return isinstance(recovery, dict) and recovery.get("status") == "generated" and Path(record["final_jpg"]).is_file()
+
+
+def check_final_target(req: AiEraseRequest, record: dict[str, Any]) -> bool:
+    """통번역 이미지 위에 그리는 요청인지. 조건이 맞지 않으면 원본으로 바꿔 보내지 않고 거절한다."""
+    if req.target != "final":
+        return False
+    if req.mode != "redraw" or not req.areas:
+        raise HTTPException(status_code=400, detail="통번역 이미지는 지정한 곳을 다시 그리는 작업만 할 수 있습니다")
+    if not is_ai_translated_final(record):
+        raise HTTPException(status_code=409, detail="AI 통번역 결과가 적용된 쪽이 아닙니다. 쪽을 다시 열어 확인하세요.")
+    return True
+
+
 def redraw_texts_for(record: dict[str, Any], region_id: int | None, extra_region_ids: list[int], original: str | None) -> dict[str, str]:
     """다시 그리기의 원문·한국어. 영역을 함께 넘기면 그 원문·번역문을, 읽기를 넘기면 그것을 원문으로 쓴다."""
     texts = regions_redraw_texts(record, [int(region_id), *[int(i) for i in extra_region_ids]]) if region_id is not None else {"original": "", "korean": ""}
@@ -4056,7 +4088,7 @@ def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
 
     model = ai_erase_model(req)
     record = _restore_record(req.session_id, req.image_id)
-    page = cv2.imread(str(record["input_path"]), cv2.IMREAD_UNCHANGED)
+    page = cv2.imread(str(record["final_jpg"] if check_final_target(req, record) else record["input_path"]), cv2.IMREAD_UNCHANGED)
     if page is None:
         raise HTTPException(status_code=404, detail="원본 이미지를 읽을 수 없습니다")
     h, w = page.shape[:2]
@@ -4106,10 +4138,17 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     if req.scope not in {"page", "regions"}:
         raise HTTPException(status_code=400, detail="scope는 page 또는 regions 중 하나여야 합니다")
     record = _restore_record(req.session_id, req.image_id)
-    page = _read_bgr(record["input_path"])  # 이전 지우기 결과가 아니라 원본에서 지운다
+    on_final = check_final_target(req, record)
+    page = _read_bgr(record["final_jpg"] if on_final else record["input_path"])  # 이전 지우기 결과가 아니라 원본에서 지운다
     h, w = page.shape[:2]
     region_info: dict[str, Any] | None = None
     areas = clean_sfx_areas(req.areas, w, h) if req.mode == "redraw" else []
+    final_base = ""
+    if on_final:
+        from pipeline.final_edits import open_for_redraw
+
+        with _RESTORE_STATE_LOCK:
+            page, final_base = open_for_redraw(final_edits_dir(record), Path(record["final_jpg"]), [item["rect"] for item in areas])
     if areas:
         region_info = _ai_erase_area_info([item["rect"] for item in areas], w, h)
     elif req.region_id is not None:
@@ -4121,7 +4160,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
         "session_id": req.session_id,
         "image_id": req.image_id,
         "engine": AI_ERASE_ENGINE,
-        "source": "original",
+        "source": req.target,
         "status": "queued",
         "progress": {"step": 0, "total": 1},
         "created_at": time.time(),
@@ -4199,7 +4238,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 targets = region_info.get("area_rects") or region_info.get("region_rects") or [region_info["region_rect"]]
                 if areas:
                     redraw_info = {"redraw_text": "·".join(item["korean"] for item in areas if item["korean"])}
-                    prompt = areas_redraw_prompt(areas, context)
+                    prompt = areas_redraw_prompt(areas, context, translated=on_final)
                 elif req.mode == "redraw":
                     texts = regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)])
                     korean = (req.redraw_text or "").strip() or texts["korean"]
@@ -4213,7 +4252,20 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     prompt = ERASE_PROMPT
                 (job_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
                 erased, meta = erase_page_text(crop, job_dir, model=model, quality=quality, prompt=prompt)
-                if req.mode == "redraw":
+                if on_final:
+                    from pipeline.background_restore import bubble_shapes, bubbles_over_redraw
+                    from pipeline.final_edits import area_mask
+
+                    # 옆 글자가 이미 한국어로 그려져 있으므로 넓히지 않고 감싼 사각형 안쪽만 바꾼다.
+                    original = _read_bgr(record["input_path"])
+                    shapes = bubble_shapes(load_json(record["regions_json"], default={})) if original.shape[:2] == (h, w) else []
+                    bubbles = bubbles_over_redraw({"mode": "redraw", "scope": "area"}, shapes, cx, cy, cw, ch, max(w, h))
+                    mask = np.zeros((ch, cw), dtype=np.uint8)
+                    for index, rect in enumerate(targets, start=1):
+                        one = area_mask(rect, context, bubbles)
+                        cv2.imwrite(str(job_dir / f"crop_mask_{index}.png"), one)
+                        mask = np.maximum(mask, one)
+                elif req.mode == "redraw":
                     # 다시 그린 글자는 획 둘레가 아니라 영역 전체(좌우로 조금 넓혀)를 합성한다.
                     # 넓힌 사각형은 pending_sfx_rects로 남겨 렌더 때 영역 밖이라고 잘리지 않게 한다.
                     spread = [spread_rect(rect, w, h) for rect in targets]
@@ -4239,7 +4291,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 cv2.imwrite(str(job_dir / "crop_mask.png"), mask)
                 # 미리보기는 쪽 크기 이미지여야 다른 탭과 나란히 비교된다. 지금 지우기 결과 위에 이 영역만 얹어 보여 준다.
                 base_path = Path(record["masked_jpg"])
-                base = _read_bgr(str(base_path)) if base_path.exists() else page.copy()
+                base = _read_bgr(str(base_path)) if base_path.exists() and not on_final else page.copy()
                 preview = base.copy()
                 region_view = preview[cy:cy + ch, cx:cx + cw]
                 region_view[mask > 0] = erased[mask > 0]
@@ -4257,7 +4309,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"sfx_error": sfx_error} if sfx_error else {}),
                 **({"mode": "redraw", **redraw_info} if region_info is not None and req.mode == "redraw" else {}),
                 # 직접 그린 사각형 패치는 영역과 무관하다(재분석으로 정리되지 않고, 쪽 전체 패치와도 서로 교체하지 않는다)
-                **({"scope": "area", "area_rects": [item["rect"] for item in areas], "area_items": areas} if areas else {}),
+                **({"scope": "area", "area_rects": [item["rect"] for item in areas], "area_items": areas, "target": req.target} if areas else {}),
                 **({"fallback": job["fallback"]} if job.get("fallback") else {}),
             }
             job["result"] = {
@@ -4268,7 +4320,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
             }
             # 비용을 내고 받은 결과라 끝나는 즉시 적용한다. 화면이 다른 쪽·탭으로 넘어가도 결과가 버려지지 않는다.
             # 마음에 들지 않으면 적용 목록의 '되돌리기'로 기본 지우기 결과로 돌아간다.
-            job["applied"] = _accept_finished_restore_job(job, _restore_record(req.session_id, req.image_id))
+            fresh = _restore_record(req.session_id, req.image_id)
+            job["applied"] = _accept_final_edit(job, fresh, final_base) if on_final else _accept_finished_restore_job(job, fresh)
             job["status"] = "done"
         except Exception as exc:  # noqa: BLE001 - 실패는 작업 상태로 돌려주고 기존 결과는 건드리지 않는다
             job["status"] = "error"
@@ -4291,6 +4344,32 @@ def accept_restore_job(req: RestoreAcceptRequest) -> dict[str, Any]:
         # AI 지우기는 끝날 때 서버가 이미 적용했다. 같은 결과를 다시 적용하지 않는다.
         return restore_info(_restore_record(req.session_id, req.image_id))
     return _accept_finished_restore_job(job, _restore_record(req.session_id, req.image_id))
+
+
+def _accept_final_edit(job: dict[str, Any], record: dict[str, Any], base_sha: str) -> dict[str, Any]:
+    """통번역 이미지에서 다시 그린 곳을 최종 출력에 얹는다. 배경 복원 패치·마스크는 건드리지 않는다."""
+    from pipeline.final_edits import FinalChangedError, add_patches
+
+    if not is_ai_translated_final(record):
+        raise FinalChangedError("그리는 동안 통번역 결과가 되돌려져 적용하지 않았습니다.")
+    job_dir, job_id, meta = Path(job["_job_dir"]), job["job_id"], job["meta"]
+    edits_dir = final_edits_dir(record)
+    (edits_dir / "patches").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(job_dir / "crop_after.png", edits_dir / "patches" / f"{job_id}_patch.png")
+    patches = []
+    for index, item in enumerate(meta["area_items"], start=1):
+        one_id = f"{job_id}_{index}"
+        shutil.copy2(job_dir / f"crop_mask_{index}.png", edits_dir / "patches" / f"{one_id}_mask.png")
+        patches.append({
+            "id": one_id, "job_id": job_id, "engine": job["engine"], "mode": "redraw", "scope": "area", "target": "final",
+            "rect": meta["context_rect"], "area_rects": [item["rect"]], "redraw_text": item["korean"],
+            "patch_png": f"patches/{job_id}_patch.png", "mask_png": f"patches/{one_id}_mask.png",
+            "params": meta["params"], "timing": meta["timing"], "usage": meta["usage"] if index == 1 else None,
+            "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
+        })
+    with _RESTORE_STATE_LOCK:
+        add_patches(edits_dir, Path(record["final_jpg"]), base_sha, patches)
+    return {**restore_info(record), "final_rerender": "final_edited"}
 
 
 def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
@@ -4500,8 +4579,12 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
 
 
 def remove_restore_patch(req: RestorePatchRemoveRequest) -> dict[str, Any]:
+    from pipeline.final_edits import remove_patches
+
     record = _restore_record(req.session_id, req.image_id)
     with _RESTORE_STATE_LOCK:
+        if is_ai_translated_final(record) and remove_patches(final_edits_dir(record), Path(record["final_jpg"]), req.patch_id):
+            return restore_info(record)
         state = _restore_state(record)
         # 작업 id를 주면 그 작업이 남긴 효과음 패치를 모두 되돌린다(완료 알림의 되돌리기)
         removed = [p for p in state.get("patches", []) if req.patch_id in (p.get("id"), p.get("job_id"))]

@@ -9,7 +9,7 @@ export const isActiveErase = (item) => item.status === "queued" || item.status =
 export function requestLabel(request) {
   if (request.mode === "redraw") {
     const texts = (request.areas || []).map((area) => area.korean).filter(Boolean);
-    return `효과음 ${request.areas?.length || 0}곳 다시 그리기${texts.length ? ` "${texts.join("·")}"` : ""}`;
+    return `${request.target === "final" ? "통번역 이미지" : "효과음"} ${request.areas?.length || 0}곳 다시 그리기${texts.length ? ` "${texts.join("·")}"` : ""}`;
   }
   if (request.region_id != null) return `${[request.region_id, ...(request.extra_region_ids || [])].map((id) => `R${id}`).join("·")} 글자 지우기`;
   if (request.scope === "page") return "쪽 전체 글자 지우기";
@@ -35,7 +35,7 @@ export function eraseSummary(items) {
 export function patchLabel(patch) {
   if (Array.isArray(patch.region_ids) && patch.region_ids.length > 1) return `영역 ${patch.region_ids.map((id) => `R${id}`).join("·")}`;
   if (patch.mode === "redraw") {
-    const where = patch.scope === "area" ? "효과음" : `영역 R${patch.region_id} 효과음`;
+    const where = patch.target === "final" ? "통번역 이미지" : patch.scope === "area" ? "효과음" : `영역 R${patch.region_id} 효과음`;
     return `${where}${patch.area_rects?.length > 1 ? ` ${patch.area_rects.length}곳` : ""} 다시 그림${patch.redraw_text ? ` "${patch.redraw_text}"` : ""}`;
   }
   if (patch.region_id != null) return `영역 R${patch.region_id}`;
@@ -53,6 +53,13 @@ function usageText(meta) {
 export function finishedTexts(job) {
   const meta = job.meta || {};
   const usage = usageText(meta);
+  if (meta.target === "final") {
+    const note = "감싼 곳만 바꿔 최종 출력에 반영했습니다.";
+    return {
+      review: { patchId: job.job_id, target: "final", label: patchLabel(meta), usage, note },
+      status: `통번역 이미지에서 지정한 곳을 다시 그렸습니다 (${usage}). ${note} 최종 출력에서 확인하고, 아쉬우면 되돌리거나 다시 시도하세요.`,
+    };
+  }
   const target = meta.mode === "redraw" ? `${meta.scope === "area" ? "지정한 곳의" : `R${meta.region_id}`} 효과음을 한국어로 다시 그려`
     : meta.region_id != null ? `R${meta.region_id} 영역의 AI 지움을` : "AI로 지운 배경을";
   const note = {

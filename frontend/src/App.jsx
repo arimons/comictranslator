@@ -1590,8 +1590,9 @@ export default function App() {
   function showFinishedErase(item) {
     const texts = finishedTexts(item.job);
     setAiEraseReview({ ...texts.review, pageId: item.id, before: false });
-    setCompareVariant((current) => ({ ...current, masked: null }));
-    setGuidanceCompareMode("masked");
+    const view = texts.review.target === "final" ? "final" : "masked";
+    setCompareVariant((current) => ({ ...current, [view]: view === "final" ? "current" : null }));
+    setGuidanceCompareMode(view);
     if (secondaryPanes.compare === false) toggleSecondaryPane("compare");
     setAiPatchesVersion((version) => version + 1);
     reloadSelectedPage();
@@ -1626,8 +1627,9 @@ export default function App() {
     if (!review) return;
     try {
       await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: review.pageId, patch_id: review.patchId }) });
-      setStatus("AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
+      setStatus(review.target === "final" ? "다시 그린 곳을 되돌렸습니다. 그 자리는 통번역 이미지로 돌아갑니다." : "AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
       setAiEraseReview(null);
+      setAiPatchesVersion((version) => version + 1);
       await reloadSelectedPage();
     } catch (err) {
       setStatus(`AI 지움 되돌리기 실패: ${err.message}`);
@@ -4003,8 +4005,8 @@ export default function App() {
         <span className="inspector-label">이 쪽에서 할 수 있는 작업</span>
         <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={() => translatePageWithImageModel()}>AI로 통번역{TOKEN_TAG}</button>
         <small className="hint">쪽 전체를 한국어로 다시 그려 최종 출력으로 씁니다.</small>
-        <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openSfxRedraw}>효과음 다시 그리기{TOKEN_TAG}</button>
-        <small className="hint">효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다.</small>
+        <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openSfxRedraw}>{pageAiTranslated ? "일부만 다시 그리기" : "효과음 다시 그리기"}{TOKEN_TAG}</button>
+        <small className="hint">{pageAiTranslated ? "통번역 이미지에서 고칠 곳만 감싸 한국어를 적으면 그곳만 바뀝니다." : "효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다."}</small>
         <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openPageErase}>AI로 쪽 전체 지우기{TOKEN_TAG}</button>
         <small className="hint">대사와 효과음을 지운 배경을 만듭니다. 지울 범위는 다음 창에서 고릅니다.</small>
       </div> : null}
@@ -4214,12 +4216,13 @@ export default function App() {
                 <span><strong>AI 통번역 결과 적용됨</strong> · 최종 출력으로 저장되어 있습니다{selected?.export_recovery?.model ? ` (${selected.export_recovery.model})` : ""}.</span>
                 <span className="ai-translated-actions">
                   {effectiveGuidanceCompareMode !== "final" ? <button type="button" onClick={() => setGuidanceCompareMode("final")}>최종 출력 보기</button> : null}
+                  <button type="button" onClick={openSfxRedraw} disabled={pageAiDisabled} title="덜 번역된 효과음처럼 고칠 곳을 감싸면, 통번역 이미지에서 그곳만 다시 그립니다. 나머지는 그대로 둡니다.">일부만 다시 그리기</button>
                   <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
                 </span>
               </div> : null}
               {shownEraseReview ? <div className="compare-variant-strip ai-erase-review" role="status">
-                <span><strong>AI 지움 완료</strong> · {[shownEraseReview.label, shownEraseReview.usage].filter(Boolean).join(" · ")} · {shownEraseReview.note}</span>
-                {effectiveGuidanceCompareMode === "masked" ? <div className="compare-variant-toggle" role="group" aria-label="AI 지움 전후 비교">
+                <span><strong>{shownEraseReview.target === "final" ? "다시 그리기 완료" : "AI 지움 완료"}</strong> · {[shownEraseReview.label, shownEraseReview.usage].filter(Boolean).join(" · ")} · {shownEraseReview.note}</span>
+                {shownEraseReview.target === "final" ? (effectiveGuidanceCompareMode === "final" ? null : <button type="button" onClick={() => setGuidanceCompareMode("final")}>결과 보기</button>) : effectiveGuidanceCompareMode === "masked" ? <div className="compare-variant-toggle" role="group" aria-label="AI 지움 전후 비교">
                   <button type="button" className={showsEraseBefore ? "active" : ""} onClick={() => setAiEraseReview((current) => current && ({ ...current, before: true }))}>기본 지우기</button>
                   <button type="button" className={!showsEraseBefore ? "active" : ""} onClick={() => setAiEraseReview((current) => current && ({ ...current, before: false }))}>AI 결과</button>
                 </div> : <button type="button" onClick={() => setGuidanceCompareMode("masked")}>결과 보기</button>}

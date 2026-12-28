@@ -28,3 +28,11 @@ test("완료 문구는 되돌리기에 쓸 작업 id와 최종 출력 반영 여
   assert.match(status, /35초/);
   assert.match(status, /번역 전/);
 });
+
+test("통번역 이미지에서 다시 그린 작업은 최종 출력에서 보고 되돌리게 알린다", () => {
+  assert.equal(requestLabel({ mode: "redraw", target: "final", areas: [{ korean: "고오" }] }), '통번역 이미지 1곳 다시 그리기 "고오"');
+  const { review, status } = finishedTexts({ job_id: "j2", meta: { mode: "redraw", scope: "area", target: "final", area_rects: [[0, 0, 1, 1]], redraw_text: "고오" }, applied: { final_rerender: "final_edited" } });
+  assert.deepEqual([review.patchId, review.target, review.label], ["j2", "final", '통번역 이미지 다시 그림 "고오"']);
+  assert.match(status, /최종 출력/);
+  assert.doesNotMatch(status, /마스크/);
+});

@@ -5,8 +5,9 @@ import SfxReferencePanel from "./SfxReferencePanel.jsx";
 import { MAX_SFX_AREAS, newSfxArea, patchArea } from "./sfxAreas.js";
 
 // 효과음 다시 그리기 창의 본문: 왼쪽은 원본 쪽(드래그로 위치 지정), 오른쪽은 지정한 곳마다 '잘라낸 그림 → 그릴 한국어' 한 줄.
-// children은 목록 아래에 두는 경로·시간·비용 안내다.
-export default function SfxRedrawEditor({ sessionId, page, ocrModel, areas, setAreas, children }) {
+// onFinal이면 원본 대신 AI 통번역 이미지(최종 출력) 위에서 지정한다. children은 목록 아래에 두는 경로·시간·비용 안내다.
+export default function SfxRedrawEditor({ sessionId, page, ocrModel, onFinal, areas, setAreas, children }) {
+  const imageUrl = onFinal ? page.final_url : page.input_url;
   const [selectedId, setSelectedId] = useState(null);
   const [natural, setNatural] = useState(null);
   // 의성어 제안: 효과음 id별 { loading } | { candidates, meaning } | { error }
@@ -34,7 +35,7 @@ export default function SfxRedrawEditor({ sessionId, page, ocrModel, areas, setA
     const put = (value) => setSuggests((current) => ({ ...current, [area.id]: value }));
     put({ loading: true });
     try {
-      const result = await api("/api/restore/ai-erase/sfx-suggest", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, rects: [area.rect], original: area.original.trim() || null, ocr_model: ocrModel || null }) });
+      const result = await api("/api/restore/ai-erase/sfx-suggest", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, rects: [area.rect], target: onFinal ? "final" : "original", original: area.original.trim() || null, ocr_model: ocrModel || null }) });
       put(result);
       // 요청하는 동안 사용자가 적은 원문은 덮지 않는다
       if (result.reading) setAreas((current) => current.map((item) => (item.id === area.id && !item.original.trim() ? { ...item, original: result.reading } : item)));
@@ -47,7 +48,7 @@ export default function SfxRedrawEditor({ sessionId, page, ocrModel, areas, setA
 
   return (
     <>
-      <AreaPicker imageUrl={page.input_url} areas={areas} selectedId={selected?.id} maxCount={MAX_SFX_AREAS}
+      <AreaPicker imageUrl={imageUrl} areas={areas} selectedId={selected?.id} maxCount={MAX_SFX_AREAS}
         onAdd={add} onSelect={select} onRemove={(id) => setAreas((current) => current.filter((area) => area.id !== id))} onNatural={setNatural} />
       <div className="sfx-redraw-side">
         {areas.length ? (
@@ -57,7 +58,7 @@ export default function SfxRedrawEditor({ sessionId, page, ocrModel, areas, setA
               return (
                 <li key={area.id} className={`sfx-pair${area.id === selected?.id ? " selected" : ""}`} onFocus={() => setSelectedId(area.id)}>
                   <button type="button" className="sfx-pair-crop" onClick={() => select(area.id)} aria-label={`${index + 1}번 효과음 고르기`}>
-                    {natural ? <svg viewBox={area.rect.join(" ")} aria-hidden="true"><image href={page.input_url} width={natural.w} height={natural.h} /></svg> : null}
+                    {natural ? <svg viewBox={area.rect.join(" ")} aria-hidden="true"><image href={imageUrl} width={natural.w} height={natural.h} /></svg> : null}
                     <span>{index + 1}</span>
                   </button>
                   <div className="sfx-pair-fields">
@@ -86,8 +87,9 @@ export default function SfxRedrawEditor({ sessionId, page, ocrModel, areas, setA
           </ol>
         ) : (
           <div className="sfx-pair-empty">
-            <strong>그림에서 효과음을 드래그하세요</strong>
+            <strong>{onFinal ? "고칠 곳을 드래그하세요" : "그림에서 효과음을 드래그하세요"}</strong>
             <span>감싼 곳이 여기에 나타나고, 옆 칸에 그 자리에 그릴 한국어를 적습니다.</span>
+            {onFinal ? <span>감싼 사각형 안쪽만 바뀝니다. 옆 글자가 걸리지 않게 좁게 감싸세요.</span> : null}
             <span>「ド」와 「オ」처럼 떨어진 글자는 따로 감싸고 「두」, 「웅」으로 나눠 적으세요.</span>
           </div>
         )}
