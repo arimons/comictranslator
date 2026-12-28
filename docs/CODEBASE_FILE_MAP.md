@@ -37,6 +37,7 @@ NEW_COMIC_TRANSLATOR/
 │   ├── series_select.py        # 로컬 분석 기반 AI 처리 대상 페이지 선별
 │   ├── series_spend.py         # 프로젝트 누적 지출 추정·예산 한도 점검
 │   ├── series_translate.py     # 권 단위 LLM 스크리닝 및 선별 페이지 이미지 통번역
+│   ├── sfx_screen.py           # 그리기 전 효과음 스크리닝 목록(이미지 생성 없음)
 │   ├── series_triage.py        # 썸네일 시트 기반 특별 페이지(표지·컬러 등) 저비용 선별
 │   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기
 │   ├── prepare_workspace.py    # 데이터 홈 기본 폴더·안내 생성
@@ -350,6 +351,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/run_page_flow.py` | 한 페이지를 편집기와 같은 흐름(`bind → analyze → regions → erase → final`)으로 처리해 프로젝트에 R·배경 패치·오버레이 기록 |
 | `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
 | `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
+| `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 확인 목록(`work/json/<id>_sfx.json`, `work/sfx_screen/index.html`) 생성 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
 | `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
 | `scripts/series_spend.py` | 프로젝트 누적 지출 추정 및 예산 한도(`--limit`) 검사 |
