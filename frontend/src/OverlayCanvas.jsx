@@ -75,10 +75,10 @@ function ColorLetterIcon({ color, outlined }) {
 
 const COLOR_PRESETS = [["#000000", "검정"], ["#ffffff", "흰색"]];
 
-// 스타일 프리셋: 글자색·외곽선색·외곽선 두께를 한 번에 맞춘다. 기본값도 같은 기준이다(밝은 배경 1, 어두운 배경 2).
+// 스타일 프리셋: 글자색·외곽선색·외곽선 두께를 한 번에 맞춘다. 기본값도 같은 기준이다(밝은 배경 없음, 어두운 배경 3).
 const STYLE_PRESETS = [
-  { id: "light-bg", label: "밝은 배경", hint: "검정 글자 · 흰 외곽선 1", style: { font_color: "#000000", stroke_color: "#ffffff", stroke_width: 1 } },
-  { id: "dark-bg", label: "어두운 배경", hint: "검정 글자 · 흰 외곽선 2", style: { font_color: "#000000", stroke_color: "#ffffff", stroke_width: 2 } },
+  { id: "light-bg", label: "밝은 배경", hint: "검정 글자 · 외곽선 없음", style: { font_color: "#000000", stroke_color: "#ffffff", stroke_width: 0 } },
+  { id: "dark-bg", label: "어두운 배경", hint: "검정 글자 · 흰 외곽선 3", style: { font_color: "#000000", stroke_color: "#ffffff", stroke_width: 3 } },
 ];
 // 직전에 쓴 글꼴·색·외곽선 조합을 기억해 다른 박스에 한 번에 붙인다. 브라우저에 저장하며 프로젝트와 무관하다.
 const LAST_STYLE_KEY = "overlay-last-style";
@@ -942,7 +942,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const trackingImg = Number(draw?.tracking) || 0;
     const strokeImg = Number.isFinite(Number(override.stroke_width)) && override.stroke_width !== "" && override.stroke_width != null
       ? Number(override.stroke_width)
-      : (Number.isFinite(Number(draw?.stroke_width)) ? Number(draw.stroke_width) : 1);
+      : (Number.isFinite(Number(draw?.stroke_width)) ? Number(draw.stroke_width) : 0);
     const align = override.text_align || draw?.text_align || "center";
     const weight = override.font_style === "etc" && Number(override.font_weight) ? Number(override.font_weight) : null;
     const lines = String(draft ?? "").split("\n");

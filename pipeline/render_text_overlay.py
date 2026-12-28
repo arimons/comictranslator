@@ -166,10 +166,10 @@ _STROKE_TRACKING_EXTRA: int = 0
 UNBOXED_MAX_FONT_SIZE = 38
 UNBOXED_TG_FALLBACK_FONT_SCALE = 0.90
 SPLIT_PARENT_FONT_CAP_RATIO = 1.20
-# 외곽선 기본 두께: 밝은 배경은 1, 어두운 배경(검정 글자 + 흰 외곽선)은 2. 어두운 배경에서는 외곽선이 얇으면 글자가 묻혀
-# 두께 2가 알맞다. 2 이상이면 이웃 글자의 외곽선이 붙으므로 자간을 (두께 - 1)px 넓혀 보정한다(박스별로 바꿀 수 있다).
-TEXT_STROKE_WIDTH = 1
-DARK_TEXT_STROKE_WIDTH = 4
+# 외곽선 기본 두께(2026-12-28): 밝은 배경은 없음, 어두운 배경이나 어두운 그림에 걸친 글자는 흰 외곽선 3.
+# 어두운 배경 두께는 dark_stroke_px가 페이지 해상도에 맞춘다. 박스별로 바꿀 수 있다.
+TEXT_STROKE_WIDTH = 0
+DARK_TEXT_STROKE_WIDTH = 3
 
 # 해상도 정규화(2026-12-06): 글자 크기·외곽선의 고정 px 기준값은 세로 1920px 페이지 기준이다.
 # 페이지마다 set_page_scale(세로 px)로 배율을 정해 아래 전역값을 바꾼다. 1920px 페이지는 배율 1이라 결과가 같다.
@@ -207,6 +207,13 @@ def scaled_stroke_px(width_at_reference: float) -> int:
     return max(1, int(round(_PAGE_SCALE * (width_at_reference - 1) + 1)))
 
 
+def dark_stroke_px() -> int:
+    """어두운 배경의 기본 외곽선 px. 세로 1920px 이하는 3px로 고정하고 그보다 큰 페이지만 비율로 키운다.
+
+    저해상도까지 비율로 줄이면 반올림 때문에 1536px은 3, 1600px은 4처럼 튀고 1080px은 얇아져 글자가 묻힌다."""
+    return max(_BASE_DARK_TEXT_STROKE_WIDTH, scaled_stroke_px(_BASE_DARK_TEXT_STROKE_WIDTH))
+
+
 def set_page_scale(page_height: int | float | None) -> float:
     """이 페이지의 해상도 배율을 정하고 고정 px 기준값들을 그 배율로 맞춘다."""
     global _PAGE_SCALE, MIN_FIT_FONT_SIZE, UNBOXED_MAX_FONT_SIZE, TEXT_STROKE_WIDTH, DARK_TEXT_STROKE_WIDTH
@@ -214,10 +221,12 @@ def set_page_scale(page_height: int | float | None) -> float:
     MIN_FIT_FONT_SIZE = max(8, scaled_px(_BASE_MIN_FIT_FONT_SIZE))
     UNBOXED_MAX_FONT_SIZE = scaled_px(_BASE_UNBOXED_MAX_FONT_SIZE)
     TEXT_STROKE_WIDTH = scaled_stroke_px(_BASE_TEXT_STROKE_WIDTH)
-    DARK_TEXT_STROKE_WIDTH = scaled_stroke_px(_BASE_DARK_TEXT_STROKE_WIDTH)
+    DARK_TEXT_STROKE_WIDTH = dark_stroke_px()
     return _PAGE_SCALE
 # 글자 자리의 글자를 지운 배경 밝기(0-255 중앙값)가 이 값보다 낮으면 어두운 배경으로 보고 흰 외곽선을 DARK_TEXT_STROKE_WIDTH로 둔다.
 DARK_BACKGROUND_LUMA = 100
+# 밝은 배경 글자라도 한 줄이 놓인 자리의 어두운 픽셀이 이 비율 이상이면 어두운 그림에 걸친 것으로 보고 외곽선을 둔다.
+DARK_SPILL_LINE_RATIO = 0.15
 
 
 @dataclass
@@ -735,6 +744,55 @@ def cluster_on_dark_background(cluster: dict, background: np.ndarray | None) -> 
 def default_stroke_width(cluster: dict, background: np.ndarray | None) -> int:
     """수동 외곽선 두께가 없을 때의 기본값: 어두운 배경이면 굵은 흰 외곽선."""
     return DARK_TEXT_STROKE_WIDTH if cluster_on_dark_background(cluster, background) else TEXT_STROKE_WIDTH
+
+
+def layout_text_rects(layout: Layout, bbox: list[int] | tuple[int, ...], font_path: Path, is_unboxed: bool) -> list[tuple[float, float, float, float]]:
+    """줄(세로쓰기는 글자·열 묶음)이 놓일 자리의 근사 사각형. 가운데 정렬 기준이다."""
+    ix, iy, iw, ih = layout.inner_rect
+    cx = ix + iw / 2
+    cy = bbox[1] + bbox[3] / 2 if is_unboxed else iy + ih / 2
+    if layout.columns or not layout.lines:
+        return [(cx - layout.measured_width / 2, cy - layout.measured_height / 2, layout.measured_width, layout.measured_height)]
+    font = load_font(font_path, layout.font_size)
+    top = cy - layout.line_height * len(layout.lines) / 2
+    rects = []
+    for index, line in enumerate(layout.lines):
+        width = font.getlength(line)
+        rects.append((cx - width / 2, top + index * layout.line_height, width, layout.line_height))
+    return rects
+
+
+def text_spills_onto_dark(
+    layout: Layout, bbox: list[int] | tuple[int, ...], font_path: Path, is_unboxed: bool, background: np.ndarray | None
+) -> bool:
+    """배치된 글자가 어두운 그림에 걸치는지. 원문 자리가 밝아도 한글이 말풍선 밖으로 나가면 묻힐 수 있다."""
+    if background is None:
+        return False
+    img_h, img_w = background.shape[:2]
+    for x, y, w, h in layout_text_rects(layout, bbox, font_path, is_unboxed):
+        x1, y1, x2, y2 = max(0, int(x)), max(0, int(y)), min(img_w, int(x + w)), min(img_h, int(y + h))
+        if x2 <= x1 or y2 <= y1:
+            continue
+        crop = background[y1:y2, x1:x2]
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        if float((gray < DARK_BACKGROUND_LUMA).mean()) >= DARK_SPILL_LINE_RATIO:
+            return True
+    return False
+
+
+def apply_draw_stroke(
+    override: dict | None, cluster: dict, background: np.ndarray | None,
+    layout: Layout, bbox: list[int] | tuple[int, ...], font_path: Path, is_unboxed: bool,
+) -> int:
+    """그릴 외곽선 두께를 정하고 자간 보정을 맞춘다. 최종 이미지와 PSD가 함께 쓴다."""
+    default_width = default_stroke_width(cluster, background)
+    width = overlay_override_stroke_width(override, default_width)
+    # 자간은 배치를 계산할 때 쓴 두께로 맞춘다. 걸친 글자에 외곽선을 더해도 줄 폭이 바뀌지 않는다.
+    set_stroke_tracking(width)
+    if width == default_width == TEXT_STROKE_WIDTH and overlay_override_stroke_width(override, -1) == -1:
+        if text_spills_onto_dark(layout, bbox, font_path, is_unboxed, background):
+            return DARK_TEXT_STROKE_WIDTH
+    return width
 
 
 def overlay_override_stroke_width(override: dict | None, default_width: int) -> int:
@@ -1610,6 +1668,7 @@ def rotated_vertical_glyph_size(
     stroke_width: int = 0,
 ) -> tuple[int, int]:
     """가로 glyph를 90도 회전했을 때의 논리 크기."""
+    font = glyph_font(font, text.strip() or text)  # 글꼴에 없는 「ー」가 네모로 그려지지 않게 한다
     box = font_text_bbox(draw, font, text, stroke_width=stroke_width)
     return max(1, box[3] - box[1]), max(1, box[2] - box[0])
 
@@ -1624,6 +1683,7 @@ def draw_rotated_vertical_glyph(
     stroke_fill: tuple[int, int, int] | None = None,
 ) -> None:
     """세로쓰기용 회전 glyph를 현재 draw target에 합성한다."""
+    font = glyph_font(font, text.strip() or text)  # 글꼴에 없는 「ー」가 네모로 그려지지 않게 한다
     box = font_text_bbox(draw, font, text, stroke_width=stroke_width)
     src_w = max(1, box[2] - box[0])
     src_h = max(1, box[3] - box[1])
@@ -3865,7 +3925,8 @@ def draw_text_block_pil(
     extra_bold_px = clamp(layout.font_size * 0.017, 0.40 * _PAGE_SCALE, 1.35 * _PAGE_SCALE) if use_faux_soft_bold else 0.0
     soft_bold_px = _auto_soft_bold_px(font_path) * _PAGE_SCALE + extra_bold_px
     text_align = text_align if text_align in {"left", "center", "right"} else "center"
-    use_hi_res = soft_bold_px > 0.0 or text_tremble > 0.0
+    # 두꺼운 외곽선은 외곽선 전체를 먼저 그리고 글자를 올린다. 글자마다 이어 그리면 다음 글자의 외곽선이 앞 글자 획을 덮는다.
+    use_hi_res = soft_bold_px > 0.0 or text_tremble > 0.0 or text_stroke_width >= 2
 
     if draw_record is not None:
         try:
@@ -6386,8 +6447,7 @@ def _apply_text_overlay_unlocked(
         is_unboxed = cluster.get("location") == "unboxed"
         text_fill = (0, 0, 0)
         text_stroke_fill = (255, 255, 255)
-        text_stroke_width = overlay_override_stroke_width(override, default_stroke_width(cluster, background))
-        set_stroke_tracking(text_stroke_width)
+        text_stroke_width = apply_draw_stroke(override, cluster, background, layout, bbox, cluster_font_path, is_unboxed)
         text_fill = overlay_override_font_color(override, text_fill)
         text_stroke_fill = overlay_override_stroke_color(override, text_stroke_fill)
         rotation_deg = overlay_override_rotation_deg(override)

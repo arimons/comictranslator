@@ -36,5 +36,21 @@ class GlyphFallbackTest(unittest.TestCase):
         self.assertGreater(ink_columns("칫💢")[2], ink_columns("칫")[2] + 20)
 
 
+def test_rotated_long_vowel_mark_uses_fallback_font() -> None:
+    """세로쓰기에서 돌려 그리는 「ー」도 글꼴에 없으면 대체 글꼴로 그린다(2026-12-28 네모로 그려짐)."""
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    from pipeline.render_text_overlay import draw_rotated_vertical_glyph, load_font
+
+    font = load_font(Path(__file__).resolve().parent.parent / "Fonts" / "Freesentation-5Medium.ttf", 40)
+    page = Image.new("RGB", (100, 100), "white")
+    draw_rotated_vertical_glyph(ImageDraw.Draw(page), (30, 30), "ー", font, (0, 0, 0))
+    ink = page.convert("L").point(lambda value: 255 if value < 128 else 0)
+    left, top, right, bottom = ink.getbbox()
+    assert bottom - top > (right - left) * 3  # 네모가 아니라 세로 막대
+
+
 if __name__ == "__main__":
     unittest.main()

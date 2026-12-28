@@ -61,7 +61,23 @@ def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: 
     top_dict.FamilyName = family
 
 
-def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str) -> None:
+def _tighten_glyf(font: TTFont, tracking: float) -> None:
+    """모든 글자의 진행 폭에 자간(em 비율, 음수면 좁힘)을 더하고 글자를 그 절반만큼 옮겨 가운데를 유지한다."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    delta = round(tracking * font["head"].unitsPerEm)
+    for name in font.getGlyphOrder():
+        advance, lsb = hmtx[name]
+        if advance <= abs(delta) * 2:
+            continue
+        glyph = glyf[name]
+        if glyph.numberOfContours > 0:  # 합성 글자는 부품이 이미 옮겨지므로 폭만 바꾼다
+            glyph.coordinates.translate((delta // 2, 0))
+            glyph.recalcBounds(glyf)
+            lsb = glyph.xMin
+        hmtx[name] = (advance + delta, lsb)
+
+
+def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str, tracking: float = 0.0) -> None:
     font = TTFont(str(src))
     hmtx = font["hmtx"]
     ps_name = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
@@ -86,7 +102,11 @@ def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, st
             glyph = glyf[name]
             lsb = getattr(glyph, "xMin", 0) if getattr(glyph, "numberOfContours", 0) else 0
             hmtx[name] = (int(round(advance * scale)), int(lsb))
+        if tracking:
+            _tighten_glyf(font, tracking)
     elif "CFF " in font:
+        if tracking:
+            raise ValueError("--tracking은 TrueType(glyf) 글꼴만 지원한다")
         _condense_cff(font, scale, ps_name, family, style)
     else:
         raise ValueError(f"지원하지 않는 글꼴 윤곽 형식: {src}")
@@ -141,11 +161,12 @@ def main() -> None:
     parser.add_argument("src", type=Path)
     parser.add_argument("dst", type=Path)
     parser.add_argument("--scale", type=float, default=0.9, help="가로 배율(0.9 = 글자 폭 90%%)")
+    parser.add_argument("--tracking", type=float, default=0.0, help="글자 폭에 더할 자간(em 비율, -0.04 = 4%% 좁힘)")
     parser.add_argument("--family", required=True)
     parser.add_argument("--family-ko", required=True)
     parser.add_argument("--style", default="Regular")
     args = parser.parse_args()
-    condense(args.src, args.dst, args.scale, args.family, args.family_ko, args.style)
+    condense(args.src, args.dst, args.scale, args.family, args.family_ko, args.style, args.tracking)
     print(f"{args.dst} (가로 {args.scale:g}배)")
 
 

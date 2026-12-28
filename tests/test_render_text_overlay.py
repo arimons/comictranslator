@@ -152,11 +152,11 @@ class RenderTextOverlayTest(unittest.TestCase):
         finally:
             renderer.set_stroke_tracking(0)
 
-    def test_default_stroke_width_is_one(self) -> None:
+    def test_default_stroke_only_on_dark_background(self) -> None:
         from pipeline import render_text_overlay as renderer
 
-        self.assertEqual(renderer.TEXT_STROKE_WIDTH, 1)
-        self.assertEqual(renderer.DARK_TEXT_STROKE_WIDTH, 4)
+        self.assertEqual(renderer.TEXT_STROKE_WIDTH, 0)
+        self.assertEqual(renderer.DARK_TEXT_STROKE_WIDTH, 3)
 
     def test_draw_text_block_pil_records_drawn_line_positions(self) -> None:
         from pipeline.render_text_overlay import draw_text_block_pil
@@ -3576,10 +3576,9 @@ def test_page_scale_normalizes_px_baselines_and_resets() -> None:
 
     try:
         r.set_page_scale(1920)
-        assert (r.MIN_FIT_FONT_SIZE, r.TEXT_STROKE_WIDTH, r.DARK_TEXT_STROKE_WIDTH, r.UNBOXED_MAX_FONT_SIZE) == (16, 1, 4, 38)
+        assert (r.MIN_FIT_FONT_SIZE, r.TEXT_STROKE_WIDTH, r.DARK_TEXT_STROKE_WIDTH, r.UNBOXED_MAX_FONT_SIZE) == (16, 0, 3, 38)
         r.set_page_scale(1080)
-        # 외곽선은 1px 고정 + 나머지만 비율: 기준 4 → 0.5625×3+1 = 2.69 → 3px (2026-12-06 사용자 확인: 3권은 3px가 2권 3-4와 비슷)
-        assert r.MIN_FIT_FONT_SIZE == 9 and r.DARK_TEXT_STROKE_WIDTH == 3 and r.TEXT_STROKE_WIDTH == 1
+        assert r.MIN_FIT_FONT_SIZE == 9 and r.DARK_TEXT_STROKE_WIDTH == 3 and r.TEXT_STROKE_WIDTH == 0
         assert r.scaled_stroke_px(0) == 0 and r.scaled_stroke_px(1) == 1
         assert r.scaled_px(72) == 40
     finally:

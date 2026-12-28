@@ -27,10 +27,11 @@
    - (하위 호환 `light`): `Freesentation-3Light.ttf`
    - `6 Serif` (`serif_bold`): `SqRoundCondB.ttf`
 
-4. **`editorial_kopub` — 정발 KoPub 톤 (2026-12-28 추가)**: 에스코어 장체는 낱글자 폭에 비해 자간이 넓어 글자가 길쭉해 보인다는 사용자 의견에 따라, 정발본 스크린샷과 가장 가까운 KoPub 계열로 만든 세트입니다.
-   - `1 Normal`: `KpDotumCond-Medium.ttf`, `2 Bold` / 내부 `semibold`: `KpDotumCond-Bold.ttf`, `light`: `KpDotumCond-Light.ttf` (KoPub돋움 가로 88%)
-   - `3 Shout`: `MobilePopCond.otf` (ONE 모바일 POP 가로 85%)
-   - `6 Serif`: `KpBatangCond-Medium.ttf`, `B` 켬 시 `KpBatangCond-Bold.ttf` (KoPub바탕 가로 88%)
+4. **`editorial_kopub` — 정발 KoPub 톤 (2026-12-28 추가)**: 에스코어 장체는 낱글자 폭에 비해 자간이 넓어 글자가 길쭉해 보인다는 사용자 의견에 따라, 정발본 스크린샷에 폭과 자간을 맞춘 KoPub 계열 세트입니다.
+   - `1 Normal`과 내부 `semibold`: `KpDotumT-Medium.ttf`, `2 Bold`: `KpDotumT-Bold.ttf`, `light`: `KpDotumT-Light.ttf` (KoPub돋움 폭 90%, 자간 -4%)
+   - `3 Shout`: `MobilePopCond.otf` (ONE 모바일 POP 폭 85%)
+   - `5 Round`와 `6 Serif`: `KpBatangT-Medium.ttf`, `B` 켬 시 `KpBatangT-Bold.ttf` (KoPub바탕 폭 92%, 자간 -6%). 자동 분류된 내레이션이 `5 Round` 슬롯을 쓰므로, 둥근 글꼴 대신 바탕으로 그리도록 사용자가 정했습니다.
+   - 만들 때는 `scripts/make_condensed_font.py`에 `--scale`과 `--tracking`을 줍니다.
    - 위 파일과 후보용 `KORAILCondensed-Regular.ttf`는 재배포 허용 문구를 확인하지 못해 git으로 추적하지 않습니다. 파일이 없는 환경에서는 에스코어·본명조로 대체됩니다.
 
 ### 공통 9슬롯 (4~9)

@@ -423,8 +423,7 @@ def _render_text_layer_rgba_unlocked(
                 background = rto.restore_original_pixels(background, original_bgr, restore_rect)
             continue
         is_unboxed = cluster.get("location") == "unboxed"
-        stroke_w = rto.overlay_override_stroke_width(override, rto.default_stroke_width(cluster, text_background))
-        rto.set_stroke_tracking(stroke_w)
+        stroke_w = rto.apply_draw_stroke(override, cluster, text_background, layout, bbox, cluster_font_path, is_unboxed)
         text_fill = rto.overlay_override_font_color(override, (0, 0, 0))
         stroke_fill = rto.overlay_override_stroke_color(override, (255, 255, 255))
         rotation_deg = rto.overlay_override_rotation_deg(override)
