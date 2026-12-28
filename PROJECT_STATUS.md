@@ -7,11 +7,12 @@
 ## 현재 상태 (2026-12-23)
 
 - 2026-12-23까지의 앱 변경은 모두 커밋·push했고 운영 서버(pm2 `comictranslator`)에 반영했습니다.
-- 테스트: 프런트 21개 통과. pytest는 이전부터 실패하던 2건만 실패합니다. `test_canonical_docs_are_not_stale`(문서 갱신 시각)과 `test_missing_glyphs_use_fallback_fonts`(글꼴에 있는 ♡)입니다.
+- 테스트: 프런트 25개 통과. pytest는 이전부터 실패하던 2건만 실패합니다. `test_canonical_docs_are_not_stale`(문서 갱신 시각)과 `test_missing_glyphs_use_fallback_fonts`(글꼴에 있는 ♡)입니다.
 - 원본 연결: 전체 53개 프로젝트 9,267장이 모두 열리고 기록된 해시와 같습니다.
 
 ## 최근 작업
 
+- 2026-12-28 AI 지우개 화면과 AI 설정 창: 영역 지우기 확인 창에 본문 그림을 넣어 함께 지울 영역을 그림에서 고릅니다. 적용된 AI 지움은 칠과 이름표 없이 얇은 점선 경계만 표시하고, 표시 여부는 브라우저에 기억합니다. 편집기 상단에 "AI 설정" 버튼을 두어 글자인식·번역, 통번역, 지우개, 효과음의 AI 연결을 한 창에서 바꿉니다. 홈의 검토 숫자는 0장이면 숨깁니다. 복사본 프로젝트로 화면을 확인했고, 프런트 25개 통과, pytest는 기존 2건만 실패했습니다. 중간에 pytest 한 묶음이 LaMa 작업 프로세스를 띄운 채 한 번 멈췄으나 다시 돌렸을 때는 재현되지 않았고 원인은 미확인입니다.
 - 2026-12-28 이미지 AI 경로 설정: AI 통번역·AI 지우개·효과음 다시 그리기의 경로(Vertex, Gemini API, OpenAI, Codex)를 프로젝트마다 따로 고릅니다(`pipeline/image_routes.py`, `project.json`의 `image_routes`). 홈 작업 옵션, 번역·작업 드로어, 내보내기에서 바꿉니다. 직접 고른 경로는 실패해도 다른 경로로 넘어가지 않습니다. 통번역 전 번역·배치 가이드는 OCR·번역 경로가 Vertex면 이제 Vertex로 갑니다(전에는 GPT-6.1 Terra). 연결 확인 결과 Vertex·OpenAI·Codex는 정상이고 Gemini API 키는 403입니다. 새 화면에서 실제 이미지 생성은 하지 않았습니다.
 - 2026-12-28 이미지 모델 현황 확인과 소규모 비교(코드 변경 없음): 기본 경로는 통번역·효과음 다시 그리기=Vertex Nano Banana 3, 글자 지우기=Codex입니다. 번역문을 고정한 6쪽 62문장에서 눈으로 확인한 한글 오류는 NB3 0문장, Sunburst 11문장 이상이었습니다. 자동 판독(Gemini·GPT)은 깨진 글자를 바르게 고쳐 읽어 오류를 적게 셉니다. 지우기에서 Codex는 4건 중 1건이 반투명 말풍선을 흰색으로 채웠습니다(NB3는 같은 그림에서 유지). NB3 지우기 8건 중 1건은 빈 응답으로 실패했습니다.
 - 2026-12-24 내장 디스크 정리: 옛 결과물인 데이터 홈의 `legacy/output`, `legacy/temp_output`(4.2GB)을 사용자 결정으로 삭제했습니다. `proof/src/run_anchorless_bubble_rescue_experiment.py`는 `temp_output`을 읽으므로 더는 그대로 실행되지 않습니다. 나머지 `legacy` 폴더에는 분석 캐시를 상대 경로로 가리키는 링크가 있어 그대로 옮기면 깨집니다.

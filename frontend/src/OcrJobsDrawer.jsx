@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import useDialogFocus from "./hooks/useDialogFocus.js";
 import ImageRouteSettings from "./ImageRouteSettings.jsx";
-
-const ROUTE_NAMES = { openai: "OpenAI", gemini: "Gemini API", vertex: "Vertex" };
+import OcrModelSelect, { ROUTE_NAMES } from "./OcrModelSelect.jsx";
 
 // 상단 칩에서 여는 공용 번역·작업 드로어.
 // 기본은 오른쪽 슬라이드 드로어(460px), '넓게 보기'를 누르면 4단 큐 보드로 펼쳐져 대량 작업을 한눈에 본다.
@@ -166,25 +165,7 @@ export default function OcrJobsDrawer({
           <div className="jobs-drawer-prompt-body">
             <label className="ocr-model-field">
               글자인식·번역 모델
-              <select
-                value={effectiveOcrModel}
-                onChange={(event) => onUpdateOcrModel(event.target.value)}
-                disabled={ocrBusy || !ocrModels.length}
-                title={ocrModels.find((model) => model.id === effectiveOcrModel)?.note || undefined}
-              >
-                {["openai", "gemini", "vertex"].map((provider) => {
-                  const group = ocrModels.filter((model) => model.provider === provider);
-                  return group.length ? (
-                    <optgroup key={provider} label={`${ROUTE_NAMES[provider]}${ocrKeyReady[provider] === false ? " · 키 없음" : ""}`}>
-                      {group.map((model) => (
-                        <option key={model.id} value={model.id} title={model.note || undefined}>
-                          {model.label || model.id}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null;
-                })}
-              </select>
+              <OcrModelSelect models={ocrModels} value={effectiveOcrModel} keyReady={ocrKeyReady} disabled={ocrBusy} onChange={onUpdateOcrModel} />
             </label>
             <label className="jobs-drawer-textarea-label">
               추가 번역 프롬프트

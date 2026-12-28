@@ -25,6 +25,8 @@ import SpeakerPicker from "./SpeakerPicker.jsx";
 import DialogueList, { dialogueFilterMatches } from "./DialogueList.jsx";
 import FloatingPanel from "./FloatingPanel.jsx";
 import OcrJobsDrawer from "./OcrJobsDrawer.jsx";
+import ProjectSettingsDialog from "./ProjectSettingsDialog.jsx";
+import { ROUTE_NAMES } from "./OcrModelSelect.jsx";
 import TaskProgressModal from "./TaskProgressModal.jsx";
 import PageCropModal from "./PageCropModal.jsx";
 import { KEYMAP, eventMatches, entryInContext, entryVisibleOnPlatform, shortcutFor, shortcutById } from "./keymap.js";
@@ -108,7 +110,6 @@ const isErrorStatus = (text) => ERROR_STATUS_RE.test(String(text || "").replace(
 
 
 // OCR·번역 AI 경로 이름(홈 화면·편집기 공용)
-const ROUTE_NAMES = { openai: "OpenAI", gemini: "Gemini API", vertex: "Vertex" };
 // 모델(LLM·이미지 모델)을 호출해 토큰을 쓰는 동작의 표시. '유료'보다 무엇에 비용이 드는지가 보이게 토큰으로 적고, 같은 기준으로 모든 AI 호출 버튼에 붙인다.
 const TOKEN_TAG = <span className="paid-tag" title="모델을 호출해 토큰(API 비용)을 사용합니다">토큰</span>;
 // 텍스트 기반 영역의 지우기 방식. 처음 분석이 고른 방식이 미리 선택돼 있고, 마음에 안 들 때 다른 칸을 눌러 바꾼다.
@@ -420,13 +421,14 @@ export default function App() {
   const [generationStatus, setGenerationStatus] = useState(null);
   const [guidanceCompareMode, setGuidanceCompareMode] = useState("auto");
   const [aiEraseCandidateUrl, setAiEraseCandidateUrl] = useState(null);
-  // AI 지움 후보가 바꾼 곳({ rect, maskUrl, regionId }). 마스크 비교 화면의 후보 표시에 쓴다.
+  // AI 지움 후보가 바꾼 곳({ rect, regionId }). 마스크 비교 화면의 후보 표시에 쓴다.
   const [aiEraseCandidateMark, setAiEraseCandidateMark] = useState(null);
   // 방금 끝난 AI 지움({ pageId, patchId, label, usage, note, before }). 비교 미리보기에 결과를 띄우고 전·후 비교와 다시 시도를 안내한다.
   const [aiEraseReview, setAiEraseReview] = useState(null);
   // 마스크·최종 출력 탭 안의 [지금 | 후보] 선택. null이면 상황에 맞는 기본값을 쓴다.
   const [compareVariant, setCompareVariant] = useState({ masked: null, final: null });
-  const [showAiEraseMarks, setShowAiEraseMarks] = useState(true);
+  const [showAiEraseMarks, setShowAiEraseMarks] = useState(() => readStored("ct.aiEraseMarks", true));
+  const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
   const [generationActionBusy, setGenerationActionBusy] = useState(false);
   const [aiEraseConfirmOpen, setAiEraseConfirmOpen] = useState(false);
   // 확인 창이 지우는 대상: 선택한 영역만(region) 또는 쪽 전체(page). 연 곳에 따라 정해진다.
@@ -655,15 +657,15 @@ export default function App() {
   // 이 영역에 적용된 AI 지움 패치(영역 모드). 있으면 지우기 줄의 "AI"가 선택된 상태다.
   const [aiPatches, setAiPatches] = useState([]);
   const regionAiPatch = selectedIsTextBased ? aiPatches.find((patch) => patchTargetsRegion(patch, selectedGuidanceRegion)) || null : null;
-  // 마스크 비교 화면 위 AI 지움 표시. 후보를 보는 중이면 후보가 바꿀 곳(주황), 아니면 적용된 AI 지움(파랑).
+  // 마스크 비교 화면 위 AI 지움 경계. 후보를 보는 중이면 후보가 바꿀 곳(주황), 아니면 적용된 AI 지움(파랑, 이름표 없음).
   const aiEraseMarks = useMemo(() => {
     if (!showAiEraseMarks || pageExcluded || effectiveGuidanceCompareMode !== "masked") return null;
     if (maskedShowsCandidate) {
-      return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, maskUrl: aiEraseCandidateMark.maskUrl, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
+      return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
     }
     return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
-      // 칠하기(mask)는 AI에 보낸 잘라낸 범위(rect) 기준이고, 점선 테두리는 지운 영역(region_rect)에만 그린다.
-      id: patch.id, rect: patch.rect, frameRect: Array.isArray(patch.region_rect) ? patch.region_rect : null, maskUrl: patch.mask_url, kind: "applied", label: patch.region_id != null ? `R${patch.region_id} AI` : "AI",
+      // rect는 AI에 보낸 잘라낸 범위라 실제로 지운 영역(region_rect)이 있으면 그쪽에 그린다.
+      id: patch.id, rect: Array.isArray(patch.region_rect) ? patch.region_rect : patch.rect, kind: "applied",
     }));
   }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, maskedShowsCandidate, aiEraseCandidateMark, aiPatches]);
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
@@ -2114,6 +2116,7 @@ export default function App() {
       if (event.code === "Escape" && !insideDialog) {
         if (speakerPickerOpen) setSpeakerPickerOpen(false);
         else if (guidanceNotice) setGuidanceNotice(null);
+        else if (projectSettingsOpen) setProjectSettingsOpen(false);
       }
       return;
     }
@@ -4068,6 +4071,7 @@ export default function App() {
             <i className="jobs-dot" aria-hidden="true" />
             <span>{jobsChipLabel}</span>
           </button>
+          <button type="button" className="jobs-drawer-trigger" onClick={() => setProjectSettingsOpen(true)} aria-haspopup="dialog" title="이 프로젝트의 작업별 AI 모델과 경로를 보고 바꿉니다">AI 설정</button>
           {taskProgress?.running && !taskModalOpen ? (
             <button
               type="button"
@@ -4178,7 +4182,7 @@ export default function App() {
                   <button type="button" className={!maskedShowsCandidate ? "active" : ""} onClick={() => setCompareVariant((current) => ({ ...current, masked: "current" }))} disabled={!maskedCurrentUrl}>지금 마스크</button>
                   <button type="button" className={maskedShowsCandidate ? "active candidate" : "candidate"} onClick={() => setCompareVariant((current) => ({ ...current, masked: "candidate" }))}>AI 지움 후보</button>
                 </div> : <span>AI 지움 {aiPatches.length}건 적용됨</span>}
-                <label className="compare-variant-check"><input type="checkbox" checked={showAiEraseMarks} onChange={(event) => setShowAiEraseMarks(event.target.checked)} />AI로 지운 곳 표시</label>
+                <label className="compare-variant-check"><input type="checkbox" checked={showAiEraseMarks} onChange={(event) => { setShowAiEraseMarks(event.target.checked); writeStored("ct.aiEraseMarks", event.target.checked); }} />AI로 지운 곳 경계 표시</label>
                 {aiCandidateUrl ? <small>적용·버리기는 오른쪽 AI 글자 지우기 카드에서 합니다.</small> : null}
               </div> : null}
               {effectiveGuidanceCompareMode === "final" && generatedCandidateUrl ? <div className="compare-variant-strip">
@@ -5257,6 +5261,19 @@ export default function App() {
           {themeMode === "dark" ? "☾ 다크" : themeMode === "dark-canvas" ? "◐ 어두운 캔버스" : "☀ 라이트"}
         </button>
       </footer>
+      <ProjectSettingsDialog
+        open={projectSettingsOpen}
+        onClose={() => setProjectSettingsOpen(false)}
+        projectName={projectName}
+        ocrModels={ocrModels}
+        ocrModel={effectiveOcrModel}
+        ocrKeyReady={ocrKeyReady}
+        ocrBusy={ocrBusy}
+        onChangeOcrModel={changeOcrRoute}
+        imageCatalog={imageCatalog}
+        imageRoutes={imageRoutes}
+        onChangeImageRoute={changeImageRoute}
+      />
       <OcrJobsDrawer
         open={jobsDrawerOpen}
         wide={jobsDrawerWide}

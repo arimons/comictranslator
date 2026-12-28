@@ -6,8 +6,8 @@ const withoutVersion = (url) => String(url || "").replace(/([?&])v=\d+&?/, "$1")
 
 const SYNC_VIEW_KEY = "ct.previewSyncView";
 
-// marks: 이미지 위에 겹쳐 표시할 영역 [{ id, rect: [x, y, w, h], maskUrl, kind, label }]. 좌표는 원본 픽셀 기준이다.
-// maskUrl(rect 크기 흑백 PNG, 흰색=표시할 곳)이 있으면 그 모양만 반투명 색으로, 없으면 rect 테두리만 그린다.
+// marks: 이미지 위에 겹쳐 표시할 영역 [{ id, rect: [x, y, w, h], kind, label }]. 좌표는 원본 픽셀 기준이다.
+// 결과를 가리지 않도록 안쪽은 칠하지 않고 테두리만 그린다.
 // layerBaseSrc + layerOverlaySrc가 주어지면 마스크 레이어 투명도(0~100%)를 조절해 원본과 비파괴 비교할 수 있다.
 // restoreShapes + restoreSrc: 아직 적용 전인 삭제 영역 자리에 원본(restoreSrc)을 먼저 덮어 보여 준다.
 // syncView: 편집 캔버스(EditorCanvas) 뷰포트 상태. 동기화가 켜져 있으면 캔버스 확대/이동에 맞춰 미리보기도 같은 위치를 따라간다.
@@ -300,18 +300,7 @@ export default function ImagePreview({
         ) : null}
         {image.width && !stale && !image.error ? (marks || []).filter((mark) => Array.isArray(mark?.rect) && mark.rect.length === 4).map((mark) => {
           const [x, y, w, h] = mark.rect.map(Number);
-          const maskStyle = mark.maskUrl ? { WebkitMaskImage: `url("${mark.maskUrl}")`, maskImage: `url("${mark.maskUrl}")` } : null;
-          const box = (rect) => ({ left: rect[0] * scale, top: rect[1] * scale, width: rect[2] * scale, height: rect[3] * scale });
-          if (Array.isArray(mark.frameRect) && mark.frameRect.length === 4) {
-            return <div key={mark.id}>
-              {maskStyle ? <div className={`preview-mark preview-mark-area ${mark.kind || ""}`} style={box([x, y, w, h])}><div className="preview-mark-fill" style={maskStyle} /></div> : null}
-              <div className={`preview-mark ${mark.kind || ""}`} style={box(mark.frameRect.map(Number))}>
-                {mark.label ? <span className="preview-mark-tag">{mark.label}</span> : null}
-              </div>
-            </div>;
-          }
-          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}`} style={box([x, y, w, h])}>
-            {maskStyle ? <div className="preview-mark-fill" style={maskStyle} /> : null}
+          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}`} style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }}>
             {mark.label ? <span className="preview-mark-tag">{mark.label}</span> : null}
           </div>;
         }) : null}

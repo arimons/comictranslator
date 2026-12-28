@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
 import SfxReferencePanel from "./SfxReferencePanel.jsx";
 import AreaPicker from "./AreaPicker.jsx";
+import EraseRegionPicker from "./EraseRegionPicker.jsx";
 import { routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
@@ -120,7 +121,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
             finishApplied(next, next.applied);
           } else {
             // 예전 서버(자동 적용 전)와의 호환: 후보로 띄우고 적용 버튼을 보인다.
-            onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, maskUrl: next.result?.crop_mask_url || null, regionId: next.meta?.region_id ?? null } : null);
+            onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, regionId: next.meta?.region_id ?? null } : null);
             setStatus?.(`AI 글자 지우기 후보가 준비됐습니다 (${fmtUsage(next.meta)}). 미리보기에서 확인 후 적용하세요.`);
           }
         } else if (next.status === "error") {
@@ -300,6 +301,9 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const nearbyRegions = region?.rect
     ? pageRegions.filter((item) => item.id !== region.id).map((item) => ({ ...item, gap: gapBetween(region.rect, item.rect) })).sort((a, b) => a.gap - b.gap).slice(0, 8)
     : [];
+  const toggleExtra = (id) => setExtraIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  // 영역 지우기 창은 왼쪽에 본문 그림을 띄운다
+  const picking = Boolean(region?.rect && !redrawing);
   const done = job?.status === "done";
   // 대기 상태에서는 아무것도 그리지 않는다. 시작은 도구 모음의 AI 지우개에서 한다.
   const showCard = Boolean(running || done || error || (applied.length && !collapsed));
@@ -337,9 +341,10 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       ) : null}
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
-          <div className={`ai-erase-dialog${redrawing ? " xwide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
+          <div className={`ai-erase-dialog${redrawing ? " xwide" : picking ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
             <h2 id="ai-erase-title">{redrawing ? "효과음을 한국어로 다시 그릴까요?" : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
-            <div className={redrawing ? "ai-erase-columns" : undefined}>
+            <div className={redrawing || picking ? "ai-erase-columns" : undefined}>
+            {picking ? <EraseRegionPicker imageUrl={page.input_url} region={region} nearby={nearbyRegions} extraIds={extraIds} onToggle={toggleExtra} /> : null}
             {redrawing ? (
               <div className="ai-erase-area">
                 <AreaPicker imageUrl={page?.input_url} areas={areas} onChange={setAreas} />
@@ -416,7 +421,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 <div className="ai-erase-extra-list">
                   {nearbyRegions.map((item) => (
                     <label key={item.id} className="check">
-                      <input type="checkbox" checked={extraIds.includes(item.id)} onChange={(event) => setExtraIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                      <input type="checkbox" checked={extraIds.includes(item.id)} onChange={() => toggleExtra(item.id)} />
                       R{item.id}
                     </label>
                   ))}

@@ -201,7 +201,7 @@ export default function StartScreen({
                           <h3 title={title}>{title}</h3>
                           <time dateTime={date} title="프로젝트와 저장된 작업 파일의 마지막 변경 시각">{workDate(date)}</time>
                           <span className="recent-project-progress">결과 생성 <strong>{recent.final_count ?? 0} / {recent.image_count}장</strong></span>
-                          <span className="recent-project-reviewed">수동 검토 <strong>{recent.manual_reviewed_count ?? 0} / {recent.image_count}장</strong></span>
+                          {recent.manual_reviewed_count > 0 ? <span className="recent-project-reviewed">검토 완료 표시 <strong>{recent.manual_reviewed_count} / {recent.image_count}장</strong></span> : null}
                           <span className="recent-project-analysis">분석 {recent.analysis_count ?? 0} / {recent.image_count}장</span>
                           {recent.last_page_number ? <span className="recent-project-last-page" title={`어느 기기에서든 마지막으로 본 쪽${recent.last_page_at ? ` (${recent.last_page_at.replace("T", " ")})` : ""}. 열면 이 쪽에서 이어 갑니다.`}>마지막 작업 <strong>{recent.last_page_number}쪽</strong></span> : null}
                           <span className="recent-project-route" title="이 프로젝트의 OCR·번역 모델(LLM 경로). 이미지 작업의 경로는 작업 옵션에서 따로 고릅니다.">
@@ -224,7 +224,7 @@ export default function StartScreen({
                   })}
                 </div> : normalizedQuery ? <div className="home-empty"><strong>‘{recentQuery}’와 일치하는 프로젝트가 없습니다</strong><button type="button" onClick={() => setRecentQuery("")}>검색 초기화</button></div> : <div className="home-empty"><FolderIcon /><strong>아직 작업한 프로젝트가 없습니다</strong><span>이미지를 불러오면 여기에서 다시 열 수 있어요.</span></div>}
                 {recentHasMore && <div ref={recentEndRef} className="recent-load-more" role="status">{recentLoadingMore ? "프로젝트를 더 불러오는 중…" : "아래로 스크롤하면 이전 프로젝트가 더 보입니다"}</div>}
-                <p className="home-hint recent-note">결과 생성 수는 저장된 결과 이미지 기준이며, 수동 검토 완료를 뜻하지 않습니다.</p>
+                <p className="home-hint recent-note">결과 생성 수는 저장된 결과 이미지 기준이며, 검토를 마쳤다는 뜻은 아닙니다.</p>
               </section>
             </section>
 

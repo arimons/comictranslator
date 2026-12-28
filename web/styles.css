@@ -5629,7 +5629,20 @@ button:disabled .paid-tag { opacity: .55; }
 .inspector-wide-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
 .ai-erase-scope input[type="radio"] { width: auto; margin: 0 6px 0 0; padding: 0; vertical-align: -2px; }
 .ai-erase-dialog { max-height: calc(100vh - 40px); overflow-y: auto; }
-.ai-erase-dialog.wide { width: min(880px, 100%); }
+.ai-erase-dialog.wide { width: min(1080px, 100%); }
+.ai-erase-dialog.wide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 380px; }
+.erase-region-picker { display: grid; gap: 6px; position: sticky; top: 0; min-width: 0; }
+.erase-region-picker svg { display: block; width: 100%; max-height: calc(100vh - 190px); border: 1px solid var(--line, #dbe2eb); border-radius: 6px; background: var(--panel-soft); }
+.erase-region { cursor: pointer; }
+.erase-region.target { cursor: default; }
+.erase-region-box { fill: rgba(37, 99, 235, 0.06); stroke: #2563eb; stroke-width: 2px; stroke-dasharray: 5 4; }
+.erase-region.other:hover .erase-region-box { fill: rgba(249, 115, 22, 0.18); }
+.erase-region.picked .erase-region-box { fill: rgba(249, 115, 22, 0.24); stroke: #f97316; stroke-width: 3px; stroke-dasharray: none; }
+.erase-region.target .erase-region-box { fill: rgba(220, 38, 38, 0.16); stroke: #dc2626; stroke-width: 3px; stroke-dasharray: none; }
+.erase-region-tag { fill: #2563eb; }
+.erase-region.picked .erase-region-tag { fill: #f97316; }
+.erase-region.target .erase-region-tag { fill: #dc2626; }
+.erase-region text { fill: #fff; font-weight: 700; pointer-events: none; }
 .ai-erase-columns { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
 .ai-erase-ref { position: sticky; top: 0; border-left: 1px solid var(--line, #dbe2eb); padding-left: 16px; }
 .sfx-ref { display: grid; gap: 6px; }
@@ -5662,7 +5675,7 @@ button:disabled .paid-tag { opacity: .55; }
 .area-picker-tag { position: absolute; left: -2px; bottom: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; background: #f97316; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: auto; border-radius: 3px 3px 0 0; }
 .area-picker-tag button { width: auto; padding: 0 3px; border: 0; background: transparent; color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
 @media (max-width: 1100px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 320px; } .ai-erase-dialog.xwide .ai-erase-ref { grid-column: 1 / -1; border-left: 0; padding-left: 0; } }
-@media (max-width: 760px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .ai-erase-dialog.xwide .ai-erase-columns, .ai-erase-dialog.wide .ai-erase-columns { grid-template-columns: 1fr; } .erase-region-picker { position: static; } .erase-region-picker svg { max-height: 45vh; } }
 
 /* 글자 입히기: 원본 접기 버튼은 넓은 화면에서도 보인다(모바일은 위의 !important 규칙으로 계속 숨김). */
 .overlay-grid .secondary-pane-toggle { display: inline-flex; align-items: center; }
