@@ -110,6 +110,7 @@ NEW_COMIC_TRANSLATOR/
     ├── input_preprocessor.py   # 입력 정리 (가로 2페이지 spread 자동 분할)
     ├── page_preparation.py     # UI 입력: 중앙 표지 crop(흰색·회색 등 균일 여백 포함)·우→좌 펼침 계획(page_plan·build_plan)과 같은 프로젝트 안 분할(split_in_place, 원본 보존)
     ├── page_crop.py            # 편집기 내 단일 페이지 여백 자르기·크롭 엔진(외부 원본 무손상, 기존 작업 JSON·마스크·복원 패치·최종 이미지 좌표/크기 보정)
+    ├── page_rebase.py          # AI 통번역 이미지를 새 바탕(입력)으로 놓아 다시 편집하게 하고, 이전 상태를 보관·복원
     ├── page_renumber.py        # 프로젝트 내 페이지 파일명과 연관 작업 산출물을 5자리 순번(00001…)으로 원자적 일괄 리네이밍(외부 원본 무손상·고아 파일 격리)
     ├── cloud_vision_api.py     # Step 1
     ├── text_group_builder_v2.py  # Step 2
@@ -282,6 +283,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/TaskProgressModal.jsx` | 페이지 번역·재번역·AI 통번역·효과음 찾기 실행 시 단계·경과 시간·최근 서버 로그를 띄우는 실시간 진행 팝업. 닫아도 서버에서 작업이 계속되며 상단 칩으로 다시 열 수 있다 |
 | `frontend/src/PageCropModal.jsx` | 편집기 상단 `자르기·분할` 버튼에서 여는 모달. 좌우·상하 균일 여백 자동 감지·드래그 크롭(`POST /api/page/crop-suggest`, `/api/page/crop`)과 단일 페이지 분할선 드래그 우→좌 2쪽 나누기(`POST /api/page/split`)를 함께 제공한다 |
 | `pipeline/page_crop.py` | 단일 페이지 크롭·분할 시 외부 원본을 건드리지 않고 프로젝트 소유 PNG로 저장하며, 기존 CV·TG·영역·가이드·오버레이·AI 복원 패치·최종 출력의 좌표와 크기를 함께 보정·분할한다 |
+| `pipeline/page_rebase.py` | 통번역 이미지를 입력으로 바꾸며 이전 입력 링크·분석·번역·최종 출력을 프로젝트의 work/page_rebase로 옮기고, 되돌리면 전환 뒤 작업을 따로 보관한다. API는 `POST /api/export-recovery/rebase`와 `POST /api/export-recovery/rebase/undo` |
 | `pipeline/page_renumber.py` | 프로젝트의 모든 페이지와 연관 작업 파일(`input`, `work/json`, `masked`, `vis`, `sheets`, `speakers`, `page_policy`, `restore`, `image_generation`, `output/final`)을 5자리 순번(`00001…`)으로 2단계 원자적 리네이밍한다 |
 | `frontend/src/AiEraseProgress.jsx`, `frontend/src/hooks/useAiEraseJobs.js`, `frontend/src/aiEraseJobs.js` | AI 지우개·효과음 다시 그리기의 진행 카드, 작업 추적(1.5초마다 `/api/restore/job` 조회), 순수 계산과 문구. 통번역 카드와 `.ai-progress-stack`에 함께 쌓인다. 쪽·탭을 옮겨도 이어지고, 끝난 결과는 그 쪽의 영역 분석 화면을 볼 때 띄우며 함께 찾은 효과음도 그때 영역 후보로 넣는다. 새로고침하면 목록은 사라지지만 서버 작업과 적용은 계속된다. 테스트는 `proof/src/test_ai_erase_jobs.mjs` |
 | `frontend/src/ImageGenProgress.jsx` | 편집기의 AI로 통번역·내보내기 탭 이미지 생성(`/api/export/generate-missing/stream`)의 비차단 진행 창. 모델·페이지·경과 시간과 서버 진행 메시지 마지막 4줄을 보여 준다. 생성 중에는 그 페이지만 잠그고(`App.jsx`의 `selectedInImageGen`), 이미지 생성(export) 작업은 화면 전체 잠금(`anyBusy`)에서 뺀다. 이미지 모델은 OCR·번역 모델의 제공자를 따르고(Gemini면 나노바나나), 확인 창에 따라간 모델을 적는다 |

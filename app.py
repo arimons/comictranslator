@@ -55,6 +55,7 @@ from pipeline.region_types import region_binding_key, regions_with_processing_ba
 from pipeline.source_library import SourceLibrary, atomic_link, digest as source_digest
 from pipeline.page_preparation import build_plan, detect_uniform_margin_rect, is_split_page, split_in_place
 from pipeline.page_crop import crop_page_artifacts, split_page_artifacts
+from pipeline.page_rebase import rebase_on_final, restore_before_rebase
 from pipeline.page_renumber import renumber_session_pages
 from pipeline.image_generation_bridge import ImageGenerationStore  # noqa: F401 (routers가 app_module로 쓴다)
 from pipeline.openai_image_redraw import redraw_image_with_openai
@@ -393,6 +394,63 @@ def crop_page_in_session(session_id: str, image_id: str, rect: list[int]) -> dic
         "image": page_record(session_id, image_id),
         "images": session_image_summaries(session_id),
     }
+
+
+def rebase_page_on_translated_final(session_id: str, image_id: str) -> dict[str, Any]:
+    """AI 통번역 이미지를 새 바탕으로 놓는다. 분석·번역은 비워지고, 호출한 쪽이 이어서 다시 돌린다."""
+    refuse_while_running(session_id, "이 페이지의 바탕을 바꿀", image_id)
+    data = load_session(session_id)
+    item = next((img for img in data.get("images", []) if img.get("id") == image_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"페이지를 찾을 수 없습니다: {image_id}")
+    record = image_record(session_id, Path(item["input_path"]), item.get("image_sha256"), item, probe_image=False, include_detail=False)
+    if not is_ai_translated_final(record):
+        raise HTTPException(status_code=409, detail="AI 통번역이 적용된 페이지가 아닙니다.")
+    old_input = Path(item["input_path"])
+    try:
+        new_input = rebase_on_final(
+            base=session_dir(session_id), stem=image_id, stems=[img["id"] for img in data["images"]],
+            input_path=old_input, final_path=Path(record["final_jpg"]), item=dict(item),
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"바탕을 바꾸지 못했습니다: {exc}") from exc
+    item["parent_input_path"] = item.get("parent_input_path") or item["input_path"]
+    for key in ("source_ref", "source_status", "source_fallback_path"):
+        item.pop(key, None)
+    item.update({
+        "input_path": str(new_input), "name": new_input.name, "image_sha256": file_sha256(new_input),
+        "input_storage": "derived", "rebased_from_translation": True,
+    })
+    width, height = image_dimensions(new_input)
+    item.update(spread_candidate_from_dimensions(width, height, new_input))
+    save_session(data)
+    return {"ok": True, "image": page_record(session_id, image_id)}
+
+
+def undo_page_rebase(session_id: str, image_id: str) -> dict[str, Any]:
+    """통번역 이미지를 바탕으로 삼기 전(통번역이 최종 출력이던 때)으로 되돌린다. 그 뒤에 한 편집은 보관함에 남는다."""
+    refuse_while_running(session_id, "이 페이지를 되돌릴", image_id)
+    data = load_session(session_id)
+    index = next((i for i, img in enumerate(data.get("images", [])) if img.get("id") == image_id), None)
+    if index is None:
+        raise HTTPException(status_code=404, detail=f"페이지를 찾을 수 없습니다: {image_id}")
+    try:
+        restored = restore_before_rebase(
+            base=session_dir(session_id), stem=image_id, stems=[img["id"] for img in data["images"]],
+            input_path=Path(data["images"][index]["input_path"]),
+        )
+    except (OSError, KeyError) as exc:
+        raise HTTPException(status_code=409, detail=f"되돌리지 못했습니다: {exc}") from exc
+    data["images"][index] = restored
+    save_session(data)
+    return {"ok": True, "image": page_record(session_id, image_id)}
+
+
+# 통번역 이미지를 바탕으로 삼은 페이지는 글이 이미 한국어다. 다시 번역하면 멀쩡한 문장이 바뀌므로 그대로 받아 적게 한다.
+REBASED_PAGE_PROMPT = (
+    "이 페이지의 글은 이미 한국어로 번역되어 있습니다. 다시 번역하거나 다듬지 말고, 보이는 한국어를 띄어쓰기와 문장부호까지 그대로 "
+    "원문과 번역문에 똑같이 적으세요. 한국어로 바뀌지 않고 남은 일본어만 번역하세요."
+)
 
 
 class PageCropSuggestRequest(BaseModel):
@@ -1966,6 +2024,7 @@ IMAGE_SUMMARY_KEYS = (
     "parent_id",
     "parent_name",
     "parent_input_path",
+    "rebased_from_translation",
     "source_image_sha256",
     "crop_rect",
     "page_side",
@@ -2113,6 +2172,7 @@ def merge_manifest_metadata(record: dict[str, Any], item: dict[str, Any]) -> dic
         "parent_id",
         "parent_name",
         "parent_input_path",
+        "rebased_from_translation",
         "source_image_sha256",
         "crop_rect",
         "page_side",
@@ -3091,7 +3151,7 @@ def run_final_for_item(
     speakers = page_speakers(page_regions, page_speaker_map(session_id, record["id"]), context, speaker_store.get("by_region", {}), speaker_store.get("by_region_ref", {}))
     # 작품 메모 → 화자 → 영역별 번역 가이드 → 추가 프롬프트 순서로 붙인다.
     region_contexts = page_region_contexts(page_regions, speaker_store.get("context_by_region", {}), speaker_store.get("context_by_region_ref", {}))
-    translation_prompt = "\n\n".join(part for part in (context.get("prompt", ""), speaker_prompt(speakers), region_context_prompt(region_contexts), extra_prompt) if part)
+    translation_prompt = "\n\n".join(part for part in (context.get("prompt", ""), speaker_prompt(speakers), region_context_prompt(region_contexts), REBASED_PAGE_PROMPT if item.get("rebased_from_translation") else "", extra_prompt) if part)
     clusters = current_clusters_path(record, record["id"])
     font = font_path or DEFAULT_FONT
     if overlay_guidance is not None:

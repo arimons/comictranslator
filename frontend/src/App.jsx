@@ -1731,6 +1731,51 @@ export default function App() {
     }
   }
 
+  // 통번역 이미지를 새 바탕으로 놓고 한글 대사를 다시 읽어, 편집할 수 있는 글자로 바꾼다. 되돌리기 전까지 이전 상태는 서버가 보관한다.
+  async function editFromTranslatedImage() {
+    if (!selected || !isAiTranslatedFinal(selected)) return;
+    if (!await askConfirm({ title: "통번역 결과를 편집하기", message: `${selected.name}의 통번역 이미지를 바탕으로 삼아 영역을 다시 분석합니다. 이미지 속 한글 대사는 지우고 같은 글을 편집할 수 있는 글자로 다시 입힙니다. 효과음처럼 영역으로 잡히지 않은 글자는 그림에 남습니다. Cloud Vision과 번역 모델을 한 번씩 부르며(이미지 생성 없음), 언제든 통번역 결과로 되돌릴 수 있습니다.`, confirmLabel: "편집으로 전환" })) return;
+    const requestSid = sessionId;
+    const requestImageId = selected.id;
+    setGenerationActionBusy(true);
+    try {
+      await runTask("ocr", "통번역 결과를 편집할 수 있게 바꾸기", async () => {
+        const body = { session_id: requestSid, image_id: requestImageId };
+        const show = (image) => {
+          if (sessionIdRef.current !== requestSid || !image) return;
+          applyImageRecord(image);
+          if (selectedIdRef.current === requestImageId) setOverlayGuidance(defaultOverlayGuidance(image));
+        };
+        show((await api("/api/export-recovery/rebase", { method: "POST", body: JSON.stringify(body) })).image);
+        setStatus("통번역 이미지에서 영역을 찾는 중...");
+        await api("/api/analyze", { method: "POST", body: JSON.stringify(body) });
+        setStatus("한글 대사를 읽어 글자로 옮기는 중...");
+        show((await api("/api/run-final", { method: "POST", body: JSON.stringify({ ...body, font_path: fontPath, ocr_model: ocrModelForRequest() }) })).image);
+        return { logs: "통번역 결과를 편집할 수 있게 바꿨습니다. 겹친 상자는 영역 분석 탭에서 나눌 수 있습니다." };
+      });
+    } finally {
+      setGenerationActionBusy(false);
+    }
+  }
+
+  async function undoTranslatedImageEdit() {
+    if (!selected?.rebased_from_translation) return;
+    if (!await askConfirm({ title: "통번역 결과로 되돌리기", message: `${selected.name}을(를) 편집으로 바꾸기 전의 통번역 이미지로 되돌립니다. 그 뒤에 고친 내용은 화면에서 사라지고 프로젝트 폴더에만 보관됩니다.`, confirmLabel: "되돌리기" })) return;
+    setGenerationActionBusy(true);
+    try {
+      const result = await api("/api/export-recovery/rebase/undo", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: selected.id }) });
+      if (result.image) {
+        applyImageRecord(result.image);
+        setOverlayGuidance(defaultOverlayGuidance(result.image));
+      }
+      setStatus("통번역 결과로 되돌렸습니다.");
+    } catch (err) {
+      setStatus(`되돌리기 실패: ${err.message}`);
+    } finally {
+      setGenerationActionBusy(false);
+    }
+  }
+
   // 선택 페이지 상세를 다시 받아 반영한다(복원 패치 적용·해제 뒤 미리보기 갱신).
   // 탭을 옮기면 선택 페이지 레코드를 다시 읽는다. 다른 탭에 있는 동안 서버가 바꾼 결과
   // (예: AI 지움은 끝나는 즉시 서버가 적용하고 최종 출력을 다시 그린다)가 화면에 바로 보이게 한다.
@@ -2861,7 +2906,7 @@ export default function App() {
   // AI 통번역 페이지는 그 이미지를 최종본으로 믿는다. 글자인식·번역을 돌리면 이미지를 덮어쓰므로 실행하지 않고 방법을 안내한다.
   function keepsAiTranslatedFinal(image) {
     if (!isAiTranslatedFinal(image)) return false;
-    setStatus(`${image.name || image.id}은(는) AI 통번역 이미지가 최종 출력입니다. 다시 만들려면 'AI로 통번역'을, 글자 입히기로 바꾸려면 먼저 '되돌리기'를 누르세요.`);
+    setStatus(`${image.name || image.id}은(는) AI 통번역 이미지가 최종 출력입니다. 다시 만들려면 'AI로 통번역'을, 이 이미지의 대사를 고치려면 '편집으로 전환'을 누르세요.`);
     return true;
   }
 
@@ -4262,9 +4307,14 @@ export default function App() {
                 <span><strong>AI 통번역 결과 적용됨</strong> · 최종 출력으로 저장되어 있습니다{selected?.export_recovery?.model ? ` (${selected.export_recovery.model})` : ""}.</span>
                 <span className="ai-translated-actions">
                   {effectiveGuidanceCompareMode !== "final" ? <button type="button" onClick={() => setGuidanceCompareMode("final")}>최종 출력 보기</button> : null}
+                  <button type="button" className="primary" onClick={editFromTranslatedImage} disabled={anyBusy || generationActionBusy} title="이미지 속 한글 대사를 다시 읽어 편집할 수 있는 글자로 바꿉니다. 이미지 생성은 하지 않습니다.">편집으로 전환</button>
                   <button type="button" onClick={openSfxRedraw} disabled={pageAiDisabled} title="덜 번역된 효과음처럼 고칠 곳을 감싸면, 통번역 이미지에서 그곳만 다시 그립니다. 나머지는 그대로 둡니다.">일부만 다시 그리기</button>
                   <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
                 </span>
+              </div> : null}
+              {selected?.rebased_from_translation && !pageAiTranslated ? <div className="compare-variant-strip">
+                <span>통번역 이미지를 바탕으로 편집 중</span>
+                <span className="compare-variant-actions"><button type="button" onClick={undoTranslatedImageEdit} disabled={anyBusy || generationActionBusy}>통번역 결과로 되돌리기</button></span>
               </div> : null}
               {shownEraseReview ? <div className="compare-variant-strip ai-erase-review" role="status">
                 <span><strong>{shownEraseReview.target === "final" ? "다시 그리기 완료" : "AI 지움 완료"}</strong> · {[shownEraseReview.label, shownEraseReview.usage].filter(Boolean).join(" · ")} · {shownEraseReview.note}</span>
@@ -4741,8 +4791,9 @@ export default function App() {
                 </div>
               </div>
               {pageAiTranslated ? <div className="ai-translated-strip" role="status">
-                <span><strong>AI 통번역 이미지</strong> · 이 이미지가 그대로 최종 출력입니다. 기존 분석·번역은 쓰지 않습니다.</span>
+                <span><strong>AI 통번역 이미지</strong> · 이 이미지가 그대로 최종 출력입니다. 대사를 고치려면 편집으로 전환하세요.</span>
                 <span className="ai-translated-actions">
+                  <button type="button" className="primary" onClick={editFromTranslatedImage} disabled={anyBusy || generationActionBusy} title="이미지 속 한글 대사를 다시 읽어 편집할 수 있는 글자로 바꿉니다. 이미지 생성은 하지 않습니다.">편집으로 전환</button>
                   <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
                 </span>
               </div> : null}

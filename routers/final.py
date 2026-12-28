@@ -86,6 +86,16 @@ def build_router(app_module) -> APIRouter:
             "generation": _generation_status_with_urls(store.status(req.session_id, req.image_id)),
         }
 
+    @router.post("/api/export-recovery/rebase")
+    def rebase_on_translated_final(req: ExportRecoveryRevertRequest) -> dict[str, Any]:
+        """AI 통번역 이미지를 새 바탕으로 놓아 다시 분석·편집할 수 있게 한다. 이어서 분석과 번역을 돌려야 글자가 다시 입혀진다."""
+        return app_module.rebase_page_on_translated_final(req.session_id, req.image_id)
+
+    @router.post("/api/export-recovery/rebase/undo")
+    def undo_rebase(req: ExportRecoveryRevertRequest) -> dict[str, Any]:
+        """바탕으로 삼기 전의 통번역 결과로 되돌린다."""
+        return app_module.undo_page_rebase(req.session_id, req.image_id)
+
     @router.post("/api/export-recovery/revert")
     def revert_export_recovery(req: ExportRecoveryRevertRequest) -> dict[str, Any]:
         """AI 통번역으로 바꾼 최종 출력을 글자 입히기 결과로 되돌린다.

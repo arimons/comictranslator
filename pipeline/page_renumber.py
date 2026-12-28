@@ -40,6 +40,7 @@ EXACT_JSON_DIRS = (
 PAGE_SUBDIRS = (
     "work/restore",
     "work/image_generation",
+    "work/page_rebase",
 )
 
 
