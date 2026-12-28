@@ -229,3 +229,12 @@ def test_redraw_waits_and_retries_only_on_rate_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(redraw.gemini_image, "edit_image", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("400 bad request")))
     assert not redraw.redraw_image_with_openai(source, out, model_name="vertex:gemini-nano-banana-3", log_callback=logs.append)
     assert waits == []
+
+
+def test_empty_vertex_response_shows_refusal_reason():
+    from types import SimpleNamespace as NS
+
+    blocked = NS(prompt_feedback=None, candidates=[NS(finish_reason=NS(value="IMAGE_SAFETY"), finish_message=None)])
+    assert gi._empty_reason(blocked) == " (사유: IMAGE_SAFETY)"
+    assert gi._empty_reason(NS(prompt_feedback=NS(block_reason="PROHIBITED_CONTENT"), candidates=[])) == " (사유: PROHIBITED_CONTENT)"
+    assert gi._empty_reason(NS()) == ""

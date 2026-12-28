@@ -202,6 +202,15 @@ def _vertex_client(client: Any) -> Any:
     return genai.Client(vertexai=True, api_key=api_key, http_options=types.HttpOptions(timeout=300_000))
 
 
+def _empty_reason(response: Any) -> str:
+    """이미지가 없는 응답의 사유(안전 필터 차단 등)를 괄호로 돌려준다. 사유가 없으면 빈 문자열."""
+    candidates = getattr(response, "candidates", None) or []
+    raw = [getattr(getattr(response, "prompt_feedback", None), "block_reason", None)]
+    raw += [getattr(candidates[0], "finish_reason", None), getattr(candidates[0], "finish_message", None)] if candidates else []
+    reasons = [str(getattr(value, "value", value)) for value in raw if value]
+    return f" (사유: {', '.join(reasons)})" if reasons else ""
+
+
 def _edit_image_vertex(
     padded: np.ndarray,
     prompt: str,
@@ -239,7 +248,7 @@ def _edit_image_vertex(
             data = inline.data
             break
     if not data:
-        raise GeminiImageError("이미지 응답이 비어 있습니다")
+        raise GeminiImageError(f"이미지 응답이 비어 있습니다{_empty_reason(response)}")
     generated = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if generated is None:
         raise GeminiImageError("이미지 응답을 읽을 수 없습니다")
