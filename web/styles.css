@@ -438,6 +438,16 @@ textarea {
 .policy-option small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .ai-route select { width: 100%; margin-top: 2px; }
 .ai-route .route-warn { display: inline-block; margin: 0 0 0 8px; padding: 1px 7px; border-radius: 999px; background: var(--tint-red); color: var(--ink-red); font-size: 11px; font-weight: 600; }
+.image-routes { display: grid; gap: 14px; margin-top: 8px; }
+.image-route { display: grid; gap: 5px; }
+.image-route > label { font-size: 13px; font-weight: 600; }
+.image-route-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.image-route-pick select { flex: 1 1 240px; min-width: 0; }
+.image-route-pick button { flex-shrink: 0; }
+.image-route small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.image-route small.image-route-warn, .image-route-warn { color: var(--ink-amber); }
+.image-route small.image-route-ok { color: var(--ink-green); }
+.image-route small.image-route-fail { color: var(--ink-red); }
 .policy-option em { display: block; font-style: normal; color: var(--ink-amber); margin-top: 3px; }
 .home-advanced { margin-top: 18px; }
 .home-advanced .field { margin-top: 12px; }

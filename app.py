@@ -91,6 +91,8 @@ _LOAD_HYDRATE_LOCK = threading.Lock()
 _LOAD_HYDRATE_RUNNING: set[tuple[str, str]] = set()
 _GLOSSARY_STORES: dict[str, GlossaryStore] = {}
 _GLOSSARY_STORE_LOCK = threading.Lock()
+# 이미지 경로를 연달아 바꾸면 요청이 겹쳐 먼저 저장한 작업이 사라진다. 읽고 다시 쓰는 동안 하나씩 처리한다.
+_IMAGE_ROUTES_LOCK = threading.Lock()
 
 
 def glossary_store() -> GlossaryStore:
@@ -544,6 +546,15 @@ class SessionOcrModelRequest(BaseModel):
     ocr_model: str = ""  # 빈 값이면 서버 기본 모델
 
 
+class SessionImageRoutesRequest(BaseModel):
+    session_id: str
+    routes: dict[str, str]  # 바꿀 작업만 {작업: 경로}. 빈 경로는 기본값으로 되돌린다(pipeline/image_routes.py)
+
+
+class ImageRouteCheckRequest(BaseModel):
+    route: str
+
+
 class GlossaryBindRequest(BaseModel):
     session_id: str
     work_id: str | None = None
@@ -699,7 +710,7 @@ class AiEraseRequest(BaseModel):
     # 주면 영역과 무관한 패치(scope=area)가 되고, region_id는 원문·번역문을 가져오는 데만 쓴다.
     rects: list[list[float]] = []
     redraw_original: str | None = None  # 지정한 효과음의 일본어 읽기(효과음 찾기 결과나 사용자 입력). 프롬프트와 대응표 맞추기에 쓴다
-    engine: str | None = None  # 비우면 지우기=Codex(실패하면 세션 API 모델), 다시 그리기=Vertex NB3(실패하면 Codex). openai / vertex / codex로 고른다
+    engine: str | None = None  # 이번 한 번만 쓸 경로(openai / vertex / gemini / codex). 비우면 프로젝트 설정(image_routes), 그것도 없으면 기본 경로
 
 
 class SfxSuggestRequest(BaseModel):
@@ -737,7 +748,7 @@ class RestorePatchRemoveRequest(BaseModel):
 class GenerateMissingFinalRequest(BaseModel):
     session_id: str
     image_ids: list[str] = []
-    model: str = IMAGE_MODEL
+    model: str = ""  # 비우면 프로젝트 설정의 통번역 경로(image_routes.translate)
     prompt_guide: str = ""
     analyze_first: bool = True
     text_model: str = "gpt-6.1-terra"
@@ -893,6 +904,25 @@ def project_ocr_model(session_id: str) -> str | None:
     except Exception:  # noqa: BLE001 - 읽기 실패는 기본 모델로
         return None
     return value if isinstance(value, str) and value else None
+
+
+def project_image_route(session_id: str, job: str) -> str | None:
+    """프로젝트 설정에서 직접 고른 이미지 경로 id. 고르지 않았으면 None(기본 경로)."""
+    from pipeline.image_routes import clean_routes
+
+    try:
+        return clean_routes(load_json(session_file(session_id), default={}).get("image_routes")).get(job)
+    except Exception:  # noqa: BLE001 - 읽기 실패는 기본 경로로
+        return None
+
+
+def with_translate_model(req: GenerateMissingFinalRequest) -> GenerateMissingFinalRequest:
+    """요청에 이미지 모델이 없으면 프로젝트 설정의 통번역 경로로 채운다(기록에도 실제 모델이 남게)."""
+    from pipeline.image_routes import model_for
+
+    if req.model:
+        return req
+    return req.model_copy(update={"model": model_for("translate", project_image_route(req.session_id, "translate"))})
 
 
 def _last_page_summary(base: Path, images: list[dict[str, Any]]) -> dict[str, Any]:
@@ -3424,6 +3454,7 @@ def keep_previous_final(session_id: str, record: dict[str, Any]) -> None:
 
 
 def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dict[str, Any]:
+    req = with_translate_model(req)
     data = load_session(req.session_id)
     requested_ids = set(req.image_ids or [])
     targets = [
@@ -3452,7 +3483,7 @@ def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dic
         ok = redraw_image_with_openai(
             record["input_path"],
             record["final_jpg"],
-            model_name=req.model or IMAGE_MODEL,
+            model_name=req.model,
             prompt_guide=req.prompt_guide or "",
             glossary_prompt=glossary_prompt,
             text_model_name=req.text_model or "gpt-6.1-terra",
@@ -3489,6 +3520,7 @@ def generate_missing_finals_with_openai(req: GenerateMissingFinalRequest) -> dic
 
 
 def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
+    req = with_translate_model(req)
     event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
     def emit(payload: dict[str, Any]) -> None:
@@ -3555,7 +3587,7 @@ def stream_generate_missing_finals(req: GenerateMissingFinalRequest):
                 ok = redraw_image_with_openai(
                     record["input_path"],
                     record["final_jpg"],
-                    model_name=req.model or IMAGE_MODEL,
+                    model_name=req.model,
                     prompt_guide=req.prompt_guide or "",
                     glossary_prompt=glossary_prompt,
                     text_model_name=req.text_model or "gpt-6.1-terra",
@@ -3870,7 +3902,9 @@ def _ai_erase_region_info(record: dict[str, Any], region_id: int, extra_region_i
     return info
 
 
-AI_ERASE_ENGINES = ("openai", "vertex", "codex")
+def ai_erase_route(req: AiEraseRequest) -> str | None:
+    """직접 고른 경로. 이번 요청의 선택이 프로젝트 설정보다 먼저다. 둘 다 없으면 None(기본 경로, 실패하면 대체 경로로 넘어간다)."""
+    return (req.engine or "").strip() or project_image_route(req.session_id, "redraw" if req.mode == "redraw" else "erase")
 
 
 def ai_erase_model(req: AiEraseRequest) -> str:
@@ -3878,19 +3912,13 @@ def ai_erase_model(req: AiEraseRequest) -> str:
 
     지우기는 글자를 그리지 않아 Codex(ChatGPT 요금제)로 충분하다. 다시 그리기는 7권 30쪽 실측(2026-12-22) 세 번에서
     NB3가 모두 맞고 Codex는 두 번 틀려(쌍기역, 납작한 ㅇ) NB3를 기본으로 쓴다."""
-    from pipeline.codex_image import CODEX_IMAGE_MODEL
-    from pipeline.gemini_image import VERTEX_IMAGE_MODEL
+    from pipeline.image_routes import JOBS, model_for
 
-    engine = (req.engine or "").strip()
-    if engine and engine not in AI_ERASE_ENGINES:
-        raise HTTPException(status_code=400, detail=f"engine은 {', '.join(AI_ERASE_ENGINES)} 중 하나여야 합니다")
-    if engine == "openai":
-        return IMAGE_MODEL
-    if engine == "vertex":
-        return VERTEX_IMAGE_MODEL
-    if engine == "codex":
-        return CODEX_IMAGE_MODEL
-    return VERTEX_IMAGE_MODEL if req.mode == "redraw" else CODEX_IMAGE_MODEL
+    job = "redraw" if req.mode == "redraw" else "erase"
+    route = ai_erase_route(req)
+    if route and route not in JOBS[job]["routes"]:
+        raise HTTPException(status_code=400, detail=f"engine은 {', '.join(JOBS[job]['routes'])} 중 하나여야 합니다")
+    return model_for(job, route)
 
 
 def ai_erase_fallback_model(req: AiEraseRequest) -> str:
@@ -4049,6 +4077,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     if req.mode == "redraw" and req.region_id is None and not req.rects:
         raise HTTPException(status_code=400, detail="효과음 다시 그리기는 쪽 위에 사각형을 그려 위치를 지정해야 합니다")
     model = ai_erase_model(req)
+    chosen_route = ai_erase_route(req)
     # Gemini 1K가 반투명 말풍선을 주변 색에 더 잘 맞춘다. 다시 그리기는 글자 획이 살도록 2K로 보낸다.
     quality = req.quality or (("medium" if req.mode == "redraw" else "low") if uses_gemini_image(model) else "medium")
     if quality not in {"low", "medium", "high"}:
@@ -4091,7 +4120,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
             try:
                 return _erase(image, work_dir, **kwargs)
             except AiEraseError as exc:
-                if req.engine or kwargs.get("model") != model:
+                if chosen_route or kwargs.get("model") != model:
                     raise
                 fallback_model = ai_erase_fallback_model(req)
                 job["fallback"] = {"from": kwargs["model"], "to": fallback_model, "reason": str(exc)[:300]}

@@ -54,13 +54,25 @@ def build_router(app_module) -> APIRouter:
         """Step 4에서 선택 가능한 OCR/번역 모델 목록."""
         from pipeline.gemini_image import GEMINI_IMAGE_MODEL, TRANSLATE_IMAGE_MODEL
         from pipeline.gemini_ocr_translate_v5 import MODEL_NAME, SUPPORTED_OCR_MODELS
+        from pipeline.image_routes import catalog
 
-        # AI 글자 지우기는 OCR·번역 모델의 제공자를 따라간다(openai/gemini). 통번역 재생성 기본값은 translate다.
+        # 이미지 작업의 경로는 image_routes 목록에서 프로젝트마다 고른다(OCR·번역 경로와 별개).
         # 경로별 키가 .env에 있는지만 알려 준다(값은 보내지 않는다). 서버 재시작 때 읽은 값 기준이다.
         key_ready = {name: bool(os.getenv(env)) for name, env in
                      (("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"), ("vertex", "VERTEX_API_KEY"))}
         return {"default": MODEL_NAME, "models": SUPPORTED_OCR_MODELS, "key_ready": key_ready,
-                "image_models": {"openai": app_module.IMAGE_MODEL, "gemini": GEMINI_IMAGE_MODEL, "translate": TRANSLATE_IMAGE_MODEL}}
+                "image_models": {"openai": app_module.IMAGE_MODEL, "gemini": GEMINI_IMAGE_MODEL, "translate": TRANSLATE_IMAGE_MODEL},
+                "image_routes": catalog()}
+
+    @router.post("/api/image-routes/check")
+    def check_image_route(req: app_module.ImageRouteCheckRequest) -> dict[str, Any]:
+        """이미지 경로 하나가 실제로 응답하는지 확인한다(이미지는 만들지 않는다)."""
+        from pipeline.image_routes import ImageRouteError, check_route
+
+        try:
+            return check_route(req.route)
+        except ImageRouteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.get("/api/fonts")
     def list_fonts(font_set: str | None = None) -> dict[str, Any]:

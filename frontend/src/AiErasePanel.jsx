@@ -2,27 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
 import SfxReferencePanel from "./SfxReferencePanel.jsx";
 import AreaPicker from "./AreaPicker.jsx";
+import { routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
 // 영역(R)을 선택해 두었으면 그 영역 둘레만 보내 그 영역만 지우고(영역 모드), 아니면 페이지 전체를 보낸다.
 // 결과는 끝나는 즉시 서버가 배경 복원 패치로 적용한다(영역·OCR은 그대로). 되돌리기로 기본 지우기 결과로 돌아간다.
 const AI_ERASE_ENGINE = "ai-erase";
-
-// 이미지 모델 이름으로 어느 회사 API로 나가는지 알려 준다. 번역 경로(예: Vertex)와 달라질 수 있어 화면에 밝혀 둔다.
-function providerOf(imageModel) {
-  const name = String(imageModel || "");
-  if (name.startsWith("codex:")) return "Codex(ChatGPT 요금제)";
-  if (name.startsWith("vertex:")) return "Google Vertex";
-  return name.startsWith("gemini") ? "Google Gemini" : "OpenAI";
-}
-
-// 확인 창에서 고르는 이미지 경로. 빈 값은 기본(지우기=세션 모델, 다시 그리기=Vertex NB3)이다.
-const ENGINE_OPTIONS = [
-  ["", "기본 (지우기=Codex, 다시 그리기=Vertex NB3)"],
-  ["openai", "OpenAI API"],
-  ["vertex", "Vertex Nano Banana 3"],
-  ["codex", "Codex (ChatGPT 요금제)"],
-];
 
 // 적용된 AI 지움 패치만 고르고 어느 쪽 것인지 표시해 둔다(쪽을 옮길 때 이전 쪽 목록을 바로 버리는 데 쓴다).
 function tagPatches(patches, pageKey) {
@@ -55,7 +40,7 @@ function fmtUsage(meta) {
   return [sec != null ? `${Number(sec).toFixed(0)}초` : null, cost != null ? `약 $${Number(cost).toFixed(3)}` : null].filter(Boolean).join(" · ");
 }
 
-export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageModel, confirmOpen, confirmMode = "erase", onConfirmClose, onRequestConfirm }) {
+export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageCatalog, imageRoutes, confirmOpen, confirmMode = "erase", onConfirmClose, onRequestConfirm }) {
   const [job, setJob] = useState(null);
   const [applied, setApplied] = useState([]);
   const [error, setError] = useState("");
@@ -78,9 +63,8 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const [areas, setAreas] = useState([]);
   const [origText, setOrigText] = useState("");
   const [locating, setLocating] = useState(false);
-  // 이미지 경로. 브라우저에 기억해 두어 다음 창에서도 같은 경로를 고른 채 연다.
-  const [engine, setEngineState] = useState(() => { try { return window.localStorage.getItem("ai-erase-engine") || ""; } catch { return ""; } });
-  const setEngine = (value) => { setEngineState(value); try { window.localStorage.setItem("ai-erase-engine", value); } catch { /* 이번 화면에서만 유지 */ } };
+  // 이번 한 번만 다른 경로로 보낼 때 고른다. 빈 값은 프로젝트 설정이고, 창을 열 때마다 되돌아간다.
+  const [engine, setEngine] = useState("");
   useEffect(() => { setExtraIds([]); setMode("erase"); setRedrawText(""); setRedrawLayout(""); setSuggest(null); setAreas([]); setOrigText(""); }, [region?.id, page?.id]);
   // 확인 창은 연 곳에 맞는 작업으로 시작한다(지우기 줄의 AI=지우기, 효과음 줄·AI 도구=다시 그리기). 창 안에서 바꿀 수 있다.
   // 영역을 골라 둔 채 다시 그리기로 열면 그 영역 사각형을 첫 지정으로 넣어 둔다(지우고 다시 그릴 수 있다).
@@ -88,9 +72,14 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     if (!confirmOpen) return;
     const next = confirmMode === "redraw" ? "redraw" : "erase";
     setMode(next);
+    setEngine("");
     if (next === "redraw" && region?.rect) setAreas((current) => (current.length ? current : [{ rect: region.rect.map(Math.round) }]));
   }, [confirmOpen, confirmMode]);
   const redrawing = mode === "redraw";
+  const imageJob = redrawing ? "redraw" : "erase";
+  const pickedRoutes = engine ? { [imageJob]: engine } : imageRoutes;
+  const pickedRoute = routeInfo(imageCatalog, pickedRoutes, imageJob);
+  const pickedModel = pickedRoute?.model || "";
   const areaKey = areas.map((a) => a.rect.join(",")).join("|");
   const pageKey = page ? `${sessionId}:${page.id}` : "";
 
@@ -241,7 +230,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       .then((result) => { if (!cancelled) setEstimate(result); })
       .catch(() => { if (!cancelled) setEstimate({ failed: true }); });
     return () => { cancelled = true; };
-  }, [confirmOpen, sessionId, page?.id, region?.id, extraKey, ocrModel, redrawing, engine, areaKey, origText]);
+  }, [confirmOpen, sessionId, page?.id, region?.id, extraKey, ocrModel, redrawing, engine, imageRoutes, areaKey, origText]);
 
   function costText() {
     const fallback = region ? "한 영역에 약 2센트" : "한 장에 약 3~5센트";
@@ -404,19 +393,21 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
               </div>
             ) : null}
             <p>{redrawing
-              ? "지정한 사각형 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 기본 경로는 한국어 글자가 가장 정확했던 Vertex Nano Banana 3이고, 실패하면 Codex로 다시 보냅니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
+              ? "지정한 사각형 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
               : region
               ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 고르지 않은 영역은 바꾸지 않습니다."
               : "마스크 결과가 아쉬운 페이지에만 쓰세요. 원본 페이지를 이미지 모델로 보내 글자를 지운 배경을 받습니다. 영역과 OCR은 그대로이고, 번역은 글자 입히기에서 얹습니다."}</p>
             <dl className="ai-erase-facts">
               <div><dt>경로</dt><dd>
                 <select value={engine} onChange={(event) => setEngine(event.target.value)} aria-label="이미지 경로">
-                  {ENGINE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  <option value="">프로젝트 설정 · {routeInfo(imageCatalog, imageRoutes, imageJob)?.label || "기본"}</option>
+                  {routeOptions(imageCatalog, imageJob).map((item) => <option key={item.id} value={item.id}>이번만 · {item.label}</option>)}
                 </select>
-                <small> {providerOf(estimate?.model || imageModel)} · {estimate?.model || imageModel || "-"}</small>
+                {pickedRoute ? <small> {pickedRoute.billing}</small> : null}
+                {routeWarning(imageCatalog, pickedRoutes, imageJob) ? <small className="image-route-warn"> {routeWarning(imageCatalog, pickedRoutes, imageJob)}</small> : null}
               </dd></div>
-              <div><dt>시간</dt><dd>{engine === "codex" || (!engine && !redrawing) ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
-              <div><dt>비용</dt><dd>{costText()} <small>외부 API 요금이 발생합니다</small></dd></div>
+              <div><dt>시간</dt><dd>{pickedModel.startsWith("codex:") ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
+              <div><dt>비용</dt><dd>{costText()} {estimate?.plan_usage ? null : <small>외부 API 요금이 발생합니다</small>}</dd></div>
             </dl>
             {region && nearbyRegions.length && !redrawing ? (
               <fieldset className="ai-erase-extra">

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import ServerStatus from "./ServerStatus.jsx";
 import ServerFolderPicker from "./ServerFolderPicker.jsx";
+import ImageRouteSettings from "./ImageRouteSettings.jsx";
+import { IMAGE_JOBS, routeInfo } from "./imageRoutes.js";
 import { FONT_SCALE_PRESETS, FONT_SET_PRESETS, DEFAULT_FONT_SET } from "./lib.js";
 
 function FolderIcon() {
@@ -32,6 +34,7 @@ export default function StartScreen({
   renameRecentSession, deleteRecentSession, status, setStatus, homeNotice = "", onDismissHomeNotice, ocrModelLabel,
   earlyProgress = null, prefetchEnabled = true,
   ocrModels = [], ocrModel = "", ocrDefaultModel = "", ocrKeyReady = {}, onOcrModelChange,
+  imageCatalog = null, imageRoutes = {}, onImageRouteChange,
   fontScalePreset = "commercial", onFontScalePresetChange, fontScaleBusy = false,
   fontSet = DEFAULT_FONT_SET, fontSets = FONT_SET_PRESETS, onFontSetChange,
   themeMode = "light", onCycleTheme,
@@ -201,7 +204,7 @@ export default function StartScreen({
                           <span className="recent-project-reviewed">수동 검토 <strong>{recent.manual_reviewed_count ?? 0} / {recent.image_count}장</strong></span>
                           <span className="recent-project-analysis">분석 {recent.analysis_count ?? 0} / {recent.image_count}장</span>
                           {recent.last_page_number ? <span className="recent-project-last-page" title={`어느 기기에서든 마지막으로 본 쪽${recent.last_page_at ? ` (${recent.last_page_at.replace("T", " ")})` : ""}. 열면 이 쪽에서 이어 갑니다.`}>마지막 작업 <strong>{recent.last_page_number}쪽</strong></span> : null}
-                          <span className="recent-project-route" title="이 프로젝트의 OCR·번역 모델(LLM 경로). 이미지 작업도 이 제공자를 따라갑니다.">
+                          <span className="recent-project-route" title="이 프로젝트의 OCR·번역 모델(LLM 경로). 이미지 작업의 경로는 작업 옵션에서 따로 고릅니다.">
                             번역 경로 <strong>{ocrModelLabel ? ocrModelLabel(recent.ocr_model) : (recent.ocr_model || "기본")}</strong>
                           </span>
                         </div>
@@ -243,6 +246,7 @@ export default function StartScreen({
                 </div>
                 <div className="config-summary-chips">
                   <span><em>AI</em> {currentRouteName} · {currentModelShort}</span>
+                  {imageCatalog ? IMAGE_JOBS.slice(0, 2).map((job) => <span key={job}><em>{job === "translate" ? "통번역" : "지우개"}</em> {routeInfo(imageCatalog, imageRoutes, job)?.label}</span>) : null}
                   <span><em>폰트</em> {currentFontSetLabel}</span>
                   <span><em>글자</em> {currentFontScaleLabel}</span>
                   <span><em>분석</em> {analysisPolicy === "refresh" ? "처음부터 다시" : "기존 결과 활용"}</span>
@@ -268,9 +272,14 @@ export default function StartScreen({
                     {ocrModels.filter((model) => model.provider === provider).map((model) =>
                       <option key={model.id} value={model.id}>{model.label || model.id}</option>)}
                   </select>
-                  <p className="home-hint">프로젝트에 저장되며 편집기에서도 바꿀 수 있습니다. 새 프로젝트는 마지막으로 고른 경로로 시작합니다.{provider === "vertex" && " 글자 지우기·통번역 이미지 작업은 Vertex를 쓰지 않고 OpenAI 이미지 모델을 씁니다."}</p>
+                  <p className="home-hint">프로젝트에 저장되며 편집기에서도 바꿀 수 있습니다. 새 프로젝트는 마지막으로 고른 경로로 시작합니다. 이미지 작업의 경로는 아래에서 따로 고릅니다.</p>
                 </fieldset>;
               })()}
+              {imageCatalog ? <fieldset className="analysis-policy" disabled={busy}>
+                <legend>이미지 AI 경로 <span className="home-optional">통번역·지우개</span></legend>
+                <ImageRouteSettings catalog={imageCatalog} routes={imageRoutes} onChange={onImageRouteChange} disabled={busy} />
+                <p className="home-hint">프로젝트에 저장되며 편집기의 번역·작업 드로어에서도 바꿀 수 있습니다.</p>
+              </fieldset> : null}
               <fieldset className="analysis-policy font-set-policy" disabled={busy || fontScaleBusy}>
                 <legend>폰트 세트 <span className="home-optional">글자 입히기</span></legend>
                 <select aria-label="폰트 세트" value={fontSet} onChange={(event) => onFontSetChange?.(event.target.value)}

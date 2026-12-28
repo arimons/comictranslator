@@ -68,7 +68,8 @@ def test_image_model_is_shared_by_redraw_erase_and_export_defaults():
     assert IMAGE_MODEL == 'gpt-image-2.5-sunburst'
     assert inspect.signature(redraw_image_with_openai).parameters['model_name'].default == IMAGE_MODEL
     assert ai_text_erase.ERASE_MODEL == IMAGE_MODEL
-    assert app.GenerateMissingFinalRequest(session_id='s').model == IMAGE_MODEL
+    # 통번역은 프로젝트 설정의 경로를 따른다. 비워 보내면 서버가 정한다(tests/test_image_routes.py).
+    assert app.GenerateMissingFinalRequest(session_id='s').model == ""
 
 
 @pytest.mark.parametrize('image_model', ['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare'])

@@ -161,6 +161,23 @@ def build_router(app_module) -> APIRouter:
         app_module.save_session(data)
         return {"session": data}
 
+    @router.post("/api/session/image-routes")
+    def update_session_image_routes(req: app_module.SessionImageRoutesRequest) -> dict[str, Any]:
+        from pipeline.image_routes import ImageRouteError, update_routes
+
+        with app_module._IMAGE_ROUTES_LOCK:
+            data = app_module.load_session(req.session_id)
+            try:
+                routes = update_routes(data.get("image_routes"), req.routes)
+            except ImageRouteError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if routes:
+                data["image_routes"] = routes
+            else:
+                data.pop("image_routes", None)
+            app_module.save_session(data)
+        return {"image_routes": routes}
+
     @router.post("/api/session/delete")
     def delete_session_endpoint(req: app_module.SessionDeleteRequest) -> dict[str, Any]:
         app_module.delete_session(req.session_id)

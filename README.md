@@ -42,7 +42,7 @@
 이 프로젝트는 외부 서비스 두 가지를 직접 연결해야 동작합니다. 키는 각자 발급받아야 하고, 사용량에 따라 비용이 발생할 수 있습니다.
 
 1. **Google Cloud Vision API 키**: 글자 상자의 위치를 얻는 데 씁니다. Google Cloud Platform에서 프로젝트를 만들고 Cloud Vision API를 켠 뒤 API 키를 발급받습니다.
-2. **LLM API 키**: 인식과 번역에 씁니다. 기본은 OpenAI이고, Gemini 모델을 고를 수도 있습니다. 사용할 서비스의 키를 발급받아 넣습니다. 이미지 편집 모델로 글자를 지우는 기능과 표지 재생성은 인식·번역에서 고른 제공자를 따라갑니다(OpenAI는 gpt-image, Gemini는 Nano Banana). 따라서 Gemini만 골랐다면 Gemini 키 하나로 모두 쓸 수 있습니다.
+2. **LLM API 키**: 인식과 번역에 씁니다. 기본은 OpenAI이고, Gemini 모델을 고를 수도 있습니다. 사용할 서비스의 키를 발급받아 넣습니다. 페이지를 통째로 다시 그리는 AI 통번역과 AI 지우개는 인식·번역과 별도로 경로를 고릅니다. 아래 [이미지 AI 경로 고르기](#이미지-ai-경로-고르기)를 참고하세요.
 
 그 밖에 Python 3.11이 필요합니다. 인식 단계 외의 글자 제거(LaMa)는 로컬에서 실행되며, 모델 파일(약 196MB)은 처음 사용할 때 내려받습니다.
 
@@ -58,9 +58,9 @@ python3.11 -m venv .venv
 ```dotenv
 CLOUD_VISION_API_KEY=your_cloud_vision_api_key
 OPENAI_API_KEY=your_openai_api_key
-# 선택: Gemini 모델로 인식·번역할 때만 필요합니다
+# 선택: Gemini API(Google AI Studio) 경로를 쓸 때만 필요합니다
 # GEMINI_API_KEY=your_gemini_api_key
-# 선택: Vertex 경로(Cloud 청구)로 인식·번역할 때만 필요합니다
+# 선택: Vertex(Google Cloud 청구) 경로를 쓸 때 필요합니다. AI 통번역의 기본 경로입니다
 # VERTEX_API_KEY=your_vertex_api_key
 # 선택: 작업 데이터 위치. 기본값은 ~/ComicTranslator
 # COMIC_TRANSLATOR_HOME=/path/to/ComicTranslator
@@ -72,6 +72,28 @@ OPENAI_API_KEY=your_openai_api_key
 ```
 
 빌드된 화면(`web/`)이 저장소에 들어 있어서 편집기만 쓸 때는 Node.js가 필요 없습니다. 글자는 `Fonts/` 폴더의 글꼴로 입힙니다.
+
+### 이미지 AI 경로 고르기
+
+AI 통번역, AI 지우개, 효과음 다시 그리기는 프로젝트마다 경로를 따로 고를 수 있습니다. 홈 화면의 작업 옵션이나 편집기의 번역·작업 드로어에서 바꾸고, **연결 확인**으로 키나 로그인이 통하는지 볼 수 있습니다.
+
+| 경로 | 비용이 나가는 곳 | 통번역 | AI 지우개 |
+|---|---|---|---|
+| Nano Banana 3 · Vertex | Google Cloud (체험판 크레딧 사용 가능) | **기본값, 추천** | 선택 |
+| Nano Banana 3 · Gemini API | Google AI Studio (Vertex 크레딧과 별개) | 추천 | 선택 |
+| GPT Image 2.5 Sunburst | OpenAI API | 선택 (한글이 깨질 수 있음) | 선택 |
+| Codex | ChatGPT 요금제 사용량 | 지원 안 함 | **기본값** |
+
+통번역은 한글이 정확한 Nano Banana 3를 권장합니다. 같은 6쪽을 비교했을 때 Sunburst는 62문장 중 11문장 이상에서 한글이 틀렸고, Nano Banana 3는 틀린 문장이 없었습니다. 표본이 작으므로 어느 쪽을 쓰든 결과의 글자는 확인하세요.
+
+이미 ChatGPT 요금제를 쓰고 있다면 AI 지우개를 API 비용 없이 쓸 수 있습니다. 앱 서버가 도는 컴퓨터에 [Codex CLI](https://developers.openai.com/codex/cli)를 설치하고 한 번 로그인하면 됩니다.
+
+```sh
+codex login
+codex login status   # "Logged in using ChatGPT"가 나오면 준비된 상태입니다
+```
+
+기본값으로 두면 Codex가 실패했을 때 API로 다시 보내므로 비용이 생길 수 있습니다. 이를 원하지 않으면 AI 지우개 경로에서 Codex를 직접 고르세요. 직접 고른 경로는 실패해도 다른 경로로 넘어가지 않습니다.
 
 ### 명령줄로 처리하기
 

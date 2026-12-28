@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import useDialogFocus from "./hooks/useDialogFocus.js";
+import ImageRouteSettings from "./ImageRouteSettings.jsx";
 
 const ROUTE_NAMES = { openai: "OpenAI", gemini: "Gemini API", vertex: "Vertex" };
 
@@ -16,6 +17,9 @@ export default function OcrJobsDrawer({
   effectiveOcrModel,
   ocrKeyReady,
   onUpdateOcrModel,
+  imageCatalog,
+  imageRoutes,
+  onChangeImageRoute,
   extraPrompt,
   onUpdateExtraPrompt,
   analyzeWorkers,
@@ -192,6 +196,13 @@ export default function OcrJobsDrawer({
             </label>
           </div>
         </details>
+
+        {imageCatalog ? (
+          <details className="jobs-drawer-prompt">
+            <summary>이미지 AI 경로 · 통번역 · 지우개</summary>
+            <ImageRouteSettings catalog={imageCatalog} routes={imageRoutes} onChange={onChangeImageRoute} />
+          </details>
+        ) : null}
 
         {wide ? (
           <div className="jobs-drawer-board">

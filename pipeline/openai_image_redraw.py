@@ -108,19 +108,21 @@ Global user guide:
 def _layout_notes_with_gemini(
     image_path: Path, prompt: str, model_name: str, log_callback: LogCallback | None = None
 ) -> str:
-    api_key = os.getenv("GEMINI_API_KEY")
+    vertex = gemini_image.is_vertex_image_model(model_name)
+    key_env = "VERTEX_API_KEY" if vertex else "GEMINI_API_KEY"
+    api_key = os.getenv(key_env)
     if not api_key:
-        _emit("❌ GEMINI_API_KEY 환경변수가 필요합니다", log_callback)
+        _emit(f"❌ {key_env} 환경변수가 필요합니다", log_callback)
         return ""
     from google import genai
     from google.genai import types
 
     _emit(f"🧭 번역/레이아웃 가이드 추출: {model_name}", log_callback)
     mime_type = mimetypes.guess_type(image_path.name)[0] or "image/jpeg"
-    client = genai.Client(api_key=api_key)  # 임시 객체로 두면 호출 중 수거되어 연결이 닫힌다
+    client = genai.Client(vertexai=vertex, api_key=api_key)  # 임시 객체로 두면 호출 중 수거되어 연결이 닫힌다
     try:
         response = client.models.generate_content(
-            model=model_name,
+            model=model_name.removeprefix(gemini_image.VERTEX_PREFIX),
             contents=[prompt, types.Part.from_bytes(data=image_path.read_bytes(), mime_type=mime_type)],
             config=types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level="low")),
         )
@@ -139,10 +141,10 @@ def build_translation_layout_notes(
     prompt_guide: str = "",
     log_callback: LogCallback | None = None,
 ) -> str:
-    """비전 텍스트 모델로 이미지 생성용 번역/레이아웃 지시문을 만든다. gemini-* 모델이면 Gemini로 보낸다."""
+    """비전 텍스트 모델로 이미지 생성용 번역/레이아웃 지시문을 만든다. gemini-*는 Gemini API, vertex:gemini-*는 Vertex로 보낸다."""
     image_path = Path(image_path)
     prompt = _layout_notes_prompt(prompt_guide)
-    if gemini_image.is_gemini_model(model_name):
+    if gemini_image.uses_gemini_image(model_name):
         return _layout_notes_with_gemini(image_path, prompt, model_name, log_callback)
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:

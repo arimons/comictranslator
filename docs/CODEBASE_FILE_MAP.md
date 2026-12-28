@@ -148,7 +148,8 @@ NEW_COMIC_TRANSLATOR/
     ├── sfx_suggest.py          # 효과음 다시 그리기의 한국어 의성어 후보: 일본어 효과음 대응표(PRESETS) + 효과음·장면 크롭을 본 모델 제안(배치 지시 포함)
     ├── codex_image.py          # Codex CLI(ChatGPT 요금제)의 내장 이미지 생성으로 크롭 편집. `codex exec` 하위 프로세스, 비율 확인 뒤 원래 크기로
     ├── sfx_locator.py          # 효과음 찾기: CV가 못 잡는 효과음의 위치(읽기·대략 박스)를 비전 모델에게 묻는 후보 계산
-    ├── gemini_image.py         # Gemini 이미지 모델(Nano Banana 2.1) 편집. 비율 프리셋 덧대기·축소·잘라내기
+    ├── image_routes.py         # 프로젝트 설정의 이미지 AI 경로(통번역·지우개·다시 그리기별 Vertex/Gemini API/OpenAI/Codex) 목록·저장 규칙·연결 확인
+    ├── gemini_image.py         # Gemini 이미지 모델(Nano Banana 3) 편집. 비율 프리셋 덧대기·축소·잘라내기
     ├── openai_image_redraw.py  # 렌더 생략 페이지 이미지 재생성 (app export, OpenAI·Gemini 분기)
     ├── vis/                    # pipeline 진단 시각화 도구
     ├── experimental/           # pipeline 승격 후보 실험 모듈 (`inpaint_candidate.py`, `clone_stamp.py`)
@@ -595,7 +596,7 @@ LaMa·Telea 지우기 결과가 아쉬운 페이지를 이미지 편집 모델(`
 - 모델은 16의 배수 크기만 받는다. 비율을 바꿔 늘이면 그림이 틀어지므로 원본 오른쪽·아래를 가장자리 픽셀로 덧대 보내고, 받은 뒤 잘라 원본 크기로 되돌린다(`padded_size`). 응답 크기가 요청과 다르면 쓰지 않는다. 최소 픽셀 수(655,360) 미만 페이지는 보내기 전에 거절한다.
 - 결과는 배경 복원 작업과 같은 형식(`crop_after.png`, 전부 255인 `crop_mask.png`, `context_rect`=페이지 전체)으로 남겨 기존 확정 흐름이 페이지 전체 패치로 저장한다. Step 3를 다시 돌려도 패치는 유지되고, 영역·OCR 시트는 원본에서 만든 기존 것을 쓴다.
 - 실측(2026-10-20·21, medium): 1350×1920 약 24초·2.7센트, 960×1080 약 20〜23초·2.1센트. 메타에 토큰 수와 추정 비용(입력 $8, 출력 $30 / 100만 토큰)을 남긴다.
-- `model`이 `gemini-*`이면 `gemini_image.edit_image()`로 보낸다. 앱은 세션의 OCR·번역 모델 제공자를 따라 모델을 고른다(`gemini_image.image_model_for`).
+- `model`이 `gemini-*`이면 `gemini_image.edit_image()`로 보낸다. 앱은 이번 요청의 `engine`, 프로젝트 설정(`image_routes`), 기본 경로 순으로 모델을 고른다(`image_routes.model_for`). 기본 경로일 때만 실패 뒤 대체 경로로 넘어가고, 지우기의 대체 모델은 `gemini_image.image_model_for`가 정한다.
 
 ### `pipeline/sfx_locator.py`
 

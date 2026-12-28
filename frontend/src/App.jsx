@@ -16,6 +16,7 @@ import OcrBatchPrompt, { LastPagePrompt } from "./OcrBatchPrompt.jsx";
 import ImageGenProgress from "./ImageGenProgress.jsx";
 import useImageGenQueue from "./hooks/useImageGenQueue.js";
 import ImageGenerationPanel from "./ImageGenerationPanel.jsx";
+import { effectiveRoute, routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 import AiErasePanel from "./AiErasePanel.jsx";
 import ServerStatus from "./ServerStatus.jsx";
 import PagePreparation from "./PagePreparation.jsx";
@@ -402,7 +403,10 @@ export default function App() {
   const [ocrModels, setOcrModels] = useState([]);
   const [ocrDefaultModel, setOcrDefaultModel] = useState("");
   const [ocrKeyReady, setOcrKeyReady] = useState({});
-  const [imageModels, setImageModels] = useState({ openai: "gpt-image-2.5-sunburst" });
+  // 이미지 AI 경로: 서버가 주는 목록과 이 프로젝트에서 고른 값({작업: 경로}, 빈 작업은 기본값)
+  const [imageCatalog, setImageCatalog] = useState(null);
+  const [imageRoutes, setImageRoutes] = useState({});
+  const pendingImageRoutesRef = useRef(null);
   const [ocrModel, setOcrModel] = useState("");
   const ocrModelMigratedRef = useRef(new Set());
   const [fonts, setFonts] = useState([]);
@@ -548,16 +552,15 @@ export default function App() {
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const effectiveOcrModel = ocrModels.some((model) => model.id === ocrModel) ? ocrModel : ocrDefaultModel;
-  // 이미지 작업(글자 지우기·통번역 재생성)은 OCR·번역 모델의 제공자를 따라간다
   const ocrProvider = ocrModels.find((model) => model.id === effectiveOcrModel)?.provider || "openai";
   // 내보내기 탭(이미지 생성) 설정·선택·로그. 제공자 맞춤 effect가 함께 들어 있다.
   const {
-    exportLog, setExportLog, exportImageModel, setExportImageModel, exportTextModel, setExportTextModel,
+    exportLog, setExportLog, exportImageModel, exportTextModel, setExportTextModel,
     exportImageQuality, setExportImageQuality, exportImageSize, setExportImageSize,
     exportOutputFormat, setExportOutputFormat, exportOutputCompression, setExportOutputCompression,
     exportPromptGuide, setExportPromptGuide, exportAnalyzeFirst, setExportAnalyzeFirst,
     exportGenerateIds, setExportGenerateIds, exportFocusedId, setExportFocusedId, toggleExportGenerateId,
-  } = useExportSettings({ ocrProvider, effectiveOcrModel, imageModels });
+  } = useExportSettings({ ocrProvider, effectiveOcrModel, imageCatalog, imageRoutes });
   const guidanceEditorUrl = selected?.input_url || null;
   const generatedCandidates = generationStatus?.session_id === sessionId && generationStatus?.image_id === selected?.id ? generationStatus.results || [] : [];
   // 외부(Codex)에서 등록한 통번역은 서버가 바로 최종 출력으로 적용한다. 보고 있던 페이지면 새 최종 출력을 불러와 보여 준다.
@@ -797,6 +800,7 @@ export default function App() {
       setImages([]);
       setSelectedId("");
       selectedIdRef.current = "";
+      setImageRoutes(pendingImageRoutesRef.current || {});
     }
     sessionIdRef.current = sid;
     setSessionId(sid);
@@ -896,6 +900,22 @@ export default function App() {
     if (sid) api("/api/session/ocr-model", { method: "POST", body: JSON.stringify({ session_id: sid, ocr_model: value === ocrDefaultModel ? "" : value }) })
       .catch((err) => setStatus(`OCR·번역 모델 저장 실패: ${String(err.message || err)}`));
     writeLastOcrModel(value);
+  }
+
+  // 통번역·AI 지우개·효과음 다시 그리기의 이미지 경로. 이미 만든 결과는 그대로 두고 다음 작업부터 적용된다.
+  async function changeImageRoute(job, route) {
+    const previous = imageRoutes;
+    const next = { ...previous, [job]: route };
+    setImageRoutes((current) => ({ ...current, [job]: route }));
+    const sid = sessionIdRef.current;
+    if (!sid) { pendingImageRoutesRef.current = { ...pendingImageRoutesRef.current, [job]: route }; return; }
+    try {
+      await api("/api/session/image-routes", { method: "POST", body: JSON.stringify({ session_id: sid, routes: { [job]: route } }) });
+      setStatus(`${imageCatalog?.jobs?.[job]?.label || job} 경로를 ${routeInfo(imageCatalog, next, job)?.label || "기본값"}(으)로 저장했습니다. 다음 작업부터 적용됩니다.`);
+    } catch (err) {
+      if (sessionIdRef.current === sid) setImageRoutes((current) => ({ ...current, [job]: previous[job] || "" }));
+      setStatus(`이미지 경로 저장 실패: ${String(err.message || err)}`);
+    }
   }
 
   // 서버 기본값과 같으면 null을 보내 백엔드 기본 동작(--model 생략)을 유지한다.
@@ -1511,6 +1531,16 @@ export default function App() {
       const nextSet = savedFontSet || data.font_set || DEFAULT_FONT_SET;
       setFontSet(nextSet);
     }
+    const savedImageRoutes = data.session?.image_routes;
+    const pendingImageRoutes = pendingImageRoutesRef.current;
+    pendingImageRoutesRef.current = null;
+    if (!savedImageRoutes && pendingImageRoutes) {
+      setImageRoutes(pendingImageRoutes);
+      api("/api/session/image-routes", { method: "POST", body: JSON.stringify({ session_id: sid, routes: pendingImageRoutes }) })
+        .catch((err) => setStatus(`이미지 경로 저장 실패: ${String(err.message || err)}`));
+    } else {
+      setImageRoutes(savedImageRoutes || {});
+    }
     // OCR·번역 모델(LLM 경로)은 프로젝트에 저장한다. 예전에 이 브라우저에만 저장한 값은 한 번 서버로 옮긴다.
     const serverOcrModel = data.session?.ocr_model || "";
     if (serverOcrModel) {
@@ -1703,7 +1733,7 @@ export default function App() {
       setOcrModels(Array.isArray(data.models) ? data.models : []);
       setOcrDefaultModel(data.default || "");
       setOcrKeyReady(data.key_ready || {});
-      if (data.image_models) setImageModels(data.image_models);
+      setImageCatalog(data.image_routes || null);
     }).catch(() => {});
   }, []);
 
@@ -3272,7 +3302,7 @@ export default function App() {
       return;
     }
     const request = {
-      model: exportImageModel || "gpt-image-2.5-sunburst",
+      model: exportImageModel,
       prompt_guide: exportPromptGuide,
       analyze_first: exportAnalyzeFirst,
       text_model: exportTextModel || "gpt-6.1-terra",
@@ -3310,11 +3340,10 @@ export default function App() {
   // 편집기에서 이 페이지 하나만 이미지 생성 모델로 통번역한다. 설정(모델·품질 등)은 내보내기 탭의 이미지 생성 설정을 따른다.
   async function translatePageWithImageModel(image = selected) {
     if (!image || image.processing_excluded) return;
-    const model = exportImageModel || "gpt-image-2.5-sunburst";
+    const routeLabel = routeInfo(imageCatalog, imageRoutes, "translate")?.label || "기본 이미지 모델";
+    const warning = routeWarning(imageCatalog, imageRoutes, "translate");
     const replace = Boolean(image.final_url);
-    // 이미지 모델은 OCR·번역 모델의 제공자를 따라간다(Gemini면 나노바나나). 어느 설정을 따랐는지 함께 보여 준다.
-    const basis = `OCR·번역 모델 ${effectiveOcrModel || "기본"}(${ROUTE_NAMES[ocrProvider] || "OpenAI"})을 따름`;
-    if (!await askConfirm({ title: "AI로 통번역", message: `${image.name}을(를) ${model}로 통번역합니다(${basis}).${replace ? " 지금 최종 출력을 새 생성 결과로 바꿉니다." : ""} 이미지 생성 비용이 발생합니다.${genQueue.summary.active ? " 지금 만드는 작업에 이어 대기열에 넣습니다." : " 만드는 동안 다른 페이지를 편집하거나 더 의뢰할 수 있습니다."}`, confirmLabel: "통번역 실행" })) return;
+    if (!await askConfirm({ title: "AI로 통번역", message: `${image.name}을(를) ${routeLabel} 경로로 통번역합니다(프로젝트 설정).${warning ? ` ${warning}` : ""}${replace ? " 지금 최종 출력을 새 생성 결과로 바꿉니다." : ""} 이미지 생성 비용이 발생합니다.${genQueue.summary.active ? " 지금 만드는 작업에 이어 대기열에 넣습니다." : " 만드는 동안 다른 페이지를 편집하거나 더 의뢰할 수 있습니다."}`, confirmLabel: "통번역 실행" })) return;
     setGuidanceMenu(null);
     generateMissingFinals({ imageIds: [image.id], force: true });
   }
@@ -3872,6 +3901,7 @@ export default function App() {
       renameRecentSession={renameRecentSession} deleteRecentSession={deleteRecentSession}
       ocrModels={ocrModels} ocrModel={effectiveOcrModel} ocrDefaultModel={ocrDefaultModel} ocrKeyReady={ocrKeyReady}
       onOcrModelChange={changeOcrRoute}
+      imageCatalog={imageCatalog} imageRoutes={imageRoutes} onImageRouteChange={changeImageRoute}
       fontScalePreset={fontScalePreset} onFontScalePresetChange={changeFontScalePreset} fontScaleBusy={fontScaleBusy}
       fontSet={fontSet} fontSets={fontSets} onFontSetChange={changeFontSet}
       themeMode={themeMode} onCycleTheme={cycleThemeMode}
@@ -3917,7 +3947,8 @@ export default function App() {
       onSfxFound={addSfxRegions}
       setStatus={setStatus}
       ocrModel={effectiveOcrModel}
-      imageModel={ocrProvider === "gemini" ? imageModels.gemini : imageModels.openai}
+      imageCatalog={imageCatalog}
+      imageRoutes={imageRoutes}
       confirmOpen={aiEraseConfirmOpen}
       confirmMode={aiEraseTarget === "region" ? aiEraseMode : "erase"}
       onConfirmClose={() => setAiEraseConfirmOpen(false)}
@@ -5094,12 +5125,15 @@ export default function App() {
               {selectedExportMissingIds.length ? `선택한 ${selectedExportMissingIds.length}장 AI로 생성` : "생성할 페이지를 고르세요"}{TOKEN_TAG}
             </button>
             <details className="export-advanced-details">
-              <summary>모델 · 품질 · 크기 고급 설정 <span>{exportImageModel || "기본"}</span></summary>
+              <summary>모델 · 품질 · 크기 고급 설정 <span>{routeInfo(imageCatalog, imageRoutes, "translate")?.label || "기본"}</span></summary>
               <div className="export-advanced-body">
                 <label className="field compact-field">
-                  <span>이미지 모델</span>
-                  <input value={exportImageModel} onChange={(event) => setExportImageModel(event.target.value)} />
+                  <span>이미지 경로 (프로젝트 설정)</span>
+                  <select value={effectiveRoute(imageCatalog, imageRoutes, "translate")} onChange={(event) => changeImageRoute("translate", event.target.value)}>
+                    {routeOptions(imageCatalog, "translate").map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </select>
                 </label>
+                {routeWarning(imageCatalog, imageRoutes, "translate") ? <p className="hint image-route-warn">{routeWarning(imageCatalog, imageRoutes, "translate")}</p> : null}
                 <div className="export-side-options">
                   <label className="field compact-field">
                     <span>품질</span>
@@ -5233,6 +5267,9 @@ export default function App() {
         effectiveOcrModel={effectiveOcrModel}
         ocrKeyReady={ocrKeyReady}
         onUpdateOcrModel={updateOcrModel}
+        imageCatalog={imageCatalog}
+        imageRoutes={imageRoutes}
+        onChangeImageRoute={changeImageRoute}
         extraPrompt={extraPrompt}
         onUpdateExtraPrompt={updateExtraPrompt}
         analyzeWorkers={analyzeWorkers}
