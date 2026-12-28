@@ -2802,13 +2802,24 @@ def reapply_guidance_if_present(session_id: str, record: dict[str, Any], log_cal
     return refreshed
 
 
+def wordless_page_has_output(record: dict[str, Any], integrated: Any) -> bool:
+    """대사가 없어 번역을 건너뛴 쪽이라도 그림 패치(효과음 등)가 있으면 완성본을 만든다.
+
+    패치를 모두 되돌린 뒤에도 이미 만든 완성본은 다시 그려야 되돌린 모습이 된다.
+    """
+    if not isinstance(integrated, dict) or integrated.get("reason") != "no_ocr_regions":
+        return False
+    return bool(_restore_state(record).get("patches")) or Path(record["final_jpg"]).exists()
+
+
 def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tracking_offset: int | None = None, log_callback=None) -> None:
     if record.get("processing_excluded"):
         return
     if not Path(record["integrated_json"]).exists():
         raise HTTPException(status_code=400, detail="아직 번역하지 않은 페이지라 글자 편집을 저장할 수 없습니다. 먼저 이 페이지를 번역하세요.")
-    skip_detail = integrated_skip_detail(load_json(record["integrated_json"], default={}))
-    if skip_detail:
+    integrated = load_json(record["integrated_json"], default={})
+    skip_detail = integrated_skip_detail(integrated)
+    if skip_detail and not wordless_page_has_output(record, integrated):
         raise HTTPException(status_code=400, detail=skip_detail)
     if not Path(record["masked_jpg"]).exists():
         raise HTTPException(status_code=400, detail="Masked image is missing. Apply analysis first.")
@@ -4549,7 +4560,11 @@ def rerender_final_after_restore(record: dict[str, Any]) -> str:
     recovery = load_json(record["export_recovery_json"], default={})
     if isinstance(recovery, dict) and recovery.get("status") == "generated":
         return "kept_ai_translation"
-    if not all(Path(record[key]).exists() for key in ("final_jpg", "integrated_json", "masked_jpg")):
+    if not all(Path(record[key]).exists() for key in ("integrated_json", "masked_jpg")):
+        return "no_final"
+    if not Path(record["final_jpg"]).exists() and not wordless_page_has_output(
+        record, load_json(record["integrated_json"], default={})
+    ):
         return "no_final"
     try:
         render_overlay_for_record(record, None)

@@ -4110,7 +4110,7 @@ button:disabled .paid-tag { opacity: .55; }
 .guidance-preview-card > :not(.scalable-preview) { flex: 0 0 auto; }
 .guidance-preview-card > .scalable-preview { flex: 1 1 0; min-height: 0; }
 .ai-translated-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; background: var(--tint-blue); border-bottom: 1px solid #bfdbfe; color: var(--ink-blue); font-size: 12px; }
-.overlay-source-card:has(> .ai-translated-strip) { grid-template-rows: 44px auto minmax(0, 1fr); }
+.overlay-source-card:has(> :is(.ai-translated-strip, .compare-variant-strip)) { grid-template-rows: 44px auto minmax(0, 1fr); }
 .ai-translated-strip button { min-height: 26px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
 
 /* 페이지 자르기·분할 모달 분할 모드 + 영역 분석 상단바 + 글자 입히기 9스타일 상시 노출 */
@@ -5764,8 +5764,8 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
   html.touch-ui .overlay-source-card .card-head button { min-height: 44px; }
   html.touch-ui .workspace-global-topbar .top-file-nav .nav-step-btn { width: 44px; min-width: 44px; }
   html.touch-ui .guidance-editor-card .card-head .icon-button { min-width: 44px; }
-  html.touch-ui :is(.guidance-editor-card, .overlay-stage-card):not(:has(> .ai-translated-strip)) { grid-template-rows: 54px minmax(0, 1fr); }
-  html.touch-ui .overlay-source-card:has(> .ai-translated-strip) { grid-template-rows: 54px auto minmax(0, 1fr); }
+  html.touch-ui :is(.guidance-editor-card, .overlay-stage-card):not(:has(> :is(.ai-translated-strip, .compare-variant-strip))) { grid-template-rows: 54px minmax(0, 1fr); }
+  html.touch-ui .overlay-source-card:has(> :is(.ai-translated-strip, .compare-variant-strip)) { grid-template-rows: 54px auto minmax(0, 1fr); }
   html.touch-ui :is(.guidance-editor-card, .overlay-stage-card) > .card-head { height: 54px; min-height: 54px; }
   /* 실행 취소·적용은 아래 막대에 있으므로 머리줄에서는 뺀다(작업 내역 버튼은 남긴다) */
   html.touch-ui .guidance-undo-group > .icon-button:nth-child(-n+2),

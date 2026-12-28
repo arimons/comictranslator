@@ -643,6 +643,29 @@ def test_ai_erase_accept_rerenders_final_but_keeps_ai_translation(tmp_path, monk
     assert app_module.rerender_final_after_restore(record) == "no_final" and len(calls) == 1
 
 
+def test_wordless_page_with_patch_gets_final(tmp_path, monkeypatch):
+    # 2026-12-28 키라라 1화 11쪽: 대사가 없는 쪽은 효과음을 그려 얹어도 완성본이 만들어지지 않았다.
+    import json as _json
+    from pathlib import Path
+
+    import app as app_module
+
+    record = {key: str(tmp_path / name) for key, name in {
+        "final_jpg": "final.jpg", "integrated_json": "integrated.json", "masked_jpg": "masked.jpg",
+        "export_recovery_json": "recovery.json", "restore_state_json": "restore.json",
+    }.items()}
+    Path(record["masked_jpg"]).write_text("x")
+    Path(record["integrated_json"]).write_text(_json.dumps({"skipped": True, "reason": "no_ocr_regions"}))
+    calls = []
+    monkeypatch.setattr(app_module, "render_overlay_for_record", lambda rec, font, *a, **k: calls.append(rec))
+    assert app_module.rerender_final_after_restore(record) == "no_final" and not calls
+    Path(record["restore_state_json"]).write_text(_json.dumps({"patches": [{"id": "p"}]}))
+    assert app_module.rerender_final_after_restore(record) == "rendered" and len(calls) == 1
+    # 다른 이유로 건너뛴 쪽은 그대로 막는다
+    Path(record["integrated_json"]).write_text(_json.dumps({"skipped": True, "reason": "missing_inputs"}))
+    assert not app_module.wordless_page_has_output(record, _json.loads(Path(record["integrated_json"]).read_text()))
+
+
 def test_ai_erase_is_applied_when_job_finishes_without_accept(tmp_path, monkeypatch):
     # 2026-12-05 사망플래그 2권 00082: 적용을 누르지 않고 글자 입히기로 넘어가 비용을 낸 결과가 버려졌다.
     _session_with_image(tmp_path, monkeypatch)

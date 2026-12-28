@@ -4839,6 +4839,10 @@ export default function App() {
                   <button type="button" onClick={revertAiTranslatedFinal} disabled={anyBusy || generationActionBusy} title="AI 결과는 보관하고, 최종 출력을 글자 입히기 결과로 다시 렌더합니다. 번역이 없는 페이지는 최종 출력을 비웁니다.">되돌리기(글자 입히기 결과로)</button>
                 </span>
               </div> : null}
+              {selected?.rebased_from_translation && !pageAiTranslated ? <div className="compare-variant-strip">
+                <span>통번역 이미지를 바탕으로 편집 중</span>
+                <span className="compare-variant-actions"><button type="button" onClick={undoTranslatedImageEdit} disabled={anyBusy || generationActionBusy}>통번역 결과로 되돌리기</button></span>
+              </div> : null}
               <div className="overlay-stage-body">
                   <OverlayCanvas
                     ref={overlayCanvasRef}
