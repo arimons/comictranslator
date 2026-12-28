@@ -53,7 +53,9 @@ class FontStyleAnalyzerTest(unittest.TestCase):
         self.assertEqual(_final_render_hint("efx", {}), "serif_emphasis")
 
     def test_memory_serif_maps_to_nanum_square_round_regular_font(self) -> None:
-        font_path = font_path_for_cluster({"render_hint_final": "memory_serif"}, Path("Fonts/Freesentation-5Medium.ttf"))
+        font_path = font_path_for_cluster(
+            {"render_hint_final": "memory_serif"}, Path("Fonts/Freesentation-5Medium.ttf"), font_set="editorial_light"
+        )
 
         self.assertEqual(font_path.resolve(), Path("Fonts/SqRoundCondR.ttf").resolve())
 

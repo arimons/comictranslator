@@ -2210,7 +2210,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const liveRect = selectedBoxRect(editorRegion, override);
         const box = focusEditorBox(liveRect ? toStageRect(liveRect) : floatingEditor.stage);
         const align = override.text_align || "center";
-        const style = override.font_style || inferredRegionFontStyle(image, editorRegion);
+        const style = override.font_style || inferredRegionFontStyle(image, editorRegion, fontSet);
         // 스타일(가로·세로, 글꼴, 크기 등)을 바꾼 뒤 그 렌더가 도착했을 때만 배치 기준을 새 렌더로 바꾼다.
         // 글만 고친 렌더는 받지 않는다. 직접 고친 글이 없으면 입력창 내용도 새 렌더의 줄로 맞춘다(세로 전환 등).
         if (editorPendingTextRef.current == null && !editorComposingRef.current) {

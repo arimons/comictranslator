@@ -12,12 +12,12 @@ export const DEFAULT_FONT_SCALE_PRESET = "commercial";
 
 // 프로젝트 폰트 세트 프리셋. 서버 pipeline/font_sets.py의 FONT_SETS와 같은 id를 쓴다.
 export const FONT_SET_PRESETS = [
-  { id: "editorial_light", label: "정발 얇은 톤 (기본)", note: "에스코어 3 Light → 4 Regular → 5 Medium · 공식 정발 만화 굵기" },
+  { id: "editorial_light", label: "정발 얇은 톤", note: "에스코어 3 Light → 4 Regular → 5 Medium · 공식 정발 만화 굵기" },
   { id: "editorial_regular", label: "진한 고딕 톤", note: "에스코어 4 Regular → 5 Medium → 6 Bold · 액션·굵은 대사 톤" },
   { id: "legacy_freesentation", label: "기존 Freesentation", note: "Freesentation 5 Medium → 7 Bold → Pretendard Black · 이전 기본 세트" },
-  { id: "editorial_kopub", label: "정발 KoPub 톤", note: "KoPub돋움 Medium → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤" },
+  { id: "editorial_kopub", label: "정발 KoPub 톤 (기본)", note: "KoPub돋움 Medium → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤" },
 ];
-export const DEFAULT_FONT_SET = "editorial_light";
+export const DEFAULT_FONT_SET = "editorial_kopub";
 
 export const TOOL_LABELS = [
   ["select", "선택"],
@@ -712,12 +712,14 @@ export function baseRegionText(image, region) {
   return (cluster?.text_translated || cluster?.text || cluster?.ocr_text || "").trim();
 }
 
-export function inferredRegionFontStyle(image, region) {
+// KoPub 세트는 자동 내레이션을 Round가 아니라 Serif로 그린다(서버 font_sets.py의 auto_styles와 같은 기준).
+export function inferredRegionFontStyle(image, region, fontSet = "") {
   const cluster = regionCluster(image, region);
   const hint = cluster?.render_hint_final || cluster?.render_hint || cluster?.render_hint_raw || "";
   if (hint === "sfx" || hint === "efx") return "serif_emphasis";
   if (hint === "semibold") return "bold";
   if (hint === "serif_bold") return "serif_bold";
+  if (hint === "memory_serif" && fontSet === "editorial_kopub") return "serif_bold";
   return FONT_STYLE_IDS.includes(hint) ? hint : "normal";
 }
 

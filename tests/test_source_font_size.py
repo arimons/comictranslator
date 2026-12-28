@@ -166,7 +166,7 @@ def test_font_set_api_and_fonts_metadata(tmp_path, monkeypatch):
     fonts_res = client.get("/api/fonts")
     assert fonts_res.status_code == 200
     payload = fonts_res.json()
-    assert payload["default_font_set"] == "editorial_light"
+    assert payload["default_font_set"] == "editorial_kopub"
     assert [item["id"] for item in payload["font_sets"]] == [
         "editorial_light",
         "editorial_regular",

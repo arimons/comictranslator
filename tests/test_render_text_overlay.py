@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pipeline.font_sets import DEFAULT_FONT_SET, font_path_for_set_style, true_bold_variant_for_path
 from pipeline.render_text_overlay import (
     FONT_PATH,
     Layout,
@@ -24,6 +25,7 @@ from pipeline.render_text_overlay import (
     expand_vertical_ellipsis_to_periods,
     explode_long_tokens,
     font_path_from_overlay_override,
+    font_path_for_cluster,
     font_path_for_style,
     load_font,
     is_vertical_decorative_line_text,
@@ -566,7 +568,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         if not expected.exists():
             self.skipTest(f"font not found: {expected}")
 
-        self.assertEqual(font_path_for_style("light", FONT_PATH).resolve(), expected.resolve())
+        self.assertEqual(font_path_for_style("light", FONT_PATH, font_set="editorial_light").resolve(), expected.resolve())
 
     def test_serif_bold_font_style_uses_bold_serif_font(self) -> None:
         expected = Path("Fonts/SourceHanSerifKCond-SemiBold.otf")
@@ -577,13 +579,11 @@ class RenderTextOverlayTest(unittest.TestCase):
         if not expected.exists():
             self.skipTest(f"font not found: {expected}")
 
-        self.assertEqual(font_path_for_style("serif_bold", FONT_PATH).resolve(), expected.resolve())
+        self.assertEqual(font_path_for_style("serif_bold", FONT_PATH, font_set="editorial_light").resolve(), expected.resolve())
 
     def test_non_etc_font_style_ignores_stale_custom_font_path(self) -> None:
         stale_font = Path("Fonts/RIDIBatang.otf")
-        bold_font = Path("Fonts/SCoreDreamCond-4Regular.otf")
-        if not bold_font.exists():
-            bold_font = Path("Fonts/Freesentation-7Bold.ttf")
+        bold_font = font_path_for_set_style(DEFAULT_FONT_SET, "bold")
         if not stale_font.exists() or not bold_font.exists():
             self.skipTest("font not found")
 
@@ -594,6 +594,16 @@ class RenderTextOverlayTest(unittest.TestCase):
         )
 
         self.assertEqual(resolved.resolve(), bold_font.resolve())
+
+    def test_kopub_set_draws_auto_narration_as_serif_but_keeps_round_button(self) -> None:
+        from pipeline.render_text_overlay import resolve_overlay_font
+
+        narration = {"render_hint_final": "memory_serif"}
+        serif = font_path_for_set_style("editorial_kopub", "serif_bold")
+        self.assertEqual(font_path_for_cluster(narration, FONT_PATH, font_set="editorial_kopub"), serif)
+        self.assertEqual(font_path_for_cluster(narration, FONT_PATH, font_set="editorial_light").name, "SqRoundCondR.ttf")
+        picked, _ = resolve_overlay_font({"font_style": "memory_serif"}, FONT_PATH, narration)
+        self.assertEqual(picked.name, "SqRoundCondR.ttf")
 
     def test_font_sets_and_gungseo_style_resolution(self) -> None:
         self.assertEqual(
@@ -663,9 +673,10 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertEqual(round_bold.name, "SqRoundCondB.ttf")
         self.assertFalse(round_faux)
 
-        # 6 Serif + B -> SemiBold에서 Bold(SourceHanSerifKCond-Bold.otf) 교체, faux_bold=False
+        # 6 Serif + B -> 같은 패밀리의 Bold 파일로 교체, faux_bold=False
         serif_bold, serif_faux = resolve_overlay_font({"font_style": "serif_bold", "font_bold": True}, FONT_PATH, {})
-        self.assertEqual(serif_bold.name, "SourceHanSerifKCond-Bold.otf")
+        serif_path = font_path_for_set_style(DEFAULT_FONT_SET, "serif_bold")
+        self.assertEqual(serif_bold, true_bold_variant_for_path(serif_path))
         self.assertFalse(serif_faux)
 
         # 4 궁서(단일 웨이트) + B -> ChosunGs.ttf 유지 + faux_bold=True

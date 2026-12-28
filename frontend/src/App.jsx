@@ -686,7 +686,7 @@ export default function App() {
     ? (overlayRegions.find((region) => overlayItemKey(region) === String(selectedRegionId)) || null)
     : null;
   const selectedEffectiveFontStyle = selectedRegion
-    ? (overlayRegionValue(overlayGuidance, overlayItemKey(selectedRegion)).font_style || inferredRegionFontStyle(selected, selectedRegion))
+    ? (overlayRegionValue(overlayGuidance, overlayItemKey(selectedRegion)).font_style || inferredRegionFontStyle(selected, selectedRegion, fontSet))
     : "normal";
   const selectedOverlayOverride = selectedRegion ? overlayRegionValue(overlayGuidance, overlayItemKey(selectedRegion)) : {};
   const selectedBaseFontSize = selectedRegion ? overlayItemFontSize(selectedRegion) : 0;
@@ -710,7 +710,7 @@ export default function App() {
     return values.every((value) => value === values[0]) ? values[0] : null;
   };
   const groupFontSize = isGroupSelection ? groupValue((o, region) => Number(o.font_size || overlayItemFontSize(region) || 0)) : null;
-  const groupFontStyle = isGroupSelection ? groupValue((o, region) => o.font_style || inferredRegionFontStyle(selected, region)) : null;
+  const groupFontStyle = isGroupSelection ? groupValue((o, region) => o.font_style || inferredRegionFontStyle(selected, region, fontSet)) : null;
   const statusLabel = { idle: "대기", unanalyzed: "분석 전", queued: "대기", running: "진행", done: "완료", failed: "실패", skipped: "대상 아님" };
   const inputBusy = Boolean(busyTasks.input);
   const analyzeBusy = Boolean(busyTasks.analyze);

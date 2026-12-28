@@ -31,6 +31,11 @@ def _cluster(region: dict, text: str) -> dict:
 
 
 class SplitSiblingOverlapTest(unittest.TestCase):
+    def setUp(self):
+        # 겹침이 재현되던 폭의 글꼴로 고정한다. 기본 세트의 글꼴은 더 좁아 이 좌표에서는 겹치지 않는다.
+        rto.set_active_font_set("editorial_light")
+        self.addCleanup(rto.set_active_font_set, rto.DEFAULT_FONT_SET)
+
     def prepare(self, overrides: dict | None = None, separate: bool = True):
         image = np.full((1920, 1344, 3), 255, np.uint8)
         clusters = [_cluster(RIGHT, "…피아 당신 안의 대성녀님 상은"), _cluster(LEFT, "세상의 모든 것에 화내고 있는 설정인 건가요?")]

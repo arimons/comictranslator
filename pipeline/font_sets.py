@@ -11,14 +11,14 @@ from PIL import ImageFont
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FONTS_DIR = REPO_ROOT / "Fonts"
 
-DEFAULT_FONT_SET = "editorial_light"
+DEFAULT_FONT_SET = "editorial_kopub"
 
 # 프리셋 목록: 각 스타일은 존재하는 첫 번째 폰트 파일(Fonts/ 기준)을 사용한다.
 # 4번 슬롯은 UI에서 궁서(gungseo)로 교체되었으나, 기존 프로젝트 호환을 위해 light도 유지한다.
 FONT_SETS: dict[str, dict[str, Any]] = {
     "editorial_light": {
         "id": "editorial_light",
-        "label": "정발 얇은 톤 (기본)",
+        "label": "정발 얇은 톤",
         "note": "에스코어 3 Light → 4 Regular → 5 Medium · 공식 정발 만화 굵기",
         "styles": {
             "normal": ("SCoreDreamCond-3Light.otf", "Freesentation-5Medium.ttf"),
@@ -69,8 +69,10 @@ FONT_SETS: dict[str, dict[str, Any]] = {
     },
     "editorial_kopub": {
         "id": "editorial_kopub",
-        "label": "정발 KoPub 톤",
+        "label": "정발 KoPub 톤 (기본)",
         "note": "KoPub돋움 Medium → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤",
+        # 자동 분류된 내레이션만 Serif로 그린다. 사용자가 고른 Round는 나눔스퀘어라운드 그대로다.
+        "auto_styles": {"memory_serif": "serif_bold"},
         "styles": {
             "normal": ("KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
             "semibold": ("KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
@@ -78,7 +80,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "impact": ("MobilePopCond.otf", "SCoreDreamCond-6Bold.otf", "Pretendard-Black.otf"),
             "light": ("KpDotumT-Light.ttf", "SCoreDreamCond-3Light.otf", "Freesentation-3Light.ttf"),
             "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
-            "memory_serif": ("KpBatangT-Medium.ttf", "SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
+            "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("KpBatangT-Medium.ttf", "SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "handwritten": ("NanumGiBbeumBarkEum.ttf",),
             "serif_emphasis": ("a트랙터.ttf", "Pretendard-Black.otf"),
@@ -139,6 +141,11 @@ def font_path_for_set_style(font_set: str | None, style: str) -> Path:
     styles = FONT_SETS[set_id]["styles"]
     candidates = styles.get(style) or styles["normal"]
     return _first_existing_in_fonts_dir(candidates)
+
+
+def auto_style_for_set(font_set: str | None, style: str) -> str:
+    """자동 분류 스타일을 이 세트에서 실제로 그릴 스타일로 바꾼다. 사용자가 직접 고른 스타일에는 쓰지 않는다."""
+    return FONT_SETS[normalize_font_set_id(font_set)].get("auto_styles", {}).get(style, style)
 
 
 def default_normal_font_paths() -> frozenset[Path]:

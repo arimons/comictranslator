@@ -25,6 +25,7 @@ try:
     from pipeline.bubble_text_filters import is_symbol_only_text
     from pipeline.font_sets import (
         DEFAULT_FONT_SET,
+        auto_style_for_set,
         font_path_for_set_style,
         is_builtin_set_normal_font,
         normalize_font_set_id,
@@ -52,6 +53,7 @@ except ImportError:
     from bubble_text_filters import is_symbol_only_text
     from font_sets import (
         DEFAULT_FONT_SET,
+        auto_style_for_set,
         font_path_for_set_style,
         is_builtin_set_normal_font,
         normalize_font_set_id,
@@ -79,7 +81,7 @@ except ImportError:
 RENDER_VANISHED_GROUP_CLUSTERS = False
 
 
-# 기본 폰트 (normal dialogue): 에스코어 드림 4 Regular 장평 90% 압축본
+# 기본 폰트는 기본 세트(DEFAULT_FONT_SET)의 normal이다.
 _FONTS_DIR = Path(__file__).resolve().parent.parent / "Fonts"
 GLYPH_FALLBACK_FONT_PATHS = (
     _FONTS_DIR / "Pretendard-Medium.otf",
@@ -991,6 +993,7 @@ def font_path_for_cluster(cluster: dict, default_font_path: Path, font_set: str 
         render_hint = "serif_emphasis"
 
     if render_hint in {"impact", "memory_serif", "serif_bold", "semibold", "bold", "serif_emphasis", "light", "gungseo", "handwritten"}:
+        render_hint = auto_style_for_set(font_set if font_set is not None else _ACTIVE_FONT_SET, render_hint)
         return font_path_for_style(render_hint, default_font_path, font_set=font_set)
 
     return _resolve_normal_font_path(default_font_path, font_set=font_set)
