@@ -9,15 +9,32 @@
 
   /* ─── 토큰: 라이트 기본, 다크는 기기 설정을 따르는 무채색 그레이 ───────── */
   :root {
-    --bg: #FFFFFF;  --surface: #FFFFFF;  --surface-2: #F7F9FC;
-    --ink: #333333;  --ink-soft: #5A6472;  --head: #001C58;
-    --line: #E6EAF0;  --accent: #1F5795;  --accent-soft: #F7FBFF;
-    --amber: #B07C00;  --amber-soft: #FFF4D6;
-    --th-bg: #001C58;  --th-ink: #FFFFFF;
+    color-scheme: light dark;
+    --bg: light-dark(#FFFFFF, #161618);
+    --surface: light-dark(#FFFFFF, #1E1E21);
+    --surface-2: light-dark(#F7F9FC, #252529);
+    --ink: light-dark(#333333, #E8E8EA);
+    --ink-soft: light-dark(#5A6472, #A6A6AD);
+    --head: light-dark(#001C58, #F0F0F2);
+    --line: light-dark(#E6EAF0, #34343A);
+    --accent: light-dark(#1F5795, #82AEDE);
+    --accent-soft: light-dark(#F7FBFF, #212831);
+    --amber: light-dark(#946800, #D9B15C);
+    --amber-soft: light-dark(#FFF4D6, #2E2817);
+    --th-bg: light-dark(#001C58, #26262B);
+    --th-ink: light-dark(#FFFFFF, #E8E8EA);
     /* 단계 구분색(Step 1〜5)과 코드 색 */
-    --c1: #1F5795;  --c2: #6B46A8;  --c3: #1B7A55;  --c4: #A86A00;  --c5: #B3382C;
-    --code-ink: #8A5A00;
-    --syn-kw: #B3261E;  --syn-fn: #7A3FB5;  --syn-st: #0B5C99;  --syn-cm: #6A737D;  --syn-num: #1F5795;
+    --c1: light-dark(#1F5795, #82AEDE);
+    --c2: light-dark(#6B46A8, #B79CE8);
+    --c3: light-dark(#17694A, #5FC49A);
+    --c4: light-dark(#8A5600, #E0B25E);
+    --c5: light-dark(#B3382C, #F0857A);
+    --code-ink: light-dark(#8A5A00, #F1C15A);
+    --syn-kw: light-dark(#B3261E, #FF8A80);
+    --syn-fn: light-dark(#7A3FB5, #D2A8FF);
+    --syn-st: light-dark(#0B5C99, #A5D6FF);
+    --syn-cm: light-dark(#6A737D, #8B949E);
+    --syn-num: light-dark(#1F5795, #79C0FF);
 
     --font-sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
     --font-mono: "Nanum Gothic Coding", "D2Coding", monospace;
@@ -27,28 +44,9 @@
     --surface2: var(--surface-2);  --code-bg: var(--surface-2);
     --accent1: var(--c1);  --accent2: var(--c2);  --accent3: var(--c3);  --accent4: var(--c4);  --accent5: var(--c5);
   }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #161618;  --surface: #1E1E21;  --surface-2: #252529;
-      --ink: #E8E8EA;  --ink-soft: #A6A6AD;  --head: #F0F0F2;
-      --line: #34343A;  --accent: #82AEDE;  --accent-soft: #212831;
-      --amber: #D9B15C;  --amber-soft: #2E2817;
-      --th-bg: #26262B;  --th-ink: #E8E8EA;
-      --c1: #82AEDE;  --c2: #B79CE8;  --c3: #5FC49A;  --c4: #E0B25E;  --c5: #F0857A;
-      --code-ink: #F1C15A;
-      --syn-kw: #FF8A80;  --syn-fn: #D2A8FF;  --syn-st: #A5D6FF;  --syn-cm: #8B949E;  --syn-num: #79C0FF;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #161618;  --surface: #1E1E21;  --surface-2: #252529;
-    --ink: #E8E8EA;  --ink-soft: #A6A6AD;  --head: #F0F0F2;
-    --line: #34343A;  --accent: #82AEDE;  --accent-soft: #212831;
-    --amber: #D9B15C;  --amber-soft: #2E2817;
-    --th-bg: #26262B;  --th-ink: #E8E8EA;
-    --c1: #82AEDE;  --c2: #B79CE8;  --c3: #5FC49A;  --c4: #E0B25E;  --c5: #F0857A;
-    --code-ink: #F1C15A;
-    --syn-kw: #FF8A80;  --syn-fn: #D2A8FF;  --syn-st: #A5D6FF;  --syn-cm: #8B949E;  --syn-num: #79C0FF;
-  }
+  /* 테마 버튼으로 고른 값. 속성이 없으면 기기 설정을 따른다 */
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"]  { color-scheme: dark; }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -93,7 +91,7 @@
   }
   .sidebar .section-title {
     font-family: var(--font-mono);
-    font-size: 11px; font-weight: 700; color: var(--ink-soft);
+    font-size: 12px; font-weight: 700; color: var(--ink-soft);
     padding: 16px 20px 4px; letter-spacing: 0.08em;
     text-transform: uppercase;
   }
@@ -138,7 +136,7 @@
   /* ─── 코드 ───────────────────────────────────── */
   code {
     font-family: var(--font-mono);
-    font-size: 0.85em;
+    font-size: max(12px, 0.85em);
     letter-spacing: normal;
     background: var(--surface-2);
     border: 1px solid var(--line);
@@ -228,12 +226,12 @@
   }
   .flow-item .label {
     font-family: var(--font-mono);
-    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
     text-transform: uppercase; color: var(--ink-soft);
     margin-bottom: 4px;
   }
   .flow-item .name { font-size: 14px; font-weight: 600; color: var(--ink); }
-  .flow-item .file { font-family: var(--font-mono); font-size: 11px; color: var(--ink-soft); margin-top: 4px; }
+  .flow-item .file { font-family: var(--font-mono); font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
   .flow-arrow { font-size: 20px; color: var(--ink-soft); padding: 0 6px; flex-shrink: 0; }
 
   /* ─── 모듈 관계 ──────────────────────────────── */
@@ -273,7 +271,7 @@
   }
   .io-box .io-label {
     font-family: var(--font-mono);
-    font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.1em;
     text-transform: uppercase;
     margin-bottom: 8px;
   }
@@ -281,20 +279,19 @@
   .io-out .io-label { color: var(--c3); }
   .io-box ul { padding-left: 16px; }
   .io-box li { font-size: 14.5px; color: var(--ink-soft); margin: 3px 0; }
-  .io-box li code { font-size: 0.8em; }
-
+  
   /* ─── 콜아웃 ─────────────────────────────────── */
   .info-box {
-    border-radius: 0 6px 6px 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
     padding: 14px 18px;
     margin: 14px 0;
     font-size: 15px;
     line-height: 1.7;
-    border-left: 3px solid;
   }
-  .info-note { background: var(--accent-soft); border-color: var(--accent); }
-  .info-warn { background: var(--amber-soft);  border-color: var(--amber); }
-  .info-tip  { background: color-mix(in srgb, var(--c3) 9%, var(--surface)); border-color: var(--c3); }
+  .info-note { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .info-warn { background: var(--amber-soft);  border-color: color-mix(in srgb, var(--amber) 35%, var(--line)); }
+  .info-tip  { background: color-mix(in srgb, var(--c3) 9%, var(--surface)); border-color: color-mix(in srgb, var(--c3) 35%, var(--line)); }
   .info-box strong { display: block; margin-bottom: 4px; font-weight: 700; color: var(--head); }
 
   /* ─── 하위 단계 ──────────────────────────────── */
@@ -316,7 +313,7 @@
   .sub-step-body p { color: var(--ink-soft); font-size: 15px; }
 
   /* ─── 표 ─────────────────────────────────────── */
-  .tbl-wrap { overflow-x: auto; margin: 16px 0; border: 1px solid var(--line); border-radius: 6px; }
+  .tbl-wrap { overflow-x: auto; margin: 16px 0; box-shadow: 0 0 0 1px var(--line); border-radius: 6px; }
   table {
     width: 100%; border-collapse: collapse;
     min-width: 520px; font-size: 14.5px;
@@ -377,7 +374,7 @@
   .pass-label {
     display: inline-block;
     font-family: var(--font-mono);
-    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
     padding: 2px 8px; border-radius: 3px;
     margin-right: 6px;
     text-transform: uppercase;
@@ -405,7 +402,7 @@
   .theme-dock { position: fixed; top: 14px; right: 18px; z-index: 200; }
   #theme-toggle {
     display: inline-flex; align-items: center; gap: 7px;
-    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em;
+    font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.08em;
     color: var(--ink-soft); background: var(--surface);
     border: 1px solid var(--line); border-radius: 999px;
     padding: 5px 12px; cursor: pointer; line-height: 1.6;
@@ -429,7 +426,8 @@
     p, ul, ol { max-width: none; }
   }
   @media print {
-    body { background: #FFFFFF; color: #333333; }
+    /* 다크로 보던 중에도 인쇄는 라이트 색으로 */
+    :root, :root[data-theme="dark"] { color-scheme: light; }
     .sidebar, .theme-dock { display: none; }
     main { margin-left: 0; max-width: none; padding: 0; }
   }
