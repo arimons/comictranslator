@@ -3959,6 +3959,34 @@ export default function App() {
     />
   );
 
+  function openSfxRedraw() {
+    setAiEraseTarget("region");
+    setAiEraseMode("redraw");
+    setAiEraseConfirmOpen(true);
+    setGuidanceMenu(null);
+  }
+
+  function openPageErase() {
+    setAiEraseTarget("page");
+    setAiEraseConfirmOpen(true);
+    setGuidanceMenu(null);
+  }
+
+  // 아무것도 고르지 않았을 때의 선택 정보 칸: 영역과 무관하게 쪽에서 바로 할 수 있는 AI 작업을 보여 준다.
+  const pageAiDisabled = !selected?.detail_loaded || anyBusy || selected?.processing_excluded;
+  const guidanceEmptyBody = (
+    <div className="inspector">
+      <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 대사 지우기·효과음·원문·화자·번역 메모가 여기에 표시됩니다.</p>
+      {selected ? <div className="inspector-row">
+        <span className="inspector-label">이 쪽에서 할 수 있는 작업</span>
+        <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openSfxRedraw}>효과음 다시 그리기{TOKEN_TAG}</button>
+        <small className="hint">효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다.</small>
+        <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openPageErase}>AI로 쪽 전체 지우기{TOKEN_TAG}</button>
+        <small className="hint">대사와 효과음을 지운 배경을 만듭니다. 지울 범위는 다음 창에서 고릅니다.</small>
+      </div> : null}
+    </div>
+  );
+
   const guidanceInspectorBody = (selectedGuidanceRegion || selectedTg != null) ? (
     <div className="inspector">
       {selectedIsTextBased ? <div className="inspector-row">
@@ -3987,7 +4015,7 @@ export default function App() {
       {selectedGuidanceRegion ? <div className="inspector-row">
         <span className="inspector-label">효과음 다시 그리기</span>
         <button type="button" className={`inspector-wide-button${regionAiPatch?.mode === "redraw" ? " active" : ""}`} disabled={anyBusy || selected?.processing_excluded}
-          onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); }}
+          onClick={openSfxRedraw}
           title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 의성어(대응표·모델 제안)와 배치를 고른 뒤 실행합니다.">AI로 한국어 다시 그리기{TOKEN_TAG}</button>
         <small className="inspector-note">번역 글자 상자 대신 선택한 영역의 효과음을 그림 위에 직접 한국어로 다시 그립니다. 확인 창에서 의성어·배치를 고릅니다.</small>
       </div> : null}
@@ -4357,7 +4385,7 @@ export default function App() {
                       <button
                         type="button"
                         disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
-                        onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
+                        onClick={openSfxRedraw}
                         title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 쪽 위에서 효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다."
                       >
                         <span>효과음 다시 그리기</span>
@@ -4366,7 +4394,7 @@ export default function App() {
                       <button
                         type="button"
                         disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
-                        onClick={() => { setAiEraseTarget("page"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
+                        onClick={openPageErase}
                         title={selected?.processing_excluded ? "처리 대상으로 복원한 뒤 쓸 수 있습니다" : "이미지 모델로 이 페이지의 글자를 지웁니다. 대화 영역만 지울지 쪽 전체 글자를 지울지 확인 창에서 고릅니다. 비용이 발생합니다."}
                       >
                         <span>AI로 쪽 전체 지우기</span>
@@ -4784,7 +4812,7 @@ export default function App() {
           <>
           <div className="guidance-docked-body">
             {selectedGuidanceRegion ? <div className="docked-region-sub">{regionDetectionLabel(selectedGuidanceRegion)}</div> : null}
-            {guidanceInspectorBody || <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 대사 지우기·효과음·원문·화자·번역 메모가 여기에 표시됩니다.</p>}
+            {guidanceInspectorBody || guidanceEmptyBody}
             <div className="guidance-docked-ai">{aiEraseNode}</div>
           </div>
           <section className={`guidance-layers-dock${guidanceLayersOpen ? " open" : ""}`} aria-label="영역 분석 레이어">

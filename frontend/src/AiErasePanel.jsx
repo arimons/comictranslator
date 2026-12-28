@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
 import SfxRedrawEditor from "./SfxRedrawEditor.jsx";
 import { toRequestAreas } from "./sfxAreas.js";
@@ -63,9 +63,10 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const [areas, setAreas] = useState([]);
   // 이번 한 번만 다른 경로로 보낼 때 고른다. 빈 값은 프로젝트 설정이고, 창을 열 때마다 되돌아간다.
   const [engine, setEngine] = useState("");
-  useEffect(() => { setExtraIds([]); setMode("erase"); setAreas([]); }, [region?.id, page?.id]);
+  // 창이 뜰 때 직전 모드가 잠깐 비치지 않도록, 그리기 전에(useLayoutEffect) 비우고 모드를 정한다.
+  useLayoutEffect(() => { setExtraIds([]); setMode("erase"); setAreas([]); }, [region?.id, page?.id]);
   // 확인 창은 연 곳에 맞는 작업으로 시작한다(지우기 줄의 AI=지우기, 효과음 줄·AI 도구=다시 그리기). 창 안에서 바꿀 수 있다.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!confirmOpen) return;
     setMode(confirmMode === "redraw" ? "redraw" : "erase");
     setEngine("");

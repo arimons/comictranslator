@@ -3541,6 +3541,7 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .floating-panel-body > .section { padding: 0; border: 0; margin: 0; }
 .inspector { display: grid; gap: 12px; }
 .inspector-row { display: grid; gap: 6px; }
+.inspector-row > small.hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .inspector-label { font-size: 11px; font-weight: 600; color: var(--muted); display: flex; align-items: baseline; gap: 6px; }
 .inspector-label strong { color: var(--text); font-size: 12px; }
 .inspector-label small { font-weight: 400; }
