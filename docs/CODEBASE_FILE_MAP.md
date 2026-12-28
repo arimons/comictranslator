@@ -360,7 +360,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/run_page_flow.py` | 한 페이지를 편집기와 같은 흐름(`bind → analyze → regions → erase → final`)으로 처리해 프로젝트에 R·배경 패치·오버레이 기록 |
 | `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
 | `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
-| `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고, 바뀐 곳만 효과음별 배경 복원 패치로 남긴다 |
+| `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고, 바뀐 곳만 효과음별 배경 복원 패치로 남긴다. 대사가 없는 쪽도 패치가 있으면 완성본을 만든다(`app.py`의 `wordless_page_has_output`) |
 | `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
 | `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
