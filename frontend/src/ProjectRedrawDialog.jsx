@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import useDialogFocus from "./hooks/useDialogFocus.js";
 import { FONT_SCALE_PRESETS } from "./lib.js";
+import { redrawFailureLines } from "./redrawFailures.js";
 
 // 홈의 프로젝트 메뉴 "전체 다시 그리기": 편집기를 열지 않고 고른 폰트 세트·글자 크기로 그려 둔 쪽을 모두 다시 그린다.
 // 진행 상태는 App이 들고 있어, 창을 닫거나 다른 프로젝트를 열어도 이어진다.
 export default function ProjectRedrawDialog({ job, title, fontSets, onStart, onClose }) {
   const dialogRef = useDialogFocus(true);
-  const { recent, running, total, done, result, error } = job;
+  const { recent, running, total, done, result, failures = [], error } = job;
   const [fontSet, setFontSet] = useState(recent.font_set);
   const [preset, setPreset] = useState(recent.font_scale_preset);
   const drawn = recent.final_count ?? 0;
@@ -42,6 +43,7 @@ export default function ProjectRedrawDialog({ job, title, fontSets, onStart, onC
             <p>{total ? `${done} / ${total}장을 다시 그렸습니다.` : "다시 그릴 쪽을 확인하고 있습니다."} 창을 닫아도 이어지지만, 브라우저 탭을 닫거나 새로고침하면 멈춥니다.</p>
           </> : null}
           {finished ? <p>{result.rendered}장을 다시 그렸습니다.{result.failed ? ` ${result.failed}장은 실패해 이전 그림이 남아 있습니다.` : ""}{result.skipped_ai ? ` AI 통번역 ${result.skipped_ai}장은 건너뛰었습니다.` : ""}{result.skipped_missing ? ` ${result.skipped_missing}장은 번역이나 글자를 지운 배경 파일이 없어 그대로 두었습니다.` : ""}</p> : null}
+          {finished && failures.length ? <ul>{redrawFailureLines(failures).map((line) => <li key={line}>{line}</li>)}</ul> : null}
           {error ? <p className="ai-erase-note">{error}</p> : null}
           {!drawn ? <p className="ai-erase-note">아직 그린 결과 이미지가 없습니다.</p> : null}
         </div>

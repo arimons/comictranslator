@@ -2,6 +2,7 @@ import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { TOUCH_UI } from "./touch.js";
+import { collectRedrawFailure, redrawFailureLines } from "./redrawFailures.js";
 import { TouchBarLeft, TouchBarRight } from "./TouchBar.jsx";
 import EditorCanvas from "./EditorCanvas.jsx";
 import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
@@ -501,6 +502,7 @@ export default function App() {
   const [fontSets, setFontSets] = useState(FONT_SET_PRESETS);
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
   // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 작품마다 다르므로 기본값은 없다. 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
+  const selectImageRef = useRef(null);
   const [bodyFontPt, setBodyFontPt] = useState("");
   const [bodyFontDraft, setBodyFontDraft] = useState("");
   const bodyFontLoadedRef = useRef("");
@@ -888,13 +890,15 @@ export default function App() {
     patch({ running: true, done: 0, total: 0, error: "" });
     try {
       let result = null;
+      const failures = [];
       await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, redraw: true, ...changed }) }, (event) => {
+        collectRedrawFailure(failures, event);
         if (event.type === "start") patch({ total: event.total });
         if (event.type === "progress") patch({ done: event.done });
         if (event.type === "complete") result = event;
       });
       if (!result) throw new Error("서버 연결이 끊겨 끝까지 그리지 못했습니다. 다시 실행하세요.");
-      patch({ running: false, result });
+      patch({ running: false, result, failures });
       setStatus(`‘${title}’ ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.`);
       if (sessionIdRef.current === sid) {
         if (changed.preset) setFontScalePreset(changed.preset);
@@ -913,11 +917,28 @@ export default function App() {
     refreshRecentSessions();
   }
 
+  // 상태줄 문구는 다음 작업에 바로 덮이므로, 실패한 쪽은 창으로 알리고 그 쪽으로 옮겨 준다.
+  async function showRedrawFailures(sid, failures) {
+    const go = await askConfirm({
+      title: `다시 그리지 못한 쪽 ${failures.length}장`,
+      message: `${redrawFailureLines(failures, images).join("\n")}\n\n이전 그림이 그대로 남아 있습니다. 그 쪽에서 '글자 입히기 적용'을 누르면 다시 그립니다.`,
+      confirmLabel: "그 쪽으로 이동",
+      cancelLabel: "닫기",
+    });
+    const image = images.find((item) => item.id === failures[0].id);
+    if (!go || !image || sessionIdRef.current !== sid) return;
+    setActiveTab("overlay");
+    // 다시 그리는 동안 고친 가이드가 있으면 이동 전에 묻도록, 시작할 때가 아니라 지금의 이동 함수를 쓴다.
+    await selectImageRef.current(image);
+  }
+
   async function redrawWithFontSettings(sid, settings, label, subject = "글자 크기") {
     setFontScaleBusy(true);
     try {
       let result = null;
+      const failures = [];
       await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, ...settings, font_path: fontPath || null }) }, (event) => {
+        collectRedrawFailure(failures, event);
         if (sessionIdRef.current !== sid) return;
         if (event.type === "start") setStatus(`${subject}를 '${label}'로 바꾸고 ${event.total}장을 다시 그립니다.`);
         if (event.type === "progress") setStatus(`${subject} '${label}' 다시 그리는 중 ${event.done}/${event.total}`);
@@ -926,6 +947,7 @@ export default function App() {
       if (sessionIdRef.current !== sid) return true;
       await refresh(sid);
       setStatus(result ? `${subject}를 '${label}'로 바꿨습니다. ${result.rendered}장을 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.` : `${subject}를 '${label}'로 바꿨습니다.`);
+      if (failures.length) showRedrawFailures(sid, failures);
       return true;
     } catch (err) {
       setStatus(`${subject} 변경 실패: ${String(err.message || err)}`);
@@ -3489,6 +3511,8 @@ export default function App() {
     setExportFocusedId(""); // 내보내기 미리보기와 '이 쪽 PSD'도 옮긴 페이지를 따라간다
     setStatus(`${img.name} 선택`);
   }
+
+  selectImageRef.current = selectImage;
 
   function selectImageByIndex(index, options = {}) {
     if (!images.length) return;
