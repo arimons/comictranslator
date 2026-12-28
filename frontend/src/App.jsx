@@ -3979,6 +3979,8 @@ export default function App() {
       <p className="hint docked-empty-hint">캔버스에서 영역(R)이나 글자 묶음(TG)을 클릭하면 대사 지우기·효과음·원문·화자·번역 메모가 여기에 표시됩니다.</p>
       {selected ? <div className="inspector-row">
         <span className="inspector-label">이 쪽에서 할 수 있는 작업</span>
+        <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={() => translatePageWithImageModel()}>AI로 통번역{TOKEN_TAG}</button>
+        <small className="hint">쪽 전체를 한국어로 다시 그려 최종 출력으로 씁니다.</small>
         <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openSfxRedraw}>효과음 다시 그리기{TOKEN_TAG}</button>
         <small className="hint">효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다.</small>
         <button type="button" className="inspector-wide-button" disabled={pageAiDisabled} onClick={openPageErase}>AI로 쪽 전체 지우기{TOKEN_TAG}</button>
