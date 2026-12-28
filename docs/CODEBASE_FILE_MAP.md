@@ -75,7 +75,9 @@ NEW_COMIC_TRANSLATOR/
 │       ├── canvasLabels.js       # 영역 분석 캔버스 TG/R 번호 겹침 회피 배치 계산
 │       ├── regionExclusion.js    # TG/R 제외 미리보기 및 삭제된 수동 가이드 정리
 │       ├── keymap.js             # 키보드·마우스 단축키 단일 정의
-│       ├── viewportControls.js   # 두 캔버스 공용 확대/이동/맞춤
+│       ├── viewportControls.js   # 두 캔버스 공용 확대/이동/맞춤, 터치 제스처 판정
+│       ├── touch.js              # 터치 화면 판별, 캔버스 손가락 거르기, Shift·Alt 화면 보조 키
+│       ├── TouchBar.jsx          # 터치 화면 아래 조작 막대(실행 취소·보조 키·붓·쪽 이동·적용)
 │       ├── OcrBatchPrompt.jsx    # 수동 작업 60%·80% 진행 시 백그라운드 번역을 묻는 알림·진행 표시
 │       ├── OcrJobsDrawer.jsx     # 상단 '번역·작업' 드로어: OCR·번역 대기열, 추가 프롬프트, 넓게 보기(4단 보드)
 │       ├── TaskProgressModal.jsx # 번역·재번역·AI 통번역·효과음 찾기 실시간 진행 팝업(단계·경과 시간·로그, 백그라운드 숨김)
@@ -277,7 +279,9 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/EditorCanvas.jsx` | Step 3 캔버스 — TG on/off, edge barrier, 경계 기반 seed·텍스트 기반 영역 등 guidance 편집. 지우기 보정 도구(`mask`)는 붓 획·Shift 사각형·클릭 다각형(`addMaskPolygonPoint`·`closeMaskPolygon`)을 `guidance.custom_masks`에 쌓는다(`addCustomMaskShape`). 선택한 R이 있으면 그 R의 기록(자홍), 없으면 자동 배정 기록(주황)이며, 분석 뒤 넓어진 OCR crop(`ocr_crop_rect`)을 자홍 점선으로 그린다 |
 | `frontend/src/OverlayCanvas.jsx` | Step 5 캔버스 — 오버레이 안전 영역 이동/리사이즈/회전, eraser rect 편집. 화면 기준 3px 이상 끌었을 때만 수동 위치로 저장 |
 | `frontend/src/keymap.js` | 단축키 단일 정의(키 조합, 탭 범위, 조건, 동작 id, 설명). App 디스패처·툴바 tooltip·도움말이 읽고, `tests/test_docs_sync.py`가 `docs/editor_manual.html` 단축키 표와 대조 |
-| `frontend/src/viewportControls.js` | 두 Konva 캔버스 공용 보기 조작 — 휠=이동, 핀치·Ctrl/Cmd+휠=확대, Space·휠버튼·Hand 도구 드래그 이동, 맞춤/100%/선택 확대 |
+| `frontend/src/viewportControls.js` | 두 Konva 캔버스 공용 보기 조작 — 휠=이동, 핀치·Ctrl/Cmd+휠=확대, Space·휠버튼·Hand 도구 드래그 이동, 맞춤/100%/선택 확대, 터치 핀치·여러 손가락 탭·길게 누르기 |
+| `frontend/src/touch.js` | 터치 화면 공용 도우미. 아이패드 판별(`TOUCH_UI`), 캔버스 밖 손가락과 Pencil 사용 중 손바닥 거르기, Shift·Alt를 대신하는 보조 키 상태. `proof/src/test_touch.mjs`가 검사 |
+| `frontend/src/TouchBar.jsx` | 터치 화면에서 상태 줄 자리에 두는 조작 막대. 보조 키는 누르는 동안 켜지고 짧게 누르면 고정된다 |
 | `frontend/src/OcrBatchPrompt.jsx` | 확인한 페이지(영역 분석 탭에서 적용 안 한 변경 없이 넘긴 페이지, `hooks/useReviewProgress.js`가 브라우저에 세션별로 기억)의 비율이 처리 대상 페이지의 60%, 80%를 넘을 때마다 한 번씩 비차단 알림을 띄우고, 시작하면 `image_id: "batch"`로 백그라운드 OCR·번역을 돌린다. 진행 중에는 그 페이지만 편집을 잠그고, 번역이 끝난 페이지는 묶음이 끝나기 전이라도 바로 풀린다(`bgOcr.finishedIds`). 마지막 처리 대상 페이지에 도착하면 60%·80% 설정과 상관없이 항상 `LastPagePrompt`로 남은 페이지(분석 끝, 번역 전) 전부를 번역할지 묻는다(지금 페이지 포함 선택 가능) |
 | `frontend/src/OcrJobsDrawer.jsx` | 상단 `번역·작업` 칩(`Alt+4`)으로 여는 공용 슬라이드 드로어. OCR·번역 대기열·실행 버튼·모델·추가 번역 프롬프트·작업 기록·백그라운드 진행 상태를 탭 전환 없이 확인하며, `넓게 보기`로 4단 보드 전환을 지원한다 |
 | `frontend/src/TaskProgressModal.jsx` | 페이지 번역·재번역·AI 통번역·효과음 찾기 실행 시 단계·경과 시간·최근 서버 로그를 띄우는 실시간 진행 팝업. 닫아도 서버에서 작업이 계속되며 상단 칩으로 다시 열 수 있다 |

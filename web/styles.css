@@ -5738,3 +5738,88 @@ body:has(.ocr-batch-toast:not(.image-gen-toast)) .ai-progress-stack { right: 372
 
 /* 내보내기의 고른 페이지 목록에는 썸네일이 없으므로 이름이 첫 칸을 쓴다. */
 .app.export-mode .image-status { grid-template-columns: minmax(0, 1fr) auto; min-height: 34px; }
+
+/* ── 터치 화면(아이패드) ──
+   touch.js가 손가락 화면으로 판별하면 html에 touch-ui를 붙인다. 휴대폰 폭(600px 이하)은 위쪽의 전용 배치를 쓰고 여기서는 다루지 않는다.
+   누르는 곳은 Apple 권장 44px을 기준으로 키우고, 상태 줄을 엄지가 닿는 조작 막대로 쓴다. */
+html.touch-ui, html.touch-ui body { overscroll-behavior: none; }
+html.touch-ui button, html.touch-ui select, html.touch-ui label { touch-action: manipulation; }
+/* 길게 누르면 뜨는 글자 선택·복사 메뉴가 캔버스와 누르는 버튼을 가로채지 않게 한다 */
+html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, .overlay-local-toolbar, .overlay-peek-hold, .guidance-hold-flip) {
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+@media (min-width: 601px) {
+  html.touch-ui .app.workspace-mode { height: 100dvh; grid-template-rows: auto minmax(0, 1fr) 60px; }
+  /* 입력칸 글자가 16px보다 작으면 Safari가 화면을 확대한다 */
+  html.touch-ui .app.workspace-mode :is(input:not([type="checkbox"]):not([type="range"]), select, textarea):not(.inplace-text),
+  html.touch-ui :is(.floating-panel, .inplace-toolbar, .jobs-drawer) :is(input:not([type="checkbox"]):not([type="range"]), select, textarea):not(.inplace-text) { font-size: 16px; }
+
+  /* 상단 바와 캔버스 머리줄 */
+  html.touch-ui .app.workspace-mode .workspace-global-topbar { min-height: 60px; }
+  html.touch-ui .workspace-global-topbar .top-workflow-tabs button { min-height: 44px; padding: 0 16px; font-size: 15px; }
+  html.touch-ui .workspace-global-topbar :is(.topbar-jobs, .top-file-nav) button,
+  html.touch-ui .workspace-global-topbar .page-jump input,
+  html.touch-ui .guidance-editor-card .card-head :is(button, select),
+  html.touch-ui .overlay-source-card .card-head button { min-height: 44px; }
+  html.touch-ui .workspace-global-topbar .top-file-nav .nav-step-btn { width: 44px; min-width: 44px; }
+  html.touch-ui .guidance-editor-card .card-head .icon-button { min-width: 44px; }
+  html.touch-ui :is(.guidance-editor-card, .overlay-stage-card):not(:has(> .ai-translated-strip)) { grid-template-rows: 54px minmax(0, 1fr); }
+  html.touch-ui .overlay-source-card:has(> .ai-translated-strip) { grid-template-rows: 54px auto minmax(0, 1fr); }
+  html.touch-ui :is(.guidance-editor-card, .overlay-stage-card) > .card-head { height: 54px; min-height: 54px; }
+  /* 실행 취소·적용은 아래 막대에 있으므로 머리줄에서는 뺀다(작업 내역 버튼은 남긴다) */
+  html.touch-ui .guidance-undo-group > .icon-button:nth-child(-n+2),
+  html.touch-ui .guidance-editor-card .card-head .guidance-apply { display: none; }
+
+  /* 도구 */
+  html.touch-ui .floating-toolbox { width: 62px; top: 62px; padding: 5px; gap: 4px; }
+  html.touch-ui .floating-toolbox button { width: 50px; min-height: 48px; padding: 3px 0 4px; }
+  html.touch-ui .floating-toolbox button svg { width: 24px; height: 24px; }
+  html.touch-ui .floating-toolbox button em { font-family: inherit; font-size: 10px; line-height: 13px; letter-spacing: -0.03em; white-space: nowrap; }
+  html.touch-ui .overlay-canvas-wrap { padding-left: 60px; }
+  html.touch-ui .overlay-local-toolbar { width: 56px; left: 2px; }
+  html.touch-ui .overlay-local-toolbar button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; font-size: 18px; }
+  html.touch-ui .overlay-peek-hold { top: 124px; left: 2px; width: 56px; }
+  html.touch-ui .overlay-peek-hold button { min-height: 44px; font-size: 12px; }
+  html.touch-ui .canvas-zoom-hud button { min-width: 44px; min-height: 40px; font-size: 14px; }
+  html.touch-ui .guidance-quick-layers button { min-width: 44px; min-height: 40px; font-size: 13px; }
+  html.touch-ui .guidance-hold-flip { min-height: 44px; padding: 0 16px; }
+  html.touch-ui .overlay-canvas-wrap .focus-on-click { min-height: 40px; }
+  html.touch-ui .overlay-canvas-wrap .source-peek-toggle { bottom: 58px; }
+  html.touch-ui .canvas-context-menu button { min-height: 44px; font-size: 15px; }
+  html.touch-ui .tool-hint { bottom: 64px; }
+  html.touch-ui .tool-hint :is(kbd, em) { display: none; }
+
+  /* 글자 팝업·오른쪽 패널·대사 목록 */
+  html.touch-ui .inplace-toolbar button:not(.swatch),
+  html.touch-ui .inplace-toolbar .inplace-group > button:not(.swatch),
+  html.touch-ui .inplace-toolbar .inplace-size input { min-height: 42px; }
+  html.touch-ui .inplace-toolbar button.icon { width: 42px; min-width: 42px; height: 42px; }
+  html.touch-ui .inplace-toolbar .inplace-size button { min-width: 42px; }
+  html.touch-ui .inplace-toolbar .inplace-size input { width: 56px; }
+  html.touch-ui .inplace-toolbar .inplace-group > button:not(.icon):not(.swatch), html.touch-ui .inplace-row.presets .preset-chip { font-size: 13px; padding: 0 12px; }
+  html.touch-ui .inplace-toolbar button.swatch { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
+  html.touch-ui .floating-panel button, html.touch-ui .app.workspace-mode .tools button { min-height: 40px; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools :is(.compact-section .row, .font-style-toolbar) button { min-height: 40px; }
+  html.touch-ui .app.workspace-mode .tools :is(.dialogue-filters, .dialogue-status-actions) button { min-height: 38px; padding: 0 12px; font-size: 13px; }
+  html.touch-ui .topbar-popover button { min-height: 44px; }
+  html.touch-ui :is(.app.workspace-mode, .floating-panel) input[type="checkbox"] { width: 20px; height: 20px; }
+  html.touch-ui input[type="range"] { min-height: 32px; }
+}
+
+/* 아래 조작 막대 */
+.touch-bar-group { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.status-bar.touch-bar { padding: 6px 12px; gap: 12px; align-items: center; font-family: inherit; }
+.touch-bar .touch-bar-group button { min-height: 46px; padding: 0 16px; font-size: 14px; font-weight: 700; white-space: nowrap; font-family: inherit; }
+.touch-bar .touch-bar-group .touch-icon { min-width: 48px; padding: 0; font-size: 20px; }
+.touch-bar .touch-modifier { touch-action: none; border-style: dashed; }
+.touch-bar .touch-modifier.on { background: #f59e0b; border: 1px solid #d97706; color: #111827; }
+.touch-bar .touch-apply.is-dirty { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22); }
+.touch-bar .touch-brush { display: inline-flex; align-items: center; gap: 4px; }
+.touch-bar .touch-brush em { min-width: 40px; text-align: center; font-style: normal; font-variant-numeric: tabular-nums; }
+.touch-bar .status-bar-meta { display: none; }
+.touch-bar .status-pill { min-height: 36px; }
+@media (max-width: 1100px) { .touch-bar :is(.status-bar-pills, .status-theme-btn) { display: none; } }
+/* 상단 바가 두 줄이 되는 폭에서도 44px 버튼이 줄 안에 들어가게 한다 */
+@media (min-width: 601px) and (max-width: 1420px) {
+  html.touch-ui .workspace-global-topbar { grid-template-rows: 48px 50px; row-gap: 0; }
+}

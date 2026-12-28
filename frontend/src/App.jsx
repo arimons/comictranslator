@@ -1,6 +1,8 @@
 import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { TOUCH_UI } from "./touch.js";
+import { TouchBarLeft, TouchBarRight } from "./TouchBar.jsx";
 import EditorCanvas from "./EditorCanvas.jsx";
 import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
@@ -146,6 +148,12 @@ const DOTS_VIEW_LAYERS = { tg: false, regions: false, guidance: false };
 const OVERLAY_AUTO_RETRIES = 4;
 // 이 폭부터 영역 분석의 속성 패널을 오른쪽에 고정한다. styles.css의 같은 기준(max-width: 1319px)과 맞춘다.
 const WIDE_VIEWPORT_MIN = 1320;
+const SECONDARY_PANES_KEY = TOUCH_UI ? "ct.secondaryPanes.touch" : "ct.secondaryPanes.v3";
+// 터치 화면에서 도구 아이콘 아래에 단축키 대신 보이는 짧은 이름(손가락에는 툴팁이 없다)
+const TOUCH_TOOL_NAMES = {
+  select: "선택", hand: "이동", "tg-delete": "제외", "tg-split": "TG분할", wall: "장벽",
+  bubble: "시작점", "region-split": "영역분할", ubox: "텍스트", mask: "지우기", dots: "채우기",
+};
 const BG_OCR_IDLE = { running: false, cancelling: false, total: 0, done: 0, failed: 0, ids: [], finishedIds: [] };
 const MASK_BRUSH_STEPS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
@@ -442,7 +450,8 @@ export default function App() {
   // 불러온 가로 이미지를 분석 시작 때 나눌지(기본 켜짐). 표지처럼 가운데 한 장인 이미지는 가운데만 남긴다.
   const [splitLandscape, setSplitLandscape] = useState(() => readStored("ct.splitLandscape", true, (v) => typeof v === "boolean"));
   // 16:9 와이드 화면에서 세로형 만화 2장을 나란히 보는 편이 공간 활용이 좋아 기본 펼침으로 두고, 좁은 화면·집중 확대 시 '나란히 비교'로 접는다.
-  const [secondaryPanes, setSecondaryPanes] = useState(() => readStored("ct.secondaryPanes.v3", { compare: true, original: true }, (v) => v && typeof v === "object"));
+  // 터치 화면은 캔버스를 넓게 쓰도록 기본으로 접는다.
+  const [secondaryPanes, setSecondaryPanes] = useState(() => readStored(SECONDARY_PANES_KEY, { compare: !TOUCH_UI, original: !TOUCH_UI }, (v) => v && typeof v === "object"));
   // 글자 입히기 오른쪽 패널의 세부 스타일(색·외곽선·기본 글꼴) 접기.
   // 9개 글자 스타일 그리드는 항상 한눈에 보이고, 세부 옵션만 접었다 펼쳐 대사 리스트 자리를 확보한다.
   const [overlayStyleOpen, setOverlayStyleOpen] = useState(() => readStored("ct.overlayStyleDetailsOpen", false, (v) => typeof v === "boolean"));
@@ -455,7 +464,7 @@ export default function App() {
   function toggleSecondaryPane(name) {
     setSecondaryPanes((current) => {
       const next = { ...current, [name]: current[name] === false };
-      writeStored("ct.secondaryPanes.v3", next);
+      writeStored(SECONDARY_PANES_KEY, next);
       return next;
     });
   }
@@ -502,7 +511,11 @@ export default function App() {
   const serverLastImageIdRef = useRef("");
   const [overlayEditVersion, setOverlayEditVersion] = useState(0);
   const [overlayApplyRequest, setOverlayApplyRequest] = useState(0);
-  const [toolsOpen, setToolsOpen] = useState(true);
+  // 오른쪽 패널. 터치 화면의 글자 입히기에서는 접어 두고(박스 팝업과 아래 막대로 편집), 내보내기와 휴대폰 폭에서는 펴 둔다.
+  const [toolsOpenState, setToolsOpenState] = useState(() => ({ all: true, overlay: !TOUCH_UI || window.innerWidth <= 600, export: true }));
+  const toolsOpenKey = TOUCH_UI && toolsOpenState[activeTab] !== undefined ? activeTab : "all";
+  const toolsOpen = toolsOpenState[toolsOpenKey];
+  const setToolsOpen = (open) => setToolsOpenState((current) => ({ ...current, [toolsOpenKey]: open }));
   const [guidanceUndoStack, setGuidanceUndoStack] = useState([]);
   const [guidanceRedoStack, setGuidanceRedoStack] = useState([]);
   const [guidanceNotice, setGuidanceNotice] = useState(null);
@@ -4660,6 +4673,7 @@ export default function App() {
                 onViewChange={setEditorViewState}
                 setStatus={setStatus}
                 maskBrushWidth={maskBrushWidth}
+                onUndo={() => { if (!anyBusy) shortcutActions.undo(); }}
               />
               {(tool === "dots" && !selected?.processing_excluded)
                 || (sfxApplyPrompt && guidanceDirty && !selected?.processing_excluded)
@@ -4681,7 +4695,9 @@ export default function App() {
                       onDoubleClick={(event) => { if (!event.target.closest("button")) moveDotsBanner({ x: 0, y: 0 }); }}
                     >
                       <strong>주변 채우기 모드</strong>
-                      <span>붓 {maskBrushWidth}px ([ ]) · Shift+드래그: 망점 사각형 채우기 · Alt+클릭: 도장 원본 · 즉시 저장</span>
+                      <span>{TOUCH_UI
+                        ? "아래 ‘사각형’을 켜고 끌면 망점 사각형 채우기 · ‘도장 원본’을 켜고 탭하면 원본 지정 · 즉시 저장"
+                        : `붓 ${maskBrushWidth}px ([ ]) · Shift+드래그: 망점 사각형 채우기 · Alt+클릭: 도장 원본 · 즉시 저장`}</span>
                       <div className="dots-mode-actions">
                         <button type="button" onClick={undoDotFill} disabled={dotsBusy || dotsDoneCount === 0} title={`방금 채운 곳 되돌리기 (${shortcutById("edit.undo")})`}>되돌리기{dotsDoneCount ? ` (${dotsDoneCount})` : ""}</button>
                         <button type="button" onClick={redoDotFill} disabled={dotsBusy || dotsUndoneCount === 0} title={`다시 실행 (${shortcutById("edit.redo")})`}>다시 실행</button>
@@ -4717,7 +4733,9 @@ export default function App() {
               ) : null}
               {TOOL_HINTS[tool] && tool !== "dots" && !selected?.processing_excluded ? <div className="tool-hint" role="status">
                 <strong>{TOOL_LABELS.find(([id]) => id === tool)?.[1]} <kbd>{shortcutFor("guidance", "tool", tool)}</kbd></strong>
-                <span>{tool === "mask" ? `${TOOL_HINTS[tool]} · 굵기 ${maskBrushWidth}px ([ ])` : TOOL_HINTS[tool]}</span>
+                <span>{tool !== "mask" ? TOOL_HINTS[tool] : TOUCH_UI
+                  ? "놓친 곳을 칠하세요 · 탭은 점, 끌면 붓 · 아래 ‘사각·다각’을 켜면 끌어서 사각형, 탭으로 다각형(첫 점을 누르면 닫힘)"
+                  : `${TOOL_HINTS[tool]} · 굵기 ${maskBrushWidth}px ([ ])`}</span>
                 <em>Esc 취소</em>
               </div> : null}
               <div className="guidance-quick-layers" role="group" aria-label="캔버스 레이어 빠른 표시">
@@ -4759,7 +4777,7 @@ export default function App() {
                     title={`${label} (${(id === "tg-delete" ? shortcutById("guidance.tg.delete") : shortcutFor("guidance", "tool", id))})`}
                   >
                     <span><GuidanceToolIcon tool={id} /></span>
-                    <em>{(id === "tg-delete" ? shortcutById("guidance.tg.delete") : shortcutFor("guidance", "tool", id))}</em>
+                    <em>{TOUCH_UI ? TOUCH_TOOL_NAMES[id] : (id === "tg-delete" ? shortcutById("guidance.tg.delete") : shortcutFor("guidance", "tool", id))}</em>
                   </button>
                 ))}
               </div>
@@ -4815,6 +4833,7 @@ export default function App() {
                     onMatchAllFontSize={matchAllOverlayFontSize}
                     setStatus={setStatus}
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
+                    onUndo={() => shortcutActions.undo()}
                     fontSet={fontSet}
                   />
               </div>
@@ -5367,7 +5386,25 @@ export default function App() {
         </> : null}
       </aside>
 
-      <footer className="status-bar" role="status">
+      <footer className={`status-bar${TOUCH_UI ? " touch-bar" : ""}`} role="status">
+        {TOUCH_UI ? (
+          <TouchBarLeft
+            activeTab={activeTab}
+            tool={activeTab === "overlay" ? overlayTool : tool}
+            onUndo={() => shortcutActions.undo()}
+            onRedo={() => shortcutActions.redo()}
+            canUndo={activeTab === "overlay" ? Boolean(overlayHistoryRef.current.undo.length)
+              : tool === "dots" ? !dotsBusy && dotsDoneCount > 0
+              : !anyBusy && (guidanceUndoStack.length > 0 || (!guidanceDirty && autoDeleteUndoRef.current?.imageId === selected?.id))}
+            canRedo={activeTab === "overlay" ? Boolean(overlayHistoryRef.current.redo.length)
+              : tool === "dots" ? !dotsBusy && dotsUndoneCount > 0
+              : !anyBusy && guidanceRedoStack.length > 0}
+            onCancel={(activeTab === "overlay" ? overlayTool !== "select" || selectedRegion : tool !== "select" || selectedTg != null || selectedGuidanceRegionId != null) ? () => shortcutActions.escape() : null}
+            onDelete={activeTab === "overlay" && (selectedRegion || overlayTool === "eraser") ? () => shortcutActions.delete({ code: "Delete" }) : null}
+            onBrush={activeTab === "guidance" && (tool === "mask" || tool === "dots") ? (step) => shortcutActions["guidance.maskBrush"](null, step) : null}
+            brushWidth={maskBrushWidth}
+          />
+        ) : null}
         <span className="status-bar-meta">
           {activeTab === "overlay"
             ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"}${selectedRegion ? ` | 영역: ${overlayItemLabel(selectedRegion)}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`
@@ -5408,6 +5445,17 @@ export default function App() {
         >
           {themeMode === "dark" ? "☾ 다크" : themeMode === "dark-canvas" ? "◐ 어두운 캔버스" : "☀ 라이트"}
         </button>
+        {TOUCH_UI ? (
+          <TouchBarRight
+            onPage={(step) => selectPageByStep(step)}
+            pageDisabled={anyBusy || images.length < 2}
+            apply={activeTab === "guidance"
+              ? { label: "변경사항 적용", run: () => applyGuidance(), dirty: guidanceDirty, disabled: anyBusy || !selected?.detail_loaded || selected.processing_excluded }
+              : activeTab === "overlay"
+                ? { label: "글자 입히기 적용", run: () => applyOverlay(), dirty: hasUnsavedOverlay(), disabled: overlayBusy || !canRenderOverlayImage(selected) }
+                : null}
+          />
+        ) : null}
       </footer>
       <ProjectSettingsDialog
         open={projectSettingsOpen}

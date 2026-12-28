@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createViewport } from "../../frontend/src/viewportControls.js";
 
-const { createViewport } = await import(`data:text/javascript;base64,${readFileSync('frontend/src/viewportControls.js').toString('base64')}`);
 const host = { clientWidth: 200, clientHeight: 200 };
 const image = { width: 100, height: 200 };
 const viewport = createViewport({ getHost: () => host, getImage: () => image, getKey: () => "page" });

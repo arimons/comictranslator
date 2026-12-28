@@ -3,6 +3,7 @@ import Konva from "konva";
 import { createPortal } from "react-dom";
 import { rectOf, tgId, imageGroups, defaultGuidance, regionId, imageRegions, regionDisplayRect, overlayRegionColor } from "./lib.js";
 import { createViewport } from "./viewportControls.js";
+import { TOUCH_UI, altOn, pinStageToCanvasTouches, shiftOn } from "./touch.js";
 import { placeCanvasLabels, promotedTgIds } from "./canvasLabels.js";
 import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
@@ -101,7 +102,7 @@ function pruneDeletedEdgeBoxes(guidance) {
   };
 }
 
-const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null, onViewChange = null, cleaningUrl = null, cleaningOpacity = 0, maskPeekMode = "text_based", reserveRightPanel = true }, ref) {
+const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null, onViewChange = null, cleaningUrl = null, cleaningOpacity = 0, maskPeekMode = "text_based", reserveRightPanel = true, onUndo = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -185,6 +186,11 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }, [contextMenu]);
   const setStatusRef = useRef(setStatus);
   setStatusRef.current = setStatus;
+  const onUndoRef = useRef(onUndo);
+  onUndoRef.current = onUndo;
+  const detachedTouchRef = useRef(null);
+  const touchInputRef = useRef(false); // 마지막 누름이 손가락이었는지(붓 자국 표시를 남기지 않으려고 본다)
+  const discardResizeRef = useRef(false);
   const onViewChangeRef = useRef(onViewChange);
   onViewChangeRef.current = onViewChange;
   const [zoomHud, setZoomHud] = useState({ percent: 100, isFit: true, ready: false });
@@ -198,12 +204,21 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       fitPadding: 0.98,
       // 휴대폰 폭에서는 도구 모음이 캔버스 아래로, 영역 패널이 화면 아래로 가므로 왼쪽 자리와 오른쪽 패널 자리를 비우지 않는다.
       // 오른쪽 여백은 이미지 밖에 붙는 R·TG 표시 자리로 남긴다.
-      alignLeft: () => (isPhoneWidth() ? 6 : 70), // 왼쪽 도구 모음(12+46px) 바로 옆
+      alignLeft: () => (isPhoneWidth() ? 6 : TOUCH_UI ? 86 : 70), // 왼쪽 도구 모음(12+46px, 터치 화면은 12+62px) 바로 옆
       rightMargin: () => (isPhoneWidth() ? 48 : 70),
       reserveRight: () => (isPhoneWidth() || !reserveRightRef.current ? 0 : 324), // 플로팅 패널(300px)일 때만 비우고 우측 도킹일 때는 캔버스를 꽉 채운다
       redraw: () => redraw(),
       onStatus: (text) => setStatusRef.current?.(text),
       isPanTool: () => toolRef.current === "hand",
+      onGestureStart: () => cancelTouchDrag(),
+      // 우클릭 자리: 두 손가락 탭과 길게 누르기. 그리는 도구에서는 누른 채 멈추는 일이 잦아 길게 누르기는 선택 도구에서만 쓴다.
+      onMultiTap: (count, point) => {
+        if (count === 2) openContextMenuAt(point);
+        else if (count === 3) onUndoRef.current?.();
+      },
+      canLongPress: () => toolRef.current === "select",
+      onLongPress: (point) => openContextMenuAt(point),
+      onDetachedTouch: (event) => detachedTouchRef.current?.(event),
     });
   }
 
@@ -531,6 +546,22 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     setGuidanceWithRightClickUndo(next, `R${regionId(region)} 처리 영역 제외${suffix}`);
     chooseRegion(null);
     return true;
+  }
+
+  function openContextMenuAt({ clientX, clientY }) {
+    if (!imageObjRef.current || !stageRef.current) return;
+    openContextMenu(stageRef.current, { evt: { clientX, clientY, preventDefault() {}, stopPropagation() {} } });
+  }
+
+  // 두 손가락 확대나 길게 누르기가 시작되면 첫 손가락이 긋던 선·칠·영역 크기 조절을 없던 일로 한다.
+  function cancelTouchDrag() {
+    const drag = dragRef.current;
+    if (drag?.cloneBefore) updateCloneSource(drag.cloneBefore);
+    dragRef.current = null;
+    setDragPreview(null);
+    discardResizeRef.current = true;
+    redraw();
+    discardResizeRef.current = false;
   }
 
   function openContextMenu(stage, evt) {
@@ -1367,7 +1398,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     const box = new Konva.Rect({ ...toStageRect(rect), stroke: "#b45309", strokeWidth: 1, draggable: true, name: "text-region-resize" });
     const transformer = new Konva.Transformer({
       nodes: [box], rotateEnabled: false, keepRatio: false, ignoreStroke: true, flipEnabled: false,
-      anchorSize: 9, anchorStroke: "#b45309", borderStroke: "#b45309", borderDash: [4, 3],
+      anchorSize: TOUCH_UI ? 16 : 9, ...(TOUCH_UI ? { anchorStyleFunc: (anchor) => anchor.hitStrokeWidth(28) } : {}), anchorStroke: "#b45309", borderStroke: "#b45309", borderDash: [4, 3],
       boundBoxFunc: (oldBox, nextBox) => (nextBox.width < 8 || nextBox.height < 8 ? oldBox : nextBox),
     });
     box.on("mouseenter", () => { stageRef.current.container().style.cursor = "move"; });
@@ -1378,6 +1409,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   function commitTextRegionResize(region, key, box) {
+    if (discardResizeRef.current) return;
     const t = transformRef.current;
     const x1 = Math.max(0, Math.round((box.x() - t.x) / t.scale));
     const y1 = Math.max(0, Math.round((box.y() - t.y) / t.scale));
@@ -1439,6 +1471,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     const host = hostRef.current;
     if (!host) return;
     const stage = new Konva.Stage({ container: host, width: host.clientWidth, height: host.clientHeight });
+    pinStageToCanvasTouches(stage, host);
     stageRef.current = stage;
     const preventContextMenu = (event) => openContextMenu(stage, {evt:event});
     host.addEventListener("contextmenu", preventContextMenu);
@@ -1473,6 +1506,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       return { x: Math.min(Math.max(0, point.x), img.width), y: Math.min(Math.max(0, point.y), img.height) };
     };
     stage.on("mousedown touchstart", (evt) => {
+      touchInputRef.current = evt.evt?.type === "touchstart";
       const button = evt.evt?.button;
       if (button === 2) {
         evt.evt?.preventDefault();
@@ -1482,7 +1516,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       const currentTool = toolRef.current;
       if (currentTool === "mask" && !imageRef.current?.processing_excluded) {
         const point = pointerToImage(stage);
-        if (maskSinkRef.current && evt.evt?.altKey) {
+        if (maskSinkRef.current && altOn(evt.evt)) {
           // 도장 원본 지정. 다음에 칠하는 자리와의 거리를 그때 정한다.
           evt.evt.preventDefault();
           updateCloneSource({ source: [Math.round(point.x), Math.round(point.y)], offset: null });
@@ -1491,10 +1525,11 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
           return;
         }
         const clone = cloneSourceRef.current;
-        if (maskSinkRef.current && clone && !clone.offset) {
+        const cloneBefore = maskSinkRef.current && clone && !clone.offset ? clone : null;
+        if (cloneBefore) {
           updateCloneSource({ ...clone, offset: [Math.round(clone.source[0] - point.x), Math.round(clone.source[1] - point.y)] });
         }
-        dragRef.current = { mode: "mask", rect: Boolean(evt.evt?.shiftKey) && !maskPolygonRef.current, polygonOnly: Boolean(maskPolygonRef.current),
+        dragRef.current = { mode: "mask", cloneBefore, rect: shiftOn(evt.evt) && !maskPolygonRef.current, polygonOnly: Boolean(maskPolygonRef.current),
           start: point, startStage: stage.getPointerPosition(), points: [[point.x, point.y]], width: maskBrushRef.current };
         setDragPreview({ tool: "mask", ...dragRef.current, end: point });
         return;
@@ -1528,7 +1563,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const drag = dragRef.current;
         const end = pointerToImage(stage);
         dragRef.current = null;
-        setDragPreview({ tool: "mask-cursor", end });
+        setDragPreview(touchInputRef.current ? null : { tool: "mask-cursor", end });
         skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0);
         // 클릭은 붓 굵기의 점, Shift+클릭은 다각형 꼭짓점(찍는 중에는 클릭마다 꼭짓점), 드래그는 붓 획, Shift+드래그는 사각형.
         // 칠한 뒤에도 도구를 유지한다(변경사항 적용 때 선택 도구로 돌아간다).
@@ -1563,6 +1598,15 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       stage.setPointersPositions(event);
       onDrawEnd();
     };
+    detachedTouchRef.current = (event) => {
+      if (!dragRef.current) return;
+      stage.setPointersPositions(event);
+      if (event.type === "touchmove") {
+        if (event.cancelable) event.preventDefault();
+        onDrawMove();
+      } else if (event.type === "touchend") onDrawEnd();
+      else cancelTouchDrag();
+    };
     window.addEventListener("mousemove", onWindowMove);
     window.addEventListener("mouseup", onWindowUp);
     stage.on("click tap", (evt) => {
@@ -1590,7 +1634,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       const last = lastSelectionClick.current;
       const repeat = last && Math.hypot(point.x-last.x,point.y-last.y)*(transformRef.current?.scale||1)<5 && Date.now()-last.time<1800;
       const current = hits.findIndex(hit => hit.kind === "tg" ? selectedTgRef.current != null && hit.id===Number(selectedTgRef.current) : selectedRegionRef.current != null && hit.id===Number(selectedRegionRef.current));
-      const hit = evt.evt?.altKey && regions.length ? {kind:"region",region:regions[0]} : hits[repeat ? (current+1)%hits.length : 0];
+      const hit = altOn(evt.evt) && regions.length ? {kind:"region",region:regions[0]} : hits[repeat ? (current+1)%hits.length : 0];
       if (hit.kind === "tg") chooseTg(hit.id); else chooseRegion(hit.region);
       lastSelectionClick.current = {...point,time:Date.now()};
     });

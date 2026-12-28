@@ -3,12 +3,19 @@
 // - 휠·두 손가락 스크롤 = 이동, Shift+휠 = 가로 이동
 // - 핀치(ctrlKey 휠)·Cmd/Ctrl+휠 = 포인터 기준 연속 확대 exp(-deltaY*k)
 // - Space 누른 채 드래그, 휠 버튼 드래그, Hand 도구 = 이동
-// - 터치: 두 손가락 = 핀치 확대 + 이동, Hand 도구에서 한 손가락 = 이동 (휴대폰 보기용)
+// - 터치: 두 손가락 = 핀치 확대 + 이동, Hand 도구에서 한 손가락 = 이동
+//   두·세 손가락 탭과 길게 누르기는 캔버스가 준 콜백(onMultiTap, onLongPress)으로 넘긴다
+
+import { canvasTouches } from "./touch.js";
 
 const ZOOM_WHEEL_K = 0.01;
 const ZOOM_WHEEL_DELTA_LIMIT = 25;
 const MAX_ZOOM_OVER_FIT = 10;
 const PAN_MARGIN = 80;
+const LONG_PRESS_MS = 500;
+const MULTI_TAP_MS = 350;
+// 손가락이 이만큼(px) 움직이기 전까지는 탭이나 길게 누르기로 본다
+const TOUCH_SLOP = 10;
 
 // Space 누름 상태는 앱 전체에서 하나만 둔다. 붙어 있는 viewport가 있을 때만 기본 동작(스크롤·버튼 눌림)을 막는다.
 const spaceState = { held: false, installed: false, viewports: new Set() };
@@ -62,6 +69,10 @@ function wheelDeltaPixels(event, host) {
 //   redraw(): 보기가 바뀌면 호출
 //   onStatus(text): 상태 표시
 //   isPanTool(): Hand 도구 여부
+//   onGestureStart(): 두 손가락·길게 누르기가 시작돼 첫 손가락이 하던 일을 취소해야 할 때
+//   onMultiTap(count, {clientX, clientY}): 두 손가락 이상으로 짧게 탭
+//   canLongPress(), onLongPress({clientX, clientY}): 한 손가락 길게 누르기
+//   onDetachedTouch(event): 캔버스를 다시 그려 처음 닿은 요소가 DOM에서 빠진 뒤의 한 손가락 이동·끝
 export function createViewport(options) {
   const fitPadding = options.fitPadding ?? 0.98;
   // alignLeft·reserveRight·rightMargin은 숫자나 함수(화면 폭에 따라 바뀌는 값)로 받는다. 맞춤을 계산할 때마다 읽는다.
@@ -282,6 +293,9 @@ export function createViewport(options) {
     // 터치 제스처. 시작은 host capture에서, 진행·끝은 window capture에서 받아 Konva(stage와 드래그용 window 리스너)에 가지 않게 한다.
     // 두 손가락이 한 번 닿으면 손가락이 모두 떨어질 때까지 남은 한 손가락의 움직임도 삼킨다(영역이 끌려가는 일 방지).
     let touch = null;
+    let multi = null; // 두 손가락 이상 탭 판정: { at, max, moved, center, starts }
+    let longPress = null; // { timer, x, y }
+    const touchesOf = (event) => canvasTouches(event.touches, host);
     const touchCenter = (touches) => {
       const [a, b] = [touches[0], touches[1]];
       const bounds = host.getBoundingClientRect();
@@ -295,11 +309,39 @@ export function createViewport(options) {
       if (event.cancelable) event.preventDefault();
       event.stopPropagation();
     };
+    const startTouch = (next) => {
+      if (!touch) {
+        window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+        window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+        window.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: false });
+        window.addEventListener("pointermove", swallowTouchPointer, true);
+      }
+      touch = next;
+    };
+    const clearLongPress = () => {
+      clearTimeout(longPress?.timer);
+      longPress = null;
+    };
+    const watchLongPress = (event) => {
+      if (!longPress) return;
+      const t = touchesOf(event)[0];
+      if (event.type !== "touchmove" || !t || Math.hypot(t.clientX - longPress.x, t.clientY - longPress.y) > TOUCH_SLOP) clearLongPress();
+    };
     const onTouchMove = (event) => {
       if (!touch) return;
       swallow(event);
-      if (event.touches.length >= 2) {
-        const next = touchCenter(event.touches);
+      const touches = touchesOf(event);
+      if (touches.length >= 2) {
+        const next = touchCenter(touches);
+        if (multi && !multi.moved) {
+          multi.moved = touches.some((t) => {
+            const start = multi.starts.get(t.identifier);
+            return start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > TOUCH_SLOP;
+          });
+          // 탭하다 조금 흔들린 것으로 화면이 움직이지 않게, 벗어난 자리부터 확대·이동을 시작한다
+          touch = { mode: "pinch", ...next };
+          return;
+        }
         if (touch.mode !== "pinch") {
           touch = { mode: "pinch", ...next };
           return;
@@ -307,8 +349,8 @@ export function createViewport(options) {
         if (touch.dist > 0 && next.dist > 0) zoomAt({ x: next.x, y: next.y }, next.dist / touch.dist);
         panBy(next.x - touch.x, next.y - touch.y);
         touch = { mode: "pinch", ...next };
-      } else if (touch.mode === "pan" && event.touches.length === 1) {
-        const t = event.touches[0];
+      } else if (touch.mode === "pan" && touches.length === 1) {
+        const t = touches[0];
         panBy(t.clientX - touch.x, t.clientY - touch.y);
         touch = { mode: "pan", x: t.clientX, y: t.clientY };
       }
@@ -316,12 +358,16 @@ export function createViewport(options) {
     const onTouchEnd = (event) => {
       if (!touch) return;
       swallow(event);
-      if (event.touches.length === 0) {
+      if (event.type === "touchcancel" && multi) multi.moved = true;
+      if (touchesOf(event).length === 0) {
         touch = null;
         window.removeEventListener("touchmove", onTouchMove, true);
         window.removeEventListener("touchend", onTouchEnd, true);
         window.removeEventListener("touchcancel", onTouchEnd, true);
         window.removeEventListener("pointermove", swallowTouchPointer, true);
+        const done = multi;
+        multi = null;
+        if (done && !done.moved && event.type === "touchend" && Date.now() - done.at < MULTI_TAP_MS) options.onMultiTap?.(done.max, done.center);
       } else if (touch.mode === "pinch") {
         touch = { mode: "hold" };
       }
@@ -329,20 +375,62 @@ export function createViewport(options) {
     const swallowTouchPointer = (event) => {
       if (touch && event.pointerType === "touch") event.stopPropagation();
     };
+    // 터치 이벤트는 처음 닿은 요소로만 간다. 그 캔버스가 다시 그려지며 DOM에서 빠지면 window까지 올라오지 않으므로 요소에서 직접 받아 넘긴다.
+    const relayDetached = (event) => {
+      if (event.currentTarget.isConnected) return;
+      watchLongPress(event);
+      if (touch) {
+        if (event.type === "touchmove") onTouchMove(event);
+        else onTouchEnd(event);
+      } else options.onDetachedTouch?.(event);
+    };
+    const watchTarget = (target) => {
+      if (!target?.addEventListener || target === host) return;
+      const finish = (event) => {
+        relayDetached(event);
+        if (Array.from(event.targetTouches || []).length) return;
+        target.removeEventListener("touchmove", relayDetached);
+        target.removeEventListener("touchend", finish);
+        target.removeEventListener("touchcancel", finish);
+      };
+      target.addEventListener("touchmove", relayDetached, { passive: false });
+      target.addEventListener("touchend", finish);
+      target.addEventListener("touchcancel", finish);
+    };
     const onTouchStart = (event) => {
-      const pinch = event.touches.length >= 2;
-      const handPan = event.touches.length === 1 && options.isPanTool?.();
-      if (!pinch && !handPan) return;
-      swallow(event);
-      if (!touch) {
-        window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
-        window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
-        window.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: false });
-        window.addEventListener("pointermove", swallowTouchPointer, true);
+      watchTarget(event.target);
+      clearLongPress();
+      const touches = touchesOf(event);
+      const pinch = touches.length >= 2;
+      const handPan = touches.length === 1 && options.isPanTool?.();
+      if (!pinch && !handPan) {
+        if (touches.length === 1 && options.onLongPress && options.canLongPress?.()) {
+          const { clientX, clientY } = touches[0];
+          const timer = setTimeout(() => {
+            longPress = null;
+            options.onGestureStart?.();
+            startTouch({ mode: "hold" });
+            options.onLongPress({ clientX, clientY });
+          }, LONG_PRESS_MS);
+          longPress = { timer, x: clientX, y: clientY };
+        }
+        return;
       }
-      touch = pinch
-        ? { mode: "pinch", ...touchCenter(event.touches) }
-        : { mode: "pan", x: event.touches[0].clientX, y: event.touches[0].clientY };
+      swallow(event);
+      if (pinch) {
+        if (!touch) options.onGestureStart?.();
+        if (!multi) {
+          multi = {
+            at: Date.now(), max: 0, moved: touch?.mode === "hold", starts: new Map(),
+            center: { clientX: (touches[0].clientX + touches[1].clientX) / 2, clientY: (touches[0].clientY + touches[1].clientY) / 2 },
+          };
+        }
+        multi.max = Math.max(multi.max, touches.length);
+        touches.forEach((t) => { if (!multi.starts.has(t.identifier)) multi.starts.set(t.identifier, { x: t.clientX, y: t.clientY }); });
+      }
+      startTouch(pinch
+        ? { mode: "pinch", ...touchCenter(touches) }
+        : { mode: "pan", x: touches[0].clientX, y: touches[0].clientY });
     };
     const onTouchPointerDown = (event) => {
       // 두 번째 손가락의 pointerdown이 Konva에 새 누름으로 가지 않게 한다
@@ -355,6 +443,9 @@ export function createViewport(options) {
     host.addEventListener("auxclick", blockAux, true);
     host.addEventListener("touchstart", onTouchStart, { capture: true, passive: false });
     host.addEventListener("pointerdown", onTouchPointerDown, true);
+    host.addEventListener("touchmove", watchLongPress, { capture: true, passive: true });
+    host.addEventListener("touchend", watchLongPress, true);
+    host.addEventListener("touchcancel", watchLongPress, true);
     refreshCursor();
     detach = () => {
       endPan();
@@ -364,6 +455,10 @@ export function createViewport(options) {
       host.removeEventListener("auxclick", blockAux, true);
       host.removeEventListener("touchstart", onTouchStart, true);
       host.removeEventListener("pointerdown", onTouchPointerDown, true);
+      host.removeEventListener("touchmove", watchLongPress, true);
+      host.removeEventListener("touchend", watchLongPress, true);
+      host.removeEventListener("touchcancel", watchLongPress, true);
+      clearLongPress();
       if (touch) onTouchEnd({ touches: [], cancelable: false, stopPropagation() {} });
       host.classList.remove("vp-grab", "vp-grabbing");
       spaceState.viewports.delete(api);

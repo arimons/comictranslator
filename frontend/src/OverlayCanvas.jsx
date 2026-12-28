@@ -38,6 +38,7 @@ import {
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
+import { TOUCH_UI, canvasTouches, pinStageToCanvasTouches, shiftOn } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 
@@ -282,7 +283,7 @@ const TOOLBAR_HEIGHT_GUESS = 300;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light" }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -390,6 +391,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const setStatusRef = useRef(setStatus);
   setStatusRef.current = setStatus;
   const [zoomHud, setZoomHud] = useState({ percent: 100, isFit: true, ready: false });
+  const onUndoRef = useRef(onUndo);
+  onUndoRef.current = onUndo;
   const vpRef = useRef(null);
   if (!vpRef.current) {
     vpRef.current = createViewport({
@@ -400,6 +403,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       redraw: () => draw(),
       onStatus: (text) => setStatusRef.current?.(text),
       isPanTool: () => toolRef.current === "hand",
+      // 두 손가락 확대가 시작되면 첫 손가락이 끌던 박스를 제자리에 둔다
+      onGestureStart: () => {
+        dragRef.current = null;
+        clearPreviewRect();
+      },
+      onMultiTap: (count) => { if (count === 3) onUndoRef.current?.(); },
     });
   }
 
@@ -460,7 +469,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   function eventClientPoint(event) {
     const source = event?.evt || event;
-    const point = source?.touches?.[0] || source?.changedTouches?.[0] || source;
+    const point = canvasTouches(source?.touches, hostRef.current)[0] || source?.changedTouches?.[0] || source;
     if (point?.clientX == null || point?.clientY == null) return null;
     return { x: point.clientX, y: point.clientY };
   }
@@ -593,7 +602,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   function rotationHandleAt(point, rect, angleDeg = 0) {
     if (!rect) return false;
     const [hx, hy] = rotationHandlePoint(rect, angleDeg);
-    const threshold = Math.max(8, 12 / Math.max(0.1, transformRef.current.scale || 1));
+    const threshold = Math.max(8, (TOUCH_UI ? 24 : 12) / Math.max(0.1, transformRef.current.scale || 1));
     return Math.hypot(point.x - hx, point.y - hy) <= threshold;
   }
 
@@ -606,10 +615,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return Math.max(-45, Math.min(45, Math.round(deg)));
   }
 
+  // 크기 조절 점을 잡는 거리(이미지 px). 손가락은 넓게 잡되, 작은 박스에서 옮길 자리가 남게 짧은 변의 1/4까지만 넓힌다.
+  function grabRadius(rect, px) {
+    const scale = Math.max(0.1, transformRef.current.scale);
+    const base = Math.max(6, px / scale);
+    return TOUCH_UI ? Math.max(base, Math.min(22 / scale, Math.min(rect[2], rect[3]) / 4)) : base;
+  }
+
   function handleAt(point, rect) {
     if (!rect) return null;
     if (rect[2] < OVERLAY_MIN_RECT_SIZE || rect[3] < OVERLAY_MIN_RECT_SIZE) return null;
-    const threshold = Math.max(6, 10 / Math.max(0.1, transformRef.current.scale));
+    const threshold = grabRadius(rect, 10);
     const points = handlePoints(rect);
     return OVERLAY_HANDLE_NAMES.find((name) => {
       const [x, y] = points[name];
@@ -621,7 +637,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!rect) return null;
     if (!angleDeg) return handleAt(point, rect);
     if (rect[2] < OVERLAY_MIN_RECT_SIZE || rect[3] < OVERLAY_MIN_RECT_SIZE) return null;
-    const threshold = Math.max(6, 12 / Math.max(0.1, transformRef.current.scale));
+    const threshold = grabRadius(rect, 12);
     const points = handlePoints(rect);
     const corner = OVERLAY_HANDLE_NAMES.find((name) => {
       const [x, y] = rotatedPoint(points[name], rect, angleDeg);
@@ -1544,7 +1560,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         if (selected) {
           Object.entries(handlePoints(editableSafeRect)).forEach(([name, point]) => {
             const [hx, hy] = rotatedPoint(point, editableSafeRect, rotationDeg);
-            const size = 10;
+            const size = TOUCH_UI ? 16 : 10;
             const stagePoint = toStageRect([hx, hy, 0, 0]);
             const handleNode = new Konva.Rect({
               x: stagePoint.x - size / 2,
@@ -1575,7 +1591,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const rotateNode = new Konva.Circle({
             x: rotateStage.x,
             y: rotateStage.y,
-            radius: 7,
+            radius: TOUCH_UI ? 11 : 7,
             fill: "white",
             stroke: "#ef4444",
             strokeWidth: 1.8,
@@ -1622,6 +1638,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!host) return;
     host.innerHTML = "";
     stageRef.current = new Konva.Stage({ container: host, width: host.clientWidth || 800, height: host.clientHeight || 600 });
+    pinStageToCanvasTouches(stageRef.current, hostRef.current);
     const stage = stageRef.current;
     const vp = vpRef.current;
     vp.attach();
@@ -1695,7 +1712,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const hit = findRegionAt(point);
       const hitKey = hit ? overlayItemKey(hit) : null;
       const domEvent = event?.evt || event;
-      if (hit && (domEvent?.shiftKey || domEvent?.metaKey || domEvent?.ctrlKey) && onToggleRegionRef.current) {
+      if (hit && (shiftOn(domEvent) || domEvent?.metaKey || domEvent?.ctrlKey) && onToggleRegionRef.current) {
         // Shift/Cmd+클릭: 여러 박스를 선택에 더하거나 뺀다(이동·크기 조절 없음).
         onToggleRegionRef.current(hitKey);
         dragRef.current = null;
@@ -1706,12 +1723,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const wasSelectedHit = Boolean(hitKey && previousSelectedKey === String(hitKey));
       if (!hit && onSelectRegionsRef.current) {
         // 빈 곳을 끌면 사각형 안의 박스를 한꺼번에 고른다. Shift/Cmd를 누르고 시작하면 기존 선택에 더한다.
-        const additive = Boolean(domEvent?.shiftKey || domEvent?.metaKey || domEvent?.ctrlKey);
-        if (!additive) {
-          selectRegionId(null);
-          selectedRegionRef.current = null;
-        }
-        closeFloatingEditor({ fit: true });
+        const additive = Boolean(shiftOn(domEvent) || domEvent?.metaKey || domEvent?.ctrlKey);
+        const leaveSelection = () => {
+          if (!additive) {
+            selectRegionId(null);
+            selectedRegionRef.current = null;
+          }
+          closeFloatingEditor({ fit: true });
+        };
+        // 손가락은 두 손가락 확대의 첫 손가락일 수 있으므로, 끌거나 뗄 때까지 선택 해제와 확대 닫기를 미룬다.
+        const deferred = domEvent?.type === "touchstart";
+        if (!deferred) leaveSelection();
         dragSeqRef.current += 1;
         dragRef.current = {
           id: dragSeqRef.current,
@@ -1721,6 +1743,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           active: true,
           mode: "marquee",
           additive,
+          begin: deferred ? leaveSelection : null,
           imageSize: null,
         };
         clearPreviewRect();
@@ -1796,13 +1819,18 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (drag?.active && drag.mode !== "eraser" && drag.mode !== "textbox" && !drag.moved) {
         if (!dragMovedEnough(drag, event)) return;
         drag.moved = true;
+        if (drag.begin) {
+          drag.begin();
+          drag.begin = null;
+          dragRef.current = drag;
+        }
       }
       const point = eventToImage(event) || pointerToImage(stage);
       const rect = dragRectAt(point);
       if (rect && rect[2] >= 4 && rect[3] >= 4) {
         setPreviewRect(drag?.mode === "eraser" || drag?.mode === "marquee" || drag?.mode === "textbox" ? { tool: drag.mode, rect } : rect);
       } else if (drag?.mode === "rotate" && drag.startRect && selectedRegionRef.current) {
-        const angle = rotationAngleForPoint(point, drag.startRect, Boolean((event?.evt || event)?.shiftKey));
+        const angle = rotationAngleForPoint(point, drag.startRect, shiftOn(event?.evt || event));
         // window/stage mousemove가 같은 이벤트로 두 번 들어오므로 같은 각도는 다시 커밋하지 않는다.
         if (angle === drag.lastAngle) return;
         drag.lastAngle = angle;
@@ -1820,6 +1848,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       }
       const end = eventToImage(event) || pointerToImage(stage);
       const drag = dragRef.current;
+      if (drag?.begin) {
+        drag.begin();
+        drag.begin = null;
+      }
       const rect = drag?.active ? dragRectAt(end) : null;
       // 클릭/더블클릭(이동 없음)은 글자 상자·회전을 수동값으로 저장하지 않는다.
       const moved = Boolean(drag?.moved || (drag?.active && dragMovedEnough(drag, event)));
@@ -1854,7 +1886,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         toggleFocusEditorFromClick(String(drag.hitKey));
       } else if (drag?.mode === "rotate") {
         if (moved && drag.startRect && selectedRegionRef.current) {
-          const angle = rotationAngleForPoint(end, drag.startRect, Boolean((event?.evt || event)?.shiftKey));
+          const angle = rotationAngleForPoint(end, drag.startRect, shiftOn(event?.evt || event));
           if (angle !== drag.lastAngle) {
             updateRegionOverride(selectedRegionRef.current, { rotation_deg: angle }, `rotate:${drag.id}`);
             setStatus(`${selectedBoxLabel()} 회전 ${angle}°`);
