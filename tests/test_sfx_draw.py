@@ -24,3 +24,14 @@ def test_prompt_keeps_pieces_of_one_word_apart():
     ], 800, 1200)
     assert "word 1: ギィ -> 까 (around 5% from the left, 5% from the top" in text
     assert "word 1: ン -> ㅇ (around 88% from the left, 55% from the top" in text
+
+
+def test_small_change_beside_box_is_kept_but_ignored_elsewhere():
+    before = np.full((1200, 800, 3), 255, np.uint8)
+    after = before.copy()
+    for left in (100, 500):
+        for step in (0, 9, 18):
+            after[100:125, left + step:left + step + 2] = 0  # 작은 글자의 가는 획
+    mask, = change_masks(before, after, [[95, 110, 36, 67]])
+    assert mask[110, 105]
+    assert not mask[110, 505]
