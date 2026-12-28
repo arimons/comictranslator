@@ -3,6 +3,7 @@ import { api } from "./lib.js";
 import SfxRedrawEditor from "./SfxRedrawEditor.jsx";
 import { toRequestAreas } from "./sfxAreas.js";
 import EraseRegionPicker from "./EraseRegionPicker.jsx";
+import { patchLabel } from "./aiEraseJobs.js";
 import { routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 
 // 분석 탭: LaMa·Telea 지우기 결과가 아쉬운 곳을 이미지 편집 모델로 다시 지운다.
@@ -13,17 +14,6 @@ const AI_ERASE_ENGINE = "ai-erase";
 // 적용된 AI 지움 패치만 고르고 어느 쪽 것인지 표시해 둔다(쪽을 옮길 때 이전 쪽 목록을 바로 버리는 데 쓴다).
 function tagPatches(patches, pageKey) {
   return (patches || []).filter((p) => p.engine === AI_ERASE_ENGINE).map((p) => ({ ...p, _pageKey: pageKey }));
-}
-
-function patchLabel(patch) {
-  if (Array.isArray(patch.region_ids) && patch.region_ids.length > 1) return `영역 ${patch.region_ids.map((id) => `R${id}`).join("·")}`;
-  if (patch.mode === "redraw") {
-    const where = patch.scope === "area" ? "효과음" : `영역 R${patch.region_id} 효과음`;
-    return `${where}${patch.area_rects?.length > 1 ? ` ${patch.area_rects.length}곳` : ""} 다시 그림${patch.redraw_text ? ` "${patch.redraw_text}"` : ""}`;
-  }
-  if (patch.region_id != null) return `영역 R${patch.region_id}`;
-  if (patch.scope === "regions") return patch.sfx_count > 0 ? `쪽 전체 · 대화 영역 + 효과음 ${patch.sfx_count}개` : "쪽 전체 · 대화 영역만";
-  return "쪽 전체 · 모든 글자";
 }
 
 // 적용 목록 카드를 접어 둔 상태. 쪽을 옮겨도 유지되도록 브라우저에 한 번만 저장한다(쪽·프로젝트와 무관한 화면 환경설정).
@@ -37,19 +27,11 @@ function writeCollapsed(value) {
   try { window.localStorage.setItem(COLLAPSED_KEY, value ? "1" : "0"); } catch { /* 저장소를 못 쓰면 이번 화면에서만 유지 */ }
 }
 
-function fmtUsage(meta) {
-  const usage = meta?.usage || {};
-  const sec = meta?.timing?.total_sec;
-  const cost = usage.estimated_cost_usd;
-  return [sec != null ? `${Number(sec).toFixed(0)}초` : null, cost != null ? `약 $${Number(cost).toFixed(3)}` : null].filter(Boolean).join(" · ");
-}
-
-export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, onCandidate, onApplied, onPatches, onSfxFound, setStatus, ocrModel, imageCatalog, imageRoutes, confirmOpen, confirmMode = "erase", onConfirmClose, onRequestConfirm }) {
-  const [job, setJob] = useState(null);
+export default function AiErasePanel({ sessionId, page, region, pageRegions = [], disabled, running, patchesVersion, onStart, onRemoved, onPatches, setStatus, ocrModel, imageCatalog, imageRoutes, confirmOpen, confirmMode = "erase", onConfirmClose }) {
   const [applied, setApplied] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // 카드의 X로 접어 둔 상태. 쪽을 옮겨도 접힌 채 두고 작은 칩으로 다시 펼칠 수 있다. 작업 중·후보 준비·오류일 때는 접어 두었어도 카드가 보인다.
+  // 카드의 X로 접어 둔 상태. 쪽을 옮겨도 접힌 채 두고 작은 칩으로 다시 펼칠 수 있다. 오류일 때는 접어 두었어도 카드가 보인다.
   const [collapsed, setCollapsedState] = useState(readCollapsed);
   const setCollapsed = (value) => { setCollapsedState(value); writeCollapsed(value); };
   // 쪽 전체 모드에서 지울 범위: regions_sfx=대화 영역 + 효과음 찾기(효과음 위치도 함께 찾아 지우고 영역 후보로 추가),
@@ -82,11 +64,9 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   // 적용된 AI 지움 목록을 화면의 영역 정보 패널이 볼 수 있게 알린다(영역 옵션의 "AI" 선택 상태 표시용).
   useEffect(() => { onPatches?.(applied); }, [applied]);
 
-  // 페이지가 바뀌면 후보를 비우고, 이미 적용된 AI 지움 패치가 있는지 확인한다.
+  // 페이지가 바뀌거나 작업이 끝나면(patchesVersion) 이미 적용된 AI 지움 패치가 있는지 확인한다.
   useEffect(() => {
-    setJob(null);
     setError("");
-    onCandidate?.(null);
     // 다른 쪽의 적용 목록이 새 쪽 화면에 잠깐 표시되지 않도록 먼저 비운다.
     if (applied.some((p) => p._pageKey !== pageKey)) setApplied([]);
     if (!sessionId || !page?.id || !page.restore_patch_count) {
@@ -98,36 +78,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       .then((info) => { if (!cancelled) setApplied(tagPatches(info.patches, pageKey)); })
       .catch(() => { if (!cancelled) setApplied([]); });
     return () => { cancelled = true; };
-  }, [pageKey, page?.restore_patch_count]);
-
-  // 진행 중인 작업 상태를 가져온다. 화면은 멈추지 않는다.
-  const running = job && (job.status === "queued" || job.status === "running");
-  useEffect(() => {
-    if (!running) return undefined;
-    const timer = setInterval(async () => {
-      try {
-        const next = await api(`/api/restore/job/${job.job_id}`);
-        setJob(next);
-        if (next.status === "done") {
-          // 서버가 끝나는 즉시 적용까지 한다(쪽·탭을 옮겨도 결과가 버려지지 않게). 화면은 적용 결과만 반영한다.
-          if (next.applied) {
-            setJob(null);
-            onCandidate?.(null);
-            finishApplied(next, next.applied);
-          } else {
-            // 예전 서버(자동 적용 전)와의 호환: 후보로 띄우고 적용 버튼을 보인다.
-            onCandidate?.(next.result?.crop_after_url || null, next.meta?.context_rect ? { rect: next.meta.context_rect, regionId: next.meta?.region_id ?? null } : null);
-            setStatus?.(`AI 글자 지우기 후보가 준비됐습니다 (${fmtUsage(next.meta)}). 미리보기에서 확인 후 적용하세요.`);
-          }
-        } else if (next.status === "error") {
-          setError(next.error || "실패했습니다");
-        }
-      } catch (exc) {
-        setError(String(exc.message || exc));
-      }
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [job?.job_id, running]);
+  }, [pageKey, page?.restore_patch_count, patchesVersion]);
 
   async function start() {
     setError("");
@@ -138,61 +89,13 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       const body = redrawing
         ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", areas: toRequestAreas(areas), engine: engine || null }
         : { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx", mode: "erase", engine: engine || null };
-      const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify(body) });
-      setJob(started);
-      onCandidate?.(null);
+      // 진행과 결과는 오른쪽 아래 카드(AiEraseProgress)가 알린다. 쪽·탭을 옮겨도 App이 계속 지켜본다.
+      await onStart(body);
       const ids = [regionId, ...extra].map((id) => `R${id}`).join("·");
       setStatus?.(redrawing ? `효과음 ${areas.length}곳을 한국어로 다시 그립니다. 30초 안팎 걸립니다.` : regionId != null ? `${ids} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
     } catch (exc) {
       setError(String(exc.message || exc));
     }
-  }
-
-  // 적용이 끝난 AI 지움을 화면에 반영하고 알린다. 자동 적용(작업 완료)과 예전 적용 버튼이 함께 쓴다.
-  function finishApplied(doneJob, info) {
-    setApplied(tagPatches(info.patches, pageKey));
-    const target = doneJob.meta?.mode === "redraw" ? `${doneJob.meta.scope === "area" ? "지정한 곳의" : `R${doneJob.meta.region_id}`} 효과음을 한국어로 다시 그려` : doneJob.meta?.region_id != null ? `R${doneJob.meta.region_id} 영역의 AI 지움을` : "AI로 지운 배경을";
-    const redrawNote = doneJob.meta?.mode === "redraw" ? " 그 자리에 번역 글자가 겹쳐 보이면 글자 입히기에서 해당 영역의 글을 비우세요." : "";
-    const rerenderNote = {
-      rendered: "마스크와 최종 출력에 바로 반영했습니다.",
-      kept_ai_translation: "마스크에 반영했습니다. 최종 출력은 AI 통번역 결과라 그대로 두었습니다.",
-      no_final: "마스크에 반영했습니다. 아직 번역 전이라 최종 출력은 번역할 때 함께 만들어집니다.",
-      failed: "마스크에는 반영했지만 최종 출력을 다시 그리지 못했습니다. 글자 입히기에서 다시 렌더하세요.",
-    }[info.final_rerender] || "마스크에 반영했습니다.";
-    const sfxNote = doneJob.meta?.sfx_error ? ` 효과음 찾기는 실패했습니다(${doneJob.meta.sfx_error}).` : doneJob.meta?.sfx_count ? ` 효과음 ${doneJob.meta.sfx_count}개를 찾아 함께 지웠습니다.` : "";
-    setStatus?.(`${target} 적용했습니다 (${fmtUsage(doneJob.meta)}). ${rerenderNote}${sfxNote}${redrawNote} 비교 미리보기에서 결과를 확인하세요. 부족하면 다시 시도할 수 있습니다.`);
-    // 결과를 바로 확인하도록 비교 미리보기에 띄울 내용을 함께 넘긴다.
-    onApplied?.({ patchId: doneJob.job_id, label: patchLabel(doneJob.meta || {}), usage: fmtUsage(doneJob.meta), note: rerenderNote });
-    // 함께 찾은 효과음은 텍스트 기반 영역 후보로 가이드에 추가한다(변경사항 적용을 눌러야 영역이 만들어진다).
-    if (doneJob.meta?.sfx_items?.length) onSfxFound?.(doneJob.meta.sfx_items);
-  }
-
-  async function apply() {
-    if (!job || job.status !== "done") return;
-    setBusy(true);
-    try {
-      let info = await api("/api/restore/accept", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, job_id: job.job_id }) });
-      // 쪽 전체 패치는 하나만 둔다. 쪽 전체 결과를 적용할 때만 이전 쪽 전체 패치를 교체한다.
-      // 영역 패치는 서버가 같은 영역 것만 교체하므로 다른 영역·쪽 전체 패치는 건드리지 않는다.
-      if (job.meta?.region_id == null && job.meta?.scope !== "area") {
-        for (const old of (info.patches || []).filter((p) => p.engine === AI_ERASE_ENGINE && p.id !== job.job_id && p.region_id == null && p.scope !== "area")) {
-          info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: old.id }) });
-        }
-      }
-      setJob(null);
-      onCandidate?.(null);
-      finishApplied(job, info);
-    } catch (exc) {
-      setError(String(exc.message || exc));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function discard() {
-    setJob(null);
-    onCandidate?.(null);
-    setStatus?.("AI 지움 후보를 버렸습니다.");
   }
 
   async function remove(patchId) {
@@ -201,7 +104,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       const info = await api("/api/restore/patch/remove", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, patch_id: patchId }) });
       setApplied(tagPatches(info.patches, pageKey));
       setStatus?.("AI 지움을 되돌렸습니다. 기본 지우기 결과로 돌아갑니다.");
-      onApplied?.();
+      onRemoved?.();
     } catch (exc) {
       setError(String(exc.message || exc));
     } finally {
@@ -267,7 +170,6 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const toggleExtra = (id) => setExtraIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
   // 영역 지우기 창은 왼쪽에 본문 그림을 띄운다
   const picking = Boolean(region?.rect && !redrawing);
-  const done = job?.status === "done";
   const modeChoice = region && confirmMode !== "redraw" ? (
               <fieldset className="ai-erase-scope">
                 <legend>작업</legend>
@@ -291,7 +193,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   );
   const blankCount = areas.filter((area) => !area.korean.trim()).length;
   // 대기 상태에서는 아무것도 그리지 않는다. 시작은 도구 모음의 AI 지우개에서 한다.
-  const showCard = Boolean(running || done || error || (applied.length && !collapsed));
+  const showCard = Boolean(error || (applied.length && !collapsed));
   const showChip = Boolean(!showCard && applied.length && collapsed);
   return (
     <>
@@ -299,9 +201,8 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
         <div className="section compact-section ai-erase-section">
           <div className="ai-erase-head">
             <h2>AI 글자 지우기</h2>
-            {!running && !done ? <button className="icon-button ai-erase-close" onClick={() => { setError(""); setCollapsed(true); }} aria-label="이 카드 접기" title="카드를 작은 칩으로 접습니다. 쪽을 옮겨도 접힌 채로 있고, 칩을 누르면 다시 펼칩니다(적용된 AI 지움은 그대로 유지됩니다)">×</button> : null}
+            <button className="icon-button ai-erase-close" onClick={() => { setError(""); setCollapsed(true); }} aria-label="이 카드 접기" title="카드를 작은 칩으로 접습니다. 쪽을 옮겨도 접힌 채로 있고, 칩을 누르면 다시 펼칩니다(적용된 AI 지움은 그대로 유지됩니다)">×</button>
           </div>
-          {running ? <p className="hint">지우는 중… 20초 안팎 걸립니다.</p> : null}
           {applied.map((patch) => (
             <div className="ai-erase-applied" key={patch.id}>
               <span>{patchLabel(patch)} 적용됨{patch.accepted_at ? ` · ${patch.accepted_at.replace("T", " ").slice(5, 16)}` : ""}</span>
@@ -309,15 +210,6 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 title="이 AI 지움을 취소하고 기본 지우기 결과(LaMa 등)로 되돌립니다">되돌리기</button>
             </div>
           ))}
-          {done ? (
-            <>
-              <p className="hint">후보: {fmtUsage(job.meta)} · 비교 미리보기 "마스크"의 AI 후보 화면에서 주황색으로 표시한 곳을 확인하세요.</p>
-              <div className="side-action-grid">
-                <button className="primary" onClick={apply} disabled={busy}>적용</button>
-                <button onClick={discard} disabled={busy}>버리기</button>
-              </div>
-            </>
-          ) : null}
           {error ? <div className="restore-error">{error}</div> : null}
         </div>
       ) : null}

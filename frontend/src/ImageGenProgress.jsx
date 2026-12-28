@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 const STATUS_LABEL = { queued: "대기", running: "만드는 중", done: "완료", skipped: "건너뜀", failed: "실패" };
 
-function clock(ms) {
+export function clock(ms) {
   const sec = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }

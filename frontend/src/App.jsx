@@ -13,7 +13,9 @@ import StartScreen from "./StartScreen.jsx";
 import ImagePreview from "./ImagePreview.jsx";
 import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import OcrBatchPrompt, { LastPagePrompt } from "./OcrBatchPrompt.jsx";
+import AiEraseProgress from "./AiEraseProgress.jsx";
 import ImageGenProgress from "./ImageGenProgress.jsx";
+import { finishedTexts, isActiveErase } from "./aiEraseJobs.js";
 import useImageGenQueue from "./hooks/useImageGenQueue.js";
 import ImageGenerationPanel from "./ImageGenerationPanel.jsx";
 import { effectiveRoute, routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
@@ -91,6 +93,7 @@ import { ENGINE_NAMES, guidanceEquals, guidanceHistoryItems as buildGuidanceHist
 import { ocrStateForImage as ocrStateOf, ocrDetailForImage as ocrDetailOf, ocrProgressForImage, isAiTranslatedFinal, isImageGenerationFallback } from "./ocrStatus.js";
 import { emptyOverlayHistory, recordOverlayHistory as recordOverlayHistoryEntry, takeOverlayHistoryStep } from "./overlayHistory.js";
 import useRecentSessions from "./hooks/useRecentSessions.js";
+import useAiEraseJobs from "./hooks/useAiEraseJobs.js";
 import useBusyTasks from "./hooks/useBusyTasks.js";
 import useAutoAnalysis from "./hooks/useAutoAnalysis.js";
 import { PREFETCH_LOOKAHEAD } from "./prefetchPlan.js";
@@ -420,9 +423,9 @@ export default function App() {
   const [routeBusy, setRouteBusy] = useState(false);
   const [generationStatus, setGenerationStatus] = useState(null);
   const [guidanceCompareMode, setGuidanceCompareMode] = useState("auto");
-  const [aiEraseCandidateUrl, setAiEraseCandidateUrl] = useState(null);
-  // AI 지움 후보가 바꾼 곳({ rect, regionId }). 마스크 비교 화면의 후보 표시에 쓴다.
-  const [aiEraseCandidateMark, setAiEraseCandidateMark] = useState(null);
+  // AI 지우개·효과음 다시 그리기 작업. 쪽·탭을 옮겨도 계속 지켜본다.
+  const eraseJobs = useAiEraseJobs();
+  const [aiPatchesVersion, setAiPatchesVersion] = useState(0);
   // 방금 끝난 AI 지움({ pageId, patchId, label, usage, note, before }). 비교 미리보기에 결과를 띄우고 전·후 비교와 다시 시도를 안내한다.
   const [aiEraseReview, setAiEraseReview] = useState(null);
   // 마스크·최종 출력 탭 안의 [지금 | 후보] 선택. null이면 상황에 맞는 기본값을 쓴다.
@@ -590,10 +593,8 @@ export default function App() {
   const finalCurrentUrl = pageExcluded ? selected?.input_url : selected?.final_url;
   const shownEraseReview = !pageExcluded && aiEraseReview?.pageId === selected?.id ? aiEraseReview : null;
   const showsEraseBefore = Boolean(shownEraseReview?.before && selected?.masked_url);
-  // 후보는 별도 탭 대신 같은 성격의 탭 안에서 [지금 | 후보]로 바꿔 본다: AI 지움 후보는 마스크, 생성 결과는 최종 출력.
-  const aiCandidateUrl = pageExcluded ? null : aiEraseCandidateUrl;
+  // 생성 후보는 별도 탭 대신 최종 출력 탭 안에서 [지금 | 후보]로 바꿔 본다.
   const generatedCandidateUrl = pageExcluded ? null : latestGeneratedCandidate?.preview_url || null;
-  const maskedShowsCandidate = Boolean(aiCandidateUrl) && (compareVariant.masked !== "current" || !maskedCurrentUrl);
   const finalShowsCandidate = Boolean(generatedCandidateUrl) && (compareVariant.final === "candidate" || !finalCurrentUrl || (compareVariant.final == null && generationRecommended && !pageAiTranslated));
   // 지웠지만 아직 적용 전인 영역(제외 기록이 걸린 현재 영역). 마스크 미리보기에서 그 자리를 원본으로 먼저 보여 준다.
   const pendingDeletedShapes = useMemo(() => {
@@ -607,14 +608,14 @@ export default function App() {
     return shapes.length ? shapes : null;
   }, [guidanceDirty, selected, guidance]);
   const guidanceCompareTabs = [
-    ["masked", "마스크", maskedShowsCandidate ? aiCandidateUrl : showsEraseBefore ? selected.masked_url : maskedCurrentUrl || aiCandidateUrl],
+    ["masked", "마스크", showsEraseBefore ? selected.masked_url : maskedCurrentUrl],
     ["source", "원본", selected?.input_url],
     ["final", "최종 출력", finalShowsCandidate ? generatedCandidateUrl : finalCurrentUrl || generatedCandidateUrl],
     ["sheet", "OCR 시트", pageExcluded ? selected?.input_url : selected?.indexed_sheet_url],
   ];
   // AI 통번역으로 생성한 페이지는 다른 장을 다녀와도 기본 비교 미리보기에서 '최종 출력'을 우선 보여 준다.
   const preferredCompareMode = guidanceCompareMode === "auto"
-    ? (aiCandidateUrl ? "masked" : pageAiTranslated ? "final" : latestGeneratedCandidate && generationRecommended ? "final" : "masked")
+    ? (pageAiTranslated ? "final" : latestGeneratedCandidate && generationRecommended ? "final" : "masked")
     : guidanceCompareMode;
   const guidanceCompareTab = guidanceCompareTabs.find(([id, _label, url]) => id === preferredCompareMode && url) || guidanceCompareTabs.find(([_id, _label, url]) => url) || guidanceCompareTabs[0];
   const effectiveGuidanceCompareMode = guidanceCompareTab?.[0] || guidanceCompareMode;
@@ -657,17 +658,14 @@ export default function App() {
   // 이 영역에 적용된 AI 지움 패치(영역 모드). 있으면 지우기 줄의 "AI"가 선택된 상태다.
   const [aiPatches, setAiPatches] = useState([]);
   const regionAiPatch = selectedIsTextBased ? aiPatches.find((patch) => patchTargetsRegion(patch, selectedGuidanceRegion)) || null : null;
-  // 마스크 비교 화면 위 AI 지움 경계. 후보를 보는 중이면 후보가 바꿀 곳(주황), 아니면 적용된 AI 지움(파랑, 이름표 없음).
+  // 마스크 비교 화면 위 AI 지움 경계(파랑, 이름표 없음).
   const aiEraseMarks = useMemo(() => {
     if (!showAiEraseMarks || pageExcluded || effectiveGuidanceCompareMode !== "masked") return null;
-    if (maskedShowsCandidate) {
-      return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
-    }
     return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
       // rect는 AI에 보낸 잘라낸 범위라 실제로 바꾼 곳(지정한 효과음 사각형, 영역)이 있으면 그쪽에 그린다.
       id: patch.id, rect: patch.area_rects?.length === 1 ? patch.area_rects[0] : Array.isArray(patch.region_rect) ? patch.region_rect : patch.rect, kind: "applied",
     }));
-  }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, maskedShowsCandidate, aiEraseCandidateMark, aiPatches]);
+  }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, aiPatches]);
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
   const autoEngine = selectedIsTextBased && ENGINE_NAMES[selectedGuidanceRegion.inpaint_engine_used] ? selectedGuidanceRegion.inpaint_engine_used : DEFAULT_ERASE_ENGINE;
   const effectiveEngine = enginePending || autoEngine;
@@ -1588,25 +1586,39 @@ export default function App() {
     if (hydrationPendingRef.current) window.setTimeout(tick, intervalMs);
   }
 
-  // AI 지움 후보가 생기면 비교 미리보기를 그 탭으로 돌리고, 사라지면 자동 선택으로 되돌린다.
-  function handleAiEraseCandidate(url, mark = null) {
-    setAiEraseCandidateUrl(url || null);
-    setAiEraseCandidateMark(url ? mark : null);
+  // AI 지움이 끝나면 접어 둔 비교 미리보기도 펴서 결과를 바로 보여 준다. 함께 찾은 효과음은 영역 후보로 넣는다(변경사항 적용을 눌러야 영역이 된다).
+  function showFinishedErase(item) {
+    const texts = finishedTexts(item.job);
+    setAiEraseReview({ ...texts.review, pageId: item.id, before: false });
     setCompareVariant((current) => ({ ...current, masked: null }));
-    setGuidanceCompareMode(url ? "masked" : "auto");
+    setGuidanceCompareMode("masked");
+    if (secondaryPanes.compare === false) toggleSecondaryPane("compare");
+    setAiPatchesVersion((version) => version + 1);
+    reloadSelectedPage();
+    if (item.job.meta?.sfx_items?.length) addSfxRegions(item.job.meta.sfx_items);
+    setStatus(texts.status);
   }
 
-  // AI 지움이 끝나면 접어 둔 비교 미리보기도 펴서 결과를 바로 보여 준다(칠한 표시로 바뀐 곳을 알 수 있다).
-  function handleAiEraseApplied(result) {
-    if (result) {
-      setAiEraseReview({ ...result, pageId: selectedIdRef.current, before: false });
-      setCompareVariant((current) => ({ ...current, masked: null }));
-      setGuidanceCompareMode("masked");
-      if (secondaryPanes.compare === false) toggleSecondaryPane("compare");
-    } else {
-      setAiEraseReview(null);
-    }
+  function handleAiEraseRemoved() {
+    setAiEraseReview(null);
     return reloadSelectedPage();
+  }
+
+  async function viewEraseResult(item) {
+    const image = images.find((img) => img.id === item.id);
+    if (!image) return;
+    await selectImage(image);
+    if (selectedIdRef.current !== item.id) return; // 저장하지 않은 편집 때문에 이동을 취소했다
+    setActiveTab("guidance"); // 이 쪽의 영역 분석 화면이 열리면 아래 효과가 결과를 띄운다
+  }
+
+  async function retryErase(item) {
+    try {
+      await eraseJobs.start(item);
+      eraseJobs.remove(item.key);
+    } catch (err) {
+      setStatus(`AI 작업을 다시 시작하지 못했습니다: ${err.message}`);
+    }
   }
 
   async function undoReviewedAiErase() {
@@ -1795,6 +1807,16 @@ export default function App() {
     setSelectedTg(null); setSelectedGuidanceRegionId(null);
     setSelectedRegionTracked(null);
   }, [selectedDetailKey]);
+
+  // 끝난 AI 지움은 그 쪽의 영역 분석 화면을 보고 있을 때 띄운다. 다른 쪽·탭에 있었으면 돌아왔을 때 띄운다.
+  // 위 효과가 페이지 가이드를 새로 채운 뒤에 돌아야 찾은 효과음이 덮이지 않는다.
+  useEffect(() => {
+    if (activeTab !== "guidance" || !selected?.detail_loaded) return;
+    const item = eraseJobs.items.find((row) => row.status === "done" && !row.viewed && row.sid === sessionId && row.id === selected.id);
+    if (!item) return;
+    eraseJobs.markViewed(item.key);
+    showFinishedErase(item);
+  }, [eraseJobs.items, activeTab, sessionId, selectedDetailKey]);
 
   useEffect(() => {
     currentGuidanceRef.current = guidance;
@@ -3944,10 +3966,11 @@ export default function App() {
       region={aiEraseTarget === "region" && selectedGuidanceRegion ? { id: regionId(selectedGuidanceRegion), rect: aiEraseRegionRect(selectedGuidanceRegion) } : null}
       pageRegions={guidanceRegions.map((item) => ({ id: regionId(item), rect: aiEraseRegionRect(item) })).filter((item) => item.id != null && item.rect)}
       disabled={anyBusy || selected?.processing_excluded}
-      onCandidate={handleAiEraseCandidate}
-      onApplied={handleAiEraseApplied}
+      running={eraseJobs.items.some((item) => isActiveErase(item) && item.sid === sessionId && item.id === selected?.id)}
+      patchesVersion={aiPatchesVersion}
+      onStart={(request) => eraseJobs.start({ sid: sessionId, id: selected.id, name: selected.name || selected.id, request })}
+      onRemoved={handleAiEraseRemoved}
       onPatches={setAiPatches}
-      onSfxFound={addSfxRegions}
       setStatus={setStatus}
       ocrModel={effectiveOcrModel}
       imageCatalog={imageCatalog}
@@ -3955,7 +3978,6 @@ export default function App() {
       confirmOpen={aiEraseConfirmOpen}
       confirmMode={aiEraseTarget === "region" ? aiEraseMode : "erase"}
       onConfirmClose={() => setAiEraseConfirmOpen(false)}
-      onRequestConfirm={() => setAiEraseConfirmOpen(true)}
     />
   );
 
@@ -4207,13 +4229,9 @@ export default function App() {
                   <button type="button" className="primary" onClick={() => setAiEraseReview(null)}>확인</button>
                 </span>
               </div> : null}
-              {!shownEraseReview && effectiveGuidanceCompareMode === "masked" && (aiCandidateUrl || aiPatches.length) ? <div className="compare-variant-strip">
-                {aiCandidateUrl ? <div className="compare-variant-toggle" role="group" aria-label="마스크 비교 대상">
-                  <button type="button" className={!maskedShowsCandidate ? "active" : ""} onClick={() => setCompareVariant((current) => ({ ...current, masked: "current" }))} disabled={!maskedCurrentUrl}>지금 마스크</button>
-                  <button type="button" className={maskedShowsCandidate ? "active candidate" : "candidate"} onClick={() => setCompareVariant((current) => ({ ...current, masked: "candidate" }))}>AI 지움 후보</button>
-                </div> : <span>AI 지움 {aiPatches.length}건 적용됨</span>}
+              {!shownEraseReview && effectiveGuidanceCompareMode === "masked" && aiPatches.length ? <div className="compare-variant-strip">
+                <span>AI 지움 {aiPatches.length}건 적용됨</span>
                 <label className="compare-variant-check"><input type="checkbox" checked={showAiEraseMarks} onChange={(event) => { setShowAiEraseMarks(event.target.checked); writeStored("ct.aiEraseMarks", event.target.checked); }} />AI로 지운 곳 경계 표시</label>
-                {aiCandidateUrl ? <small>적용·버리기는 오른쪽 AI 글자 지우기 카드에서 합니다.</small> : null}
               </div> : null}
               {effectiveGuidanceCompareMode === "final" && generatedCandidateUrl ? <div className="compare-variant-strip">
                 <div className="compare-variant-toggle" role="group" aria-label="최종 출력 비교 대상">
@@ -4246,10 +4264,10 @@ export default function App() {
               <ImagePreview
                 src={guidanceCompareUrl}
                 marks={aiEraseMarks}
-                restoreSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
+                restoreSrc={effectiveGuidanceCompareMode === "masked" && !pageExcluded ? selected?.input_url : null}
                 restoreShapes={pendingDeletedShapes}
-                layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.input_url : null}
-                layerOverlaySrc={effectiveGuidanceCompareMode === "masked" && !maskedShowsCandidate && !pageExcluded ? selected?.cleaning_layer_url : null}
+                layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !pageExcluded ? selected?.input_url : null}
+                layerOverlaySrc={effectiveGuidanceCompareMode === "masked" && !pageExcluded ? selected?.cleaning_layer_url : null}
                 syncView={editorViewState}
                 compareBeforeSrc={effectiveGuidanceCompareMode !== "source" && effectiveGuidanceCompareMode !== "sheet" ? selected?.input_url : null}
               />
@@ -5399,16 +5417,27 @@ export default function App() {
         onCropped={handlePageCropped}
         onSplit={handlePageSplit}
       />
-      <ImageGenProgress
-        queue={genQueue.queue}
-        summary={genQueue.summary}
-        images={images}
-        sessionId={sessionId}
-        onView={viewGenResult}
-        onRetry={(item) => genQueue.enqueue([{ sid: item.sid, id: item.id, name: item.name, request: item.request }])}
-        onCancel={(item) => genQueue.cancel(item.key)}
-        onClear={genQueue.clearFinished}
-      />
+      <div className="ai-progress-stack">
+        <AiEraseProgress
+          items={eraseJobs.items}
+          summary={eraseJobs.summary}
+          images={images}
+          sessionId={sessionId}
+          onView={viewEraseResult}
+          onRetry={retryErase}
+          onClear={eraseJobs.clearFinished}
+        />
+        <ImageGenProgress
+          queue={genQueue.queue}
+          summary={genQueue.summary}
+          images={images}
+          sessionId={sessionId}
+          onView={viewGenResult}
+          onRetry={(item) => genQueue.enqueue([{ sid: item.sid, id: item.id, name: item.name, request: item.request }])}
+          onCancel={(item) => genQueue.cancel(item.key)}
+          onClear={genQueue.clearFinished}
+        />
+      </div>
       <ShortcutHelp open={helpOpen} activeTab={activeTab} onClose={() => setHelpOpen(false)} />
       {guidanceNotice ? (
         <div className="notice-backdrop" role="presentation" onClick={() => setGuidanceNotice(null)}>

@@ -3483,7 +3483,11 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .ocr-batch-toast.running small { color: var(--muted, #64748b); }
 .ocr-batch-failed { color: var(--ink-red); }
 /* 이미지 통번역 진행 창: OCR 진행 표시와 겹치지 않게 그 위에 둔다 */
-.image-gen-toast { bottom: 150px; display: grid; gap: 8px; padding: 10px 14px; width: min(380px, calc(100vw - 32px)); }
+/* 통번역 카드와 AI 그림 작업(지우개·효과음) 카드가 같은 자리에 쌓인다. */
+.ai-progress-stack { position: fixed; right: 16px; bottom: 150px; z-index: var(--z-toast); display: grid; justify-items: end; gap: 10px; pointer-events: none; }
+.ai-progress-stack > * { pointer-events: auto; }
+.ocr-batch-toast.image-gen-toast { position: static; }
+.image-gen-toast { display: grid; gap: 8px; padding: 10px 14px; width: min(380px, calc(100vw - 32px)); }
 .image-gen-toast.finished { border-color: var(--blue, #2563eb); }
 .image-gen-toast p { margin: 0; font-size: 13px; }
 .image-gen-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -3492,14 +3496,14 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .image-gen-list li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .image-gen-list img, .image-gen-thumb-empty { width: 34px; height: 46px; object-fit: cover; border-radius: 4px; background: var(--panel-2, #f1f5f9); }
 .image-gen-list div { display: grid; gap: 2px; min-width: 0; }
-.image-gen-list b { font-size: 12px; }
+.image-gen-list b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .image-gen-list li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .image-gen-list em { font-style: normal; font-weight: 700; }
 .image-gen-list .running em { color: #2563eb; }
 .image-gen-list .done em { color: var(--ink-green); }
 .image-gen-list .failed em { color: var(--ink-red); }
 .image-gen-list button { min-height: 26px; padding: 2px 10px; font-size: 11px; }
-.image-gen-chip { position: fixed; right: 16px; bottom: 150px; z-index: var(--z-toast); min-height: 30px; padding: 4px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
+.image-gen-chip { min-height: 30px; padding: 4px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
 .ocr-batch-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ocr-batch-size { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted, #64748b); font-size: 12px; }
 .ocr-batch-size span { white-space: nowrap; }
@@ -5711,10 +5715,10 @@ button:disabled .paid-tag { opacity: .55; }
 .inplace-toolbar-dock.peeking { opacity: 0; pointer-events: none; }
 .inplace-toolbar-dock.peeking .inplace-toolbar { pointer-events: none; }
 
-/* 번역 알림과 AI 통번역 목록이 함께 뜨면 겹치지 않게 옆으로 나란히 둔다. 좁은 화면에서는 위로 올린다. */
-body:has(.ocr-batch-toast:not(.image-gen-toast)) :is(.image-gen-toast, .image-gen-chip) { right: 372px; bottom: 48px; }
+/* 번역 알림과 AI 작업 카드가 함께 뜨면 겹치지 않게 옆으로 나란히 둔다. 좁은 화면에서는 위로 올린다. */
+body:has(.ocr-batch-toast:not(.image-gen-toast)) .ai-progress-stack { right: 372px; bottom: 48px; }
 @media (max-width: 800px) {
-  body:has(.ocr-batch-toast:not(.image-gen-toast)) :is(.image-gen-toast, .image-gen-chip) { right: 16px; bottom: 230px; }
+  body:has(.ocr-batch-toast:not(.image-gen-toast)) .ai-progress-stack { right: 16px; bottom: 230px; }
 }
 
 .auto-preview-toggle .overlay-unsaved { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; color: var(--ink-amber); white-space: nowrap; }
