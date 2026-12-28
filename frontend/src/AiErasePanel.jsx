@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./lib.js";
-import SfxReferencePanel from "./SfxReferencePanel.jsx";
-import AreaPicker from "./AreaPicker.jsx";
+import SfxRedrawEditor from "./SfxRedrawEditor.jsx";
+import { toRequestAreas } from "./sfxAreas.js";
 import EraseRegionPicker from "./EraseRegionPicker.jsx";
 import { routeInfo, routeOptions, routeWarning } from "./imageRoutes.js";
 
@@ -17,7 +17,10 @@ function tagPatches(patches, pageKey) {
 
 function patchLabel(patch) {
   if (Array.isArray(patch.region_ids) && patch.region_ids.length > 1) return `영역 ${patch.region_ids.map((id) => `R${id}`).join("·")}`;
-  if (patch.mode === "redraw") return `${patch.scope === "area" ? `지정 영역 ${patch.area_rects?.length || 1}곳` : `영역 R${patch.region_id}`} · 효과음 다시 그림${patch.redraw_text ? ` "${patch.redraw_text}"` : ""}`;
+  if (patch.mode === "redraw") {
+    const where = patch.scope === "area" ? "효과음" : `영역 R${patch.region_id} 효과음`;
+    return `${where}${patch.area_rects?.length > 1 ? ` ${patch.area_rects.length}곳` : ""} 다시 그림${patch.redraw_text ? ` "${patch.redraw_text}"` : ""}`;
+  }
   if (patch.region_id != null) return `영역 R${patch.region_id}`;
   if (patch.scope === "regions") return patch.sfx_count > 0 ? `쪽 전체 · 대화 영역 + 효과음 ${patch.sfx_count}개` : "쪽 전체 · 대화 영역만";
   return "쪽 전체 · 모든 글자";
@@ -54,27 +57,18 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   const [scope, setScope] = useState("regions_sfx");
   // 영역 모드에서 함께 지울 영역(R 번호). 고른 영역들을 모두 감싸는 크롭 하나로 한 번에 보낸다.
   const [extraIds, setExtraIds] = useState([]);
-  // 영역 모드의 작업: erase=글자 지우기, redraw=효과음을 한국어로 다시 그리기. 그릴 글은 비우면 번역문을 쓴다.
+  // 영역 모드의 작업: erase=글자 지우기, redraw=효과음을 한국어로 다시 그리기
   const [mode, setMode] = useState("erase");
-  const [redrawText, setRedrawText] = useState("");
-  const [redrawLayout, setRedrawLayout] = useState("");
-  // 의성어 제안: 모델이 장면을 보고 고른 후보(배치 지시 포함). 대응표 후보는 비용 추정 응답(estimate.presets)으로 바로 온다.
-  const [suggest, setSuggest] = useState(null);
-  // 다시 그리기 위치: 쪽 위에 직접 그린 사각형들({ rect: [x, y, w, h], text?: 효과음 찾기가 읽은 글 }). 효과음은 영역 R로 잘 잡히지 않는다.
+  // 다시 그릴 효과음들. 한 항목이 '쪽 위 사각형 하나 = 그릴 한국어 하나'다(sfxAreas.js).
   const [areas, setAreas] = useState([]);
-  const [origText, setOrigText] = useState("");
-  const [locating, setLocating] = useState(false);
   // 이번 한 번만 다른 경로로 보낼 때 고른다. 빈 값은 프로젝트 설정이고, 창을 열 때마다 되돌아간다.
   const [engine, setEngine] = useState("");
-  useEffect(() => { setExtraIds([]); setMode("erase"); setRedrawText(""); setRedrawLayout(""); setSuggest(null); setAreas([]); setOrigText(""); }, [region?.id, page?.id]);
+  useEffect(() => { setExtraIds([]); setMode("erase"); setAreas([]); }, [region?.id, page?.id]);
   // 확인 창은 연 곳에 맞는 작업으로 시작한다(지우기 줄의 AI=지우기, 효과음 줄·AI 도구=다시 그리기). 창 안에서 바꿀 수 있다.
-  // 영역을 골라 둔 채 다시 그리기로 열면 그 영역 사각형을 첫 지정으로 넣어 둔다(지우고 다시 그릴 수 있다).
   useEffect(() => {
     if (!confirmOpen) return;
-    const next = confirmMode === "redraw" ? "redraw" : "erase";
-    setMode(next);
+    setMode(confirmMode === "redraw" ? "redraw" : "erase");
     setEngine("");
-    if (next === "redraw" && region?.rect) setAreas((current) => (current.length ? current : [{ rect: region.rect.map(Math.round) }]));
   }, [confirmOpen, confirmMode]);
   const redrawing = mode === "redraw";
   const imageJob = redrawing ? "redraw" : "erase";
@@ -139,15 +133,15 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     try {
       const regionId = region?.id ?? null;
       const extra = regionId != null && !redrawing ? extraIds.filter((id) => id !== regionId) : [];
-      // 다시 그리기는 직접 그린 사각형으로 보낸다. 영역 번호는 원문·번역문을 가져오는 데만 쓴다.
+      // 다시 그리기는 직접 그린 사각형으로 보낸다. 사각형마다 그릴 글이 짝지어 있다.
       const body = redrawing
-        ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, mode: "redraw", rects: areas.map((a) => a.rect), redraw_original: origText.trim() || null, redraw_text: redrawText.trim() || null, redraw_layout: redrawLayout.trim() || null, engine: engine || null }
+        ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", areas: toRequestAreas(areas), engine: engine || null }
         : { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: extra, scope: regionId == null ? (scope === "regions_sfx" ? "regions" : scope) : "page", include_sfx: regionId == null && scope === "regions_sfx", mode: "erase", engine: engine || null };
       const started = await api("/api/restore/ai-erase", { method: "POST", body: JSON.stringify(body) });
       setJob(started);
       onCandidate?.(null);
       const ids = [regionId, ...extra].map((id) => `R${id}`).join("·");
-      setStatus?.(redrawing ? `지정한 ${areas.length}곳의 효과음을 한국어로 다시 그립니다. 30초 안팎 걸립니다.` : regionId != null ? `${ids} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
+      setStatus?.(redrawing ? `효과음 ${areas.length}곳을 한국어로 다시 그립니다. 30초 안팎 걸립니다.` : regionId != null ? `${ids} 영역을 AI로 지웁니다. 20초 안팎 걸립니다.` : "AI 글자 지우기를 시작했습니다. 20초 안팎 걸립니다.");
     } catch (exc) {
       setError(String(exc.message || exc));
     }
@@ -217,23 +211,23 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   // 확인 창이 열려 있는 동안 보낼 크롭 크기로 비용을 추정한다(함께 지울 영역을 바꿀 때마다 다시). 모델 호출은 없다.
   const [estimate, setEstimate] = useState(null);
   const extraKey = extraIds.join(",");
-  // 묶을 영역이 바뀌면 이전 제안은 다른 효과음 기준이라 비운다.
-  useEffect(() => { setSuggest(null); }, [extraKey, areaKey]);
   useEffect(() => {
     if (!confirmOpen || !sessionId || !page?.id) return undefined;
+    if (redrawing && !areas.length) { setEstimate(null); return undefined; }
     let cancelled = false;
     setEstimate((current) => (current ? { ...current, loading: true } : { loading: true }));
     const regionId = region?.id ?? null;
     const body = redrawing
-      ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, mode: "redraw", rects: areas.map((a) => a.rect), redraw_original: origText.trim() || null, engine: engine || null }
+      ? { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, mode: "redraw", areas: toRequestAreas(areas), engine: engine || null }
       : { session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null, region_id: regionId, extra_region_ids: regionId != null ? extraIds : [], mode: "erase", engine: engine || null };
     api("/api/restore/ai-erase/estimate", { method: "POST", body: JSON.stringify(body) })
       .then((result) => { if (!cancelled) setEstimate(result); })
       .catch(() => { if (!cancelled) setEstimate({ failed: true }); });
     return () => { cancelled = true; };
-  }, [confirmOpen, sessionId, page?.id, region?.id, extraKey, ocrModel, redrawing, engine, imageRoutes, areaKey, origText]);
+  }, [confirmOpen, sessionId, page?.id, region?.id, extraKey, ocrModel, redrawing, engine, imageRoutes, areaKey]);
 
   function costText() {
+    if (redrawing && !areas.length) return "효과음을 지정하면 계산합니다";
     const fallback = region ? "한 영역에 약 2센트" : "한 장에 약 3~5센트";
     if (estimate?.plan_usage) return "API 비용 없음 (ChatGPT 요금제 사용량에서 차감)";
     if (!estimate || (estimate.loading && estimate.estimated_cost_usd == null)) return "추정 중…";
@@ -254,38 +248,6 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
     return () => window.removeEventListener("keydown", onKey, true);
   }, [confirmOpen]);
 
-  async function askSuggest() {
-    setSuggest({ loading: true });
-    try {
-      const result = await api("/api/restore/ai-erase/sfx-suggest", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, region_id: region?.id ?? null, rects: areas.map((a) => a.rect), original: origText.trim() || null, ocr_model: ocrModel || null }) });
-      setSuggest(result);
-      if (result.reading && !origText.trim()) setOrigText(result.reading);
-    } catch (exc) {
-      setSuggest({ error: String(exc.message || exc) });
-    }
-  }
-
-  // 효과음 위치 자동 찾기: 쪽에서 효과음 후보 위치와 읽기를 받아 사각형으로 채운다(모델 호출 1회, 센트 미만).
-  async function locateAreas() {
-    setLocating(true);
-    try {
-      const result = await api("/api/sfx/locate", { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: page.id, ocr_model: ocrModel || null }) });
-      const found = (result.items || []).map((item) => ({ rect: item.rect.map(Math.round), text: item.text || "" }));
-      if (!found.length) setStatus?.("찾은 효과음이 없습니다. 직접 사각형을 그려 지정하세요.");
-      setAreas((current) => [...current, ...found]);
-      if (!origText.trim()) setOrigText(found.map((a) => a.text).filter(Boolean).join(""));
-    } catch (exc) {
-      setStatus?.(`효과음 위치 찾기 실패: ${exc.message || exc}`);
-    } finally {
-      setLocating(false);
-    }
-  }
-
-  function pickCandidate(item) {
-    setRedrawText(item.text);
-    if (item.layout) setRedrawLayout(item.layout);
-  }
-
   async function confirmStart() {
     onConfirmClose?.();
     await start();
@@ -305,6 +267,28 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
   // 영역 지우기 창은 왼쪽에 본문 그림을 띄운다
   const picking = Boolean(region?.rect && !redrawing);
   const done = job?.status === "done";
+  const modeChoice = region && confirmMode !== "redraw" ? (
+              <fieldset className="ai-erase-scope">
+                <legend>작업</legend>
+                <label><input type="radio" name="ai-erase-mode" checked={mode === "erase"} onChange={() => setMode("erase")} /> 글자 지우기 <small>글자를 지운 배경을 받아 글자 획 주변에만 합성합니다. 번역은 글자 입히기에서 얹습니다.</small></label>
+                <label><input type="radio" name="ai-erase-mode" checked={mode === "redraw"} onChange={() => setMode("redraw")} /> 효과음 다시 그리기 <small>그림 위 효과음을 같은 화풍의 한국어로 다시 그립니다. 위치는 쪽 위에서 직접 지정합니다.</small></label>
+              </fieldset>
+            ) : null;
+  const facts = (
+            <dl className="ai-erase-facts">
+              <div><dt>경로</dt><dd>
+                <select value={engine} onChange={(event) => setEngine(event.target.value)} aria-label="이미지 경로">
+                  <option value="">프로젝트 설정 · {routeInfo(imageCatalog, imageRoutes, imageJob)?.label || "기본"}</option>
+                  {routeOptions(imageCatalog, imageJob).map((item) => <option key={item.id} value={item.id}>이번만 · {item.label}</option>)}
+                </select>
+                {pickedRoute ? <small> {pickedRoute.billing}</small> : null}
+                {routeWarning(imageCatalog, pickedRoutes, imageJob) ? <small className="image-route-warn"> {routeWarning(imageCatalog, pickedRoutes, imageJob)}</small> : null}
+              </dd></div>
+              <div><dt>시간</dt><dd>{pickedModel.startsWith("codex:") ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
+              <div><dt>비용</dt><dd>{costText()} {estimate?.plan_usage ? null : <small>외부 API 요금이 발생합니다</small>}</dd></div>
+            </dl>
+  );
+  const blankCount = areas.filter((area) => !area.korean.trim()).length;
   // 대기 상태에서는 아무것도 그리지 않는다. 시작은 도구 모음의 AI 지우개에서 한다.
   const showCard = Boolean(running || done || error || (applied.length && !collapsed));
   const showChip = Boolean(!showCard && applied.length && collapsed);
@@ -342,79 +326,21 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
       {confirmOpen ? (
         <div className="ai-erase-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onConfirmClose?.(); }}>
           <div className={`ai-erase-dialog${redrawing ? " xwide" : picking ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ai-erase-title">
-            <h2 id="ai-erase-title">{redrawing ? "효과음을 한국어로 다시 그릴까요?" : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
+            <h2 id="ai-erase-title">{redrawing ? "효과음을 한국어로 다시 그리기" : region ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 영역을 AI로 지울까요?` : "AI로 글자를 지울까요?"}</h2>
             <div className={redrawing || picking ? "ai-erase-columns" : undefined}>
             {picking ? <EraseRegionPicker imageUrl={page.input_url} region={region} nearby={nearbyRegions} extraIds={extraIds} onToggle={toggleExtra} /> : null}
             {redrawing ? (
-              <div className="ai-erase-area">
-                <AreaPicker imageUrl={page?.input_url} areas={areas} onChange={setAreas} />
-                <div className="ai-erase-chips">
-                  <button type="button" onClick={locateAreas} disabled={locating}>{locating ? "찾는 중…" : "효과음 위치 자동 찾기"}</button>
-                  <small>모델이 찾은 후보 사각형을 더합니다(센트 미만). 맞지 않으면 ×로 빼고 직접 그리세요.</small>
-                </div>
-              </div>
-            ) : null}
-            <div className="ai-erase-main">
-            {region && confirmMode !== "redraw" ? (
-              <fieldset className="ai-erase-scope">
-                <legend>작업</legend>
-                <label><input type="radio" name="ai-erase-mode" checked={mode === "erase"} onChange={() => setMode("erase")} /> 글자 지우기 <small>글자를 지운 배경을 받아 글자 획 주변에만 합성합니다. 번역은 글자 입히기에서 얹습니다.</small></label>
-                <label><input type="radio" name="ai-erase-mode" checked={mode === "redraw"} onChange={() => setMode("redraw")} /> 효과음 다시 그리기 <small>그림 위 효과음을 같은 화풍의 한국어로 다시 그립니다. 위치는 쪽 위에 직접 사각형으로 지정합니다(이 영역 사각형을 처음 값으로 넣어 둡니다).</small></label>
-              </fieldset>
-            ) : null}
-            {redrawing ? (
-              <label className="ai-erase-redraw-text">
-                <span>일본어 원문 (선택) <small>효과음 읽기. 비우면 영역 OCR 원문을 씁니다. 대응표 검색과 제안에 쓰입니다.</small></span>
-                <input type="text" value={origText} onChange={(event) => setOrigText(event.target.value)} placeholder={estimate?.original ? `비우면 "${estimate.original.replace(/\n/g, " ")}"` : "예: ギン"} />
-              </label>
-            ) : null}
-            {redrawing ? (
-              <label className="ai-erase-redraw-text">
-                <span>그릴 한국어 <small>직접 입력하거나 오른쪽 대응표·제안에서 고르세요. 이 글이 그대로 이미지 모델 지시에 들어갑니다.</small></span>
-                <input type="text" value={redrawText} onChange={(event) => setRedrawText(event.target.value)}
-                  placeholder={estimate?.korean ? `비우면 번역문 "${estimate.korean.replace(/\n/g, " ")}"` : "비우면 모델이 원문을 한국어 의성어로 옮깁니다"} />
-              </label>
-            ) : null}
-            {redrawing ? (
-              <div className="ai-erase-suggest">
-                <div className="ai-erase-chips">
-                  <button type="button" onClick={askSuggest} disabled={suggest?.loading || !areas.length}>{suggest?.loading ? "장면 보는 중…" : suggest?.candidates ? "다시 제안 받기" : "의성어 제안 받기"}</button>
-                  <small>효과음과 둘레 장면을 번역 모델에 보내 한국어 의성어와 배치를 제안받습니다(1센트 미만, 5초 안팎).</small>
-                </div>
-                {suggest?.reading || suggest?.meaning ? <p className="hint">읽기 {suggest.reading || "-"}{suggest.meaning ? ` · ${suggest.meaning}` : ""}</p> : null}
-                {suggest?.candidates?.length ? (
-                  <div className="ai-erase-chips">
-                    <span>제안</span>
-                    {suggest.candidates.map((item) => (
-                      <button type="button" key={`m-${item.text}`} className={redrawText === item.text ? "chip active" : "chip"} title={[item.note, item.layout].filter(Boolean).join(" · ")} onClick={() => pickCandidate(item)}>{item.text}</button>
-                    ))}
-                  </div>
-                ) : null}
-                {suggest?.error ? <div className="restore-error">제안 실패: {suggest.error}</div> : null}
-                <label className="ai-erase-redraw-text">
-                  <span>배치 지시 (선택)</span>
-                  <input type="text" value={redrawLayout} onChange={(event) => setRedrawLayout(event.target.value)} placeholder="예: 채를 크게, 받침 ㅇ을 원본 ン 자리 아래로 떨어뜨려" />
-                </label>
-              </div>
-            ) : null}
-            <p>{redrawing
-              ? "지정한 사각형 둘레만 이미지 모델로 보내 일본어 효과음을 지우고 한국어를 같은 자리에 그리게 합니다. 글자가 틀리면 경로를 바꿔 다시 그려 보세요."
-              : region
+              <SfxRedrawEditor key={pageKey} sessionId={sessionId} page={page} ocrModel={ocrModel} areas={areas} setAreas={setAreas}>
+                {modeChoice}
+                {facts}
+              </SfxRedrawEditor>
+            ) : <div className="ai-erase-main">
+            {modeChoice}
+            <p>{region
               ? "마스크 결과가 아쉬운 영역에만 쓰세요. 선택한 영역 둘레만 이미지 모델로 보내 글자를 지운 배경을 받고, 글자 획 주변에만 합성합니다. 고르지 않은 영역은 바꾸지 않습니다."
               : "마스크 결과가 아쉬운 페이지에만 쓰세요. 원본 페이지를 이미지 모델로 보내 글자를 지운 배경을 받습니다. 영역과 OCR은 그대로이고, 번역은 글자 입히기에서 얹습니다."}</p>
-            <dl className="ai-erase-facts">
-              <div><dt>경로</dt><dd>
-                <select value={engine} onChange={(event) => setEngine(event.target.value)} aria-label="이미지 경로">
-                  <option value="">프로젝트 설정 · {routeInfo(imageCatalog, imageRoutes, imageJob)?.label || "기본"}</option>
-                  {routeOptions(imageCatalog, imageJob).map((item) => <option key={item.id} value={item.id}>이번만 · {item.label}</option>)}
-                </select>
-                {pickedRoute ? <small> {pickedRoute.billing}</small> : null}
-                {routeWarning(imageCatalog, pickedRoutes, imageJob) ? <small className="image-route-warn"> {routeWarning(imageCatalog, pickedRoutes, imageJob)}</small> : null}
-              </dd></div>
-              <div><dt>시간</dt><dd>{pickedModel.startsWith("codex:") ? "30-70초" : redrawing ? "30초 안팎" : "20초 안팎"}</dd></div>
-              <div><dt>비용</dt><dd>{costText()} {estimate?.plan_usage ? null : <small>외부 API 요금이 발생합니다</small>}</dd></div>
-            </dl>
-            {region && nearbyRegions.length && !redrawing ? (
+            {facts}
+            {region && nearbyRegions.length ? (
               <fieldset className="ai-erase-extra">
                 <legend>함께 지울 영역</legend>
                 <p className="hint">고른 영역까지 모두 감싸는 크롭 하나로 한 번에 보냅니다. 각 영역 안의 글자 획만 합성하고, 영역 사이 그림은 그대로 둡니다. 크롭이 커질수록 비용이 조금 늘 수 있습니다.</p>
@@ -428,7 +354,7 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 </div>
               </fieldset>
             ) : null}
-            {!region && !redrawing ? (
+            {!region ? (
               <fieldset className="ai-erase-scope">
                 <legend>지울 범위</legend>
                 <label><input type="radio" name="ai-erase-scope" checked={scope === "regions_sfx"} onChange={() => setScope("regions_sfx")} /> 대화 영역 + 효과음 <small>대화 영역을 지우고, 같은 요청에서 그림 위 효과음의 위치도 찾아 함께 지웁니다. 찾은 효과음은 영역 후보로 추가되어 글자 입히기에서 번역을 올릴 수 있습니다. 위치 찾기에 모델 호출이 한 번 더 듭니다(센트 미만).</small></label>
@@ -436,17 +362,13 @@ export default function AiErasePanel({ sessionId, page, region, pageRegions = []
                 <label><input type="radio" name="ai-erase-scope" checked={scope === "page"} onChange={() => setScope("page")} /> 쪽 전체 글자 <small>대사·설명글·후리가나 등 글자를 모델이 알아서 지웁니다. 그림 위 효과음은 그림으로 보고 남기는 경우가 많습니다.</small></label>
               </fieldset>
             ) : null}
-            {!redrawing && applied.some((p) => p.scope !== "area" && (region ? p.region_id === region.id : p.region_id == null)) ? <p className="ai-erase-note">{region ? "이 영역에 이미 적용된 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다." : "이미 적용된 쪽 전체 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다."}</p> : null}
-            </div>
-            {redrawing ? (
-              <aside className="ai-erase-ref">
-                <SfxReferencePanel embedded query={origText || suggest?.reading || estimate?.original || areas.map((a) => a.text || "").join("")} selectedText={redrawText} onPick={pickCandidate} />
-              </aside>
-            ) : null}
+            {applied.some((p) => p.scope !== "area" && (region ? p.region_id === region.id : p.region_id == null)) ? <p className="ai-erase-note">{region ? "이 영역에 이미 적용된 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다." : "이미 적용된 쪽 전체 AI 지움이 있습니다. 새 결과를 적용하면 교체됩니다."}</p> : null}
+            </div>}
             </div>
             <div className="ai-erase-actions">
+              {redrawing && areas.length ? <small>{blankCount ? `글을 비운 ${blankCount}곳은 모델이 알아서 옮깁니다. ` : ""}{pageRegions.length ? "겹친 말풍선은 그대로 둡니다." : "영역 분석 전이라 겹친 말풍선도 함께 바뀔 수 있습니다."}</small> : null}
               <button ref={cancelRef} onClick={() => onConfirmClose?.()}>취소</button>
-              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy || (redrawing && !areas.length)}>{redrawing ? (areas.length ? `지정한 ${areas.length}곳 효과음 다시 그리기` : "효과음 위치를 먼저 그리세요") : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
+              <button className="primary" onClick={confirmStart} disabled={disabled || running || busy || (redrawing && !areas.length)}>{redrawing ? (areas.length ? `효과음 ${areas.length}곳 다시 그리기` : "효과음을 먼저 지정하세요") : region ? (extraIds.length ? `${[region.id, ...extraIds].map((id) => `R${id}`).join("·")} 한 번에 AI로 지우기` : `R${region.id}만 AI로 지우기`) : "AI로 글자 지우기"}</button>
             </div>
           </div>
         </div>

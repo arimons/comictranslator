@@ -694,6 +694,14 @@ class RestoreAcceptRequest(BaseModel):
     job_id: str
 
 
+class SfxAreaItem(BaseModel):
+    """다시 그릴 효과음 하나: 쪽 위에 그린 사각형과 그 자리에 그릴 한국어."""
+    rect: list[float]  # [x, y, w, h], 원본 좌표
+    korean: str = ""  # 그릴 한국어. 비우면 모델이 옮긴다
+    original: str = ""  # 일본어 읽기(선택)
+    layout: str = ""  # 배치 지시(선택)
+
+
 class AiEraseRequest(BaseModel):
     session_id: str
     image_id: str
@@ -706,10 +714,9 @@ class AiEraseRequest(BaseModel):
     mode: str = "erase"  # erase=글자 지우기, redraw=영역 모드에서 효과음을 한국어로 다시 그리기
     redraw_text: str | None = None  # redraw에서 그릴 한국어. 비우면 영역의 번역문, 그것도 없으면 모델이 옮긴다
     redraw_layout: str | None = None  # redraw에서 글자 배치 지시(예: 받침 ㅇ을 아래로 떨어뜨려). 프롬프트에 덧붙인다
-    # redraw에서 쪽 위에 직접 그린 사각형들([x, y, w, h], 원본 좌표). 효과음은 영역(R)으로 잘 잡히지 않아 영역 대신 이것을 쓴다.
-    # 주면 영역과 무관한 패치(scope=area)가 되고, region_id는 원문·번역문을 가져오는 데만 쓴다.
-    rects: list[list[float]] = []
-    redraw_original: str | None = None  # 지정한 효과음의 일본어 읽기(효과음 찾기 결과나 사용자 입력). 프롬프트와 대응표 맞추기에 쓴다
+    # redraw에서 다시 그릴 효과음들. 하나하나가 서로 다른 효과음이고, 한 번에 보내되 패치는 효과음마다 따로 남긴다(scope=area).
+    # 효과음은 영역(R)으로 잘 잡히지 않아 영역 대신 이것을 쓴다. 주면 region_id는 무시한다.
+    areas: list[SfxAreaItem] = []
     engine: str | None = None  # 이번 한 번만 쓸 경로(openai / vertex / gemini / codex). 비우면 프로젝트 설정(image_routes), 그것도 없으면 기본 경로
 
 
@@ -3721,7 +3728,7 @@ def _ai_erase_allowed_rects(record: dict[str, Any]) -> list[list[int]] | None:
 
 def restore_source_image(record: dict[str, Any], source: str):
     """복원 입력 페이지. masked: Step 3 결과에 확정 패치를 얹은 현재 상태, original: 원본 입력."""
-    from pipeline.background_restore import apply_restore_patches
+    from pipeline.background_restore import apply_restore_patches, bubble_shapes
 
     if source == "masked" and Path(record["masked_jpg"]).exists():
         image = _read_bgr(record["masked_jpg"])
@@ -3729,6 +3736,7 @@ def restore_source_image(record: dict[str, Any], source: str):
             image,
             Path(record["restore_state_json"]),
             allowed_rects=_ai_erase_allowed_rects(record),
+            bubbles=bubble_shapes(load_json(record["regions_json"], default={})),
         )
         return image, "masked"
     return _read_bgr(record["input_path"]), "original"
@@ -4011,6 +4019,19 @@ def clean_area_rects(raw: list[list[float]], w: int, h: int) -> list[list[int]]:
     return rects
 
 
+def clean_sfx_areas(raw: list[SfxAreaItem], w: int, h: int) -> list[dict[str, Any]]:
+    """다시 그릴 효과음 목록을 쪽 안으로 자른다. 하나라도 쓸 수 없으면 글과 위치가 어긋나지 않게 거절한다."""
+    if len(raw) > AREA_MAX_RECTS:
+        raise HTTPException(status_code=400, detail=f"효과음은 한 번에 {AREA_MAX_RECTS}곳까지 다시 그릴 수 있습니다")
+    items: list[dict[str, Any]] = []
+    for number, item in enumerate(raw, start=1):
+        rects = clean_area_rects([item.rect], w, h)
+        if not rects:
+            raise HTTPException(status_code=400, detail=f"{number}번 사각형이 쪽 밖이거나 너무 작습니다(한 변 {AREA_MIN_SIDE}px 이상)")
+        items.append({"rect": rects[0], "korean": item.korean.strip(), "original": item.original.strip(), "layout": item.layout.strip()})
+    return items
+
+
 def _ai_erase_area_info(rects: list[list[int]], w: int, h: int) -> dict[str, Any]:
     from pipeline.ai_erase_region import context_rect, union_rect
 
@@ -4039,18 +4060,18 @@ def estimate_ai_erase_cost(req: AiEraseRequest) -> dict[str, Any]:
     if page is None:
         raise HTTPException(status_code=404, detail="원본 이미지를 읽을 수 없습니다")
     h, w = page.shape[:2]
-    area = clean_area_rects(req.rects, w, h) if req.mode == "redraw" else []
-    if area:
-        crop = _ai_erase_area_info(area, w, h)["context_rect"]
+    areas = clean_sfx_areas(req.areas, w, h) if req.mode == "redraw" else []
+    if areas:
+        crop = _ai_erase_area_info([item["rect"] for item in areas], w, h)["context_rect"]
     elif req.region_id is not None:
         crop = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)["context_rect"]
     else:
         crop = [0, 0, w, h]
     texts: dict[str, Any] = {}
-    if req.mode == "redraw" and (req.region_id is not None or req.redraw_original):
+    if req.mode == "redraw" and req.region_id is not None and not areas:
         from pipeline.sfx_suggest import preset_matches
 
-        texts = redraw_texts_for(record, req.region_id, req.extra_region_ids, req.redraw_original)
+        texts = redraw_texts_for(record, req.region_id, req.extra_region_ids, None)
         texts["presets"] = preset_matches(texts["original"])
     if is_codex_model(model):
         # ChatGPT 요금제 사용량에서 차감되어 API 비용이 없다
@@ -4074,7 +4095,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
 
     if req.mode not in {"erase", "redraw"}:
         raise HTTPException(status_code=400, detail="mode는 erase 또는 redraw 중 하나여야 합니다")
-    if req.mode == "redraw" and req.region_id is None and not req.rects:
+    if req.mode == "redraw" and req.region_id is None and not req.areas:
         raise HTTPException(status_code=400, detail="효과음 다시 그리기는 쪽 위에 사각형을 그려 위치를 지정해야 합니다")
     model = ai_erase_model(req)
     chosen_route = ai_erase_route(req)
@@ -4088,11 +4109,9 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
     page = _read_bgr(record["input_path"])  # 이전 지우기 결과가 아니라 원본에서 지운다
     h, w = page.shape[:2]
     region_info: dict[str, Any] | None = None
-    area = clean_area_rects(req.rects, w, h) if req.mode == "redraw" else []
-    if req.mode == "redraw" and req.rects and not area:
-        raise HTTPException(status_code=400, detail=f"지정한 사각형이 쪽 밖이거나 너무 작습니다(한 변 {AREA_MIN_SIDE}px 이상)")
-    if area:
-        region_info = _ai_erase_area_info(area, w, h)
+    areas = clean_sfx_areas(req.areas, w, h) if req.mode == "redraw" else []
+    if areas:
+        region_info = _ai_erase_area_info([item["rect"] for item in areas], w, h)
     elif req.region_id is not None:
         region_info = _ai_erase_region_info(record, req.region_id, req.extra_region_ids, w, h)
     job_id = f"{dt.datetime.now().strftime('%H%M%S')}_{AI_ERASE_ENGINE}_{hashlib.sha1(str(time.time_ns()).encode()).hexdigest()[:6]}"
@@ -4172,15 +4191,17 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     cv2.imwrite(str(job_dir / "crop_mask.png"), np.full((h, w), 255, dtype=np.uint8))
                     preview_url = file_url(job_dir / "crop_after.png")
             else:
-                from pipeline.ai_erase_region import ERASE_PROMPT, redraw_prompt, region_patch_mask, spread_rect
+                from pipeline.ai_erase_region import ERASE_PROMPT, areas_redraw_prompt, redraw_prompt, region_patch_mask, spread_rect
 
                 context = region_info["context_rect"]
                 cx, cy, cw, ch = context
                 crop = page[cy:cy + ch, cx:cx + cw].copy()
                 targets = region_info.get("area_rects") or region_info.get("region_rects") or [region_info["region_rect"]]
-                if req.mode == "redraw":
-                    texts = (redraw_texts_for(record, req.region_id, req.extra_region_ids, req.redraw_original) if area
-                             else regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)]))
+                if areas:
+                    redraw_info = {"redraw_text": "·".join(item["korean"] for item in areas if item["korean"])}
+                    prompt = areas_redraw_prompt(areas, context)
+                elif req.mode == "redraw":
+                    texts = regions_redraw_texts(record, region_info.get("region_ids") or [int(req.region_id)])
                     korean = (req.redraw_text or "").strip() or texts["korean"]
                     redraw_info = {"redraw_text": korean, "redraw_original": texts["original"]}
                     layout = (req.redraw_layout or "").strip()
@@ -4197,10 +4218,14 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     # 넓힌 사각형은 pending_sfx_rects로 남겨 렌더 때 영역 밖이라고 잘리지 않게 한다.
                     spread = [spread_rect(rect, w, h) for rect in targets]
                     mask = np.zeros((ch, cw), dtype=np.uint8)
-                    for sx, sy, sw, sh in spread:
+                    for index, (sx, sy, sw, sh) in enumerate(spread):
+                        one = np.zeros((ch, cw), dtype=np.uint8)
                         x1, y1, x2, y2 = max(sx, cx), max(sy, cy), min(sx + sw, cx + cw), min(sy + sh, cy + ch)
                         if x2 > x1 and y2 > y1:
-                            mask[y1 - cy:y2 - cy, x1 - cx:x2 - cx] = 255
+                            one[y1 - cy:y2 - cy, x1 - cx:x2 - cx] = 255
+                        mask = np.maximum(mask, one)
+                        if areas:
+                            cv2.imwrite(str(job_dir / f"crop_mask_{index + 1}.png"), one)
                     redraw_info["pending_sfx_rects"] = spread
                 else:
                     mask = region_patch_mask(page, region_info["region_rect"], context) if "region_rects" not in region_info else None
@@ -4232,7 +4257,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"sfx_error": sfx_error} if sfx_error else {}),
                 **({"mode": "redraw", **redraw_info} if region_info is not None and req.mode == "redraw" else {}),
                 # 직접 그린 사각형 패치는 영역과 무관하다(재분석으로 정리되지 않고, 쪽 전체 패치와도 서로 교체하지 않는다)
-                **({"scope": "area", "area_rects": area} if area else {}),
+                **({"scope": "area", "area_rects": [item["rect"] for item in areas], "area_items": areas} if areas else {}),
                 **({"fallback": job["fallback"]} if job.get("fallback") else {}),
             }
             job["result"] = {
@@ -4277,8 +4302,10 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
     patches_dir.mkdir(parents=True, exist_ok=True)
     patch_id = job["job_id"]
     shutil.copy2(job_dir / "crop_after.png", patches_dir / f"{patch_id}_patch.png")
-    shutil.copy2(job_dir / "crop_mask.png", patches_dir / f"{patch_id}_mask.png")
     meta = job.get("meta", {})
+    area_items = meta.get("area_items") or []
+    if not area_items:
+        shutil.copy2(job_dir / "crop_mask.png", patches_dir / f"{patch_id}_mask.png")
     patch = {
         "id": patch_id,
         "engine": job["engine"],
@@ -4293,6 +4320,25 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         # 영역 모드로 만든 패치는 어느 영역 것인지 남겨 두 가지에 쓴다: 같은 영역을 다시 지울 때 교체, 영역이 지워지면 정리
         **{k: meta[k] for k in ("region_id", "region_ref", "region_rect", "region_ids", "region_refs", "region_rects", "scope", "sfx_count", "pending_sfx_rects", "mode", "redraw_text", "area_rects") if meta.get(k) is not None},
     }
+    new_patches = [patch]
+    if area_items:
+        # 효과음마다 패치를 따로 둔다. 그림은 함께 쓰고 마스크만 나눠서, 하나만 되돌리거나 다시 그려도 나머지가 남는다.
+        new_patches = []
+        for index, item in enumerate(area_items, start=1):
+            one_id = f"{patch_id}_{index}"
+            shutil.copy2(job_dir / f"crop_mask_{index}.png", patches_dir / f"{one_id}_mask.png")
+            new_patches.append({
+                **patch,
+                "id": one_id,
+                "job_id": patch_id,
+                "mask_png": f"patches/{one_id}_mask.png",
+                # 비용은 요청 한 번 값이라 첫 패치에만 남긴다(비용 추정이 같은 요청을 여러 번 세지 않게)
+                "usage": patch["usage"] if index == 1 else None,
+                "area_rects": [item["rect"]],
+                "pending_sfx_rects": [meta["pending_sfx_rects"][index - 1]],
+                "redraw_text": item["korean"],
+            })
+    new_ids = {p["id"] for p in new_patches}
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
         # 같은 영역을 다시 지운 결과는 그 영역의 이전 패치만 교체한다. 다른 영역·쪽 전체 패치는 그대로 둔다.
@@ -4316,7 +4362,7 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
             and any(overlap_ratio(old, new) >= 0.5 or overlap_ratio(new, old) >= 0.5
                     for old in (p.get("area_rects") or []) for new in (patch.get("area_rects") or []))
         )
-        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != patch_id and not same_region(p) and not same_page_wide(p) and not same_area(p)] + [patch]
+        state["patches"] = [p for p in state.get("patches", []) if p.get("id") not in new_ids and not same_region(p) and not same_page_wide(p) and not same_area(p)] + new_patches
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
     info = restore_info(record)
@@ -4457,8 +4503,9 @@ def remove_restore_patch(req: RestorePatchRemoveRequest) -> dict[str, Any]:
     record = _restore_record(req.session_id, req.image_id)
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
-        removed = [p for p in state.get("patches", []) if p.get("id") == req.patch_id]
-        state["patches"] = [p for p in state.get("patches", []) if p.get("id") != req.patch_id]
+        # 작업 id를 주면 그 작업이 남긴 효과음 패치를 모두 되돌린다(완료 알림의 되돌리기)
+        removed = [p for p in state.get("patches", []) if req.patch_id in (p.get("id"), p.get("job_id"))]
+        state["patches"] = [p for p in state.get("patches", []) if p not in removed]
         write_json(record["restore_state_json"], state)
     write_restore_preview(record)
     info = restore_info(record)

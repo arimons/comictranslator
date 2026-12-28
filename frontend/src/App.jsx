@@ -664,8 +664,8 @@ export default function App() {
       return aiEraseCandidateMark?.rect ? [{ id: "candidate", rect: aiEraseCandidateMark.rect, kind: "candidate", label: aiEraseCandidateMark.regionId != null ? `R${aiEraseCandidateMark.regionId} 후보` : "AI 후보" }] : null;
     }
     return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
-      // rect는 AI에 보낸 잘라낸 범위라 실제로 지운 영역(region_rect)이 있으면 그쪽에 그린다.
-      id: patch.id, rect: Array.isArray(patch.region_rect) ? patch.region_rect : patch.rect, kind: "applied",
+      // rect는 AI에 보낸 잘라낸 범위라 실제로 바꾼 곳(지정한 효과음 사각형, 영역)이 있으면 그쪽에 그린다.
+      id: patch.id, rect: patch.area_rects?.length === 1 ? patch.area_rects[0] : Array.isArray(patch.region_rect) ? patch.region_rect : patch.rect, kind: "applied",
     }));
   }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, maskedShowsCandidate, aiEraseCandidateMark, aiPatches]);
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
@@ -4358,7 +4358,7 @@ export default function App() {
                         type="button"
                         disabled={!selected?.detail_loaded || anyBusy || selected?.processing_excluded}
                         onClick={() => { setAiEraseTarget("region"); setAiEraseMode("redraw"); setAiEraseConfirmOpen(true); setGuidanceMenu(null); }}
-                        title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 확인 창에서 쪽 위에 사각형을 그려 위치를 지정하고, 의성어(대응표·모델 제안)와 배치를 고릅니다."
+                        title="그림 위 일본어 효과음을 같은 화풍의 한국어로 다시 그립니다. 쪽 위에서 효과음을 드래그해 지정하고, 자리마다 그릴 한국어를 적습니다."
                       >
                         <span>효과음 다시 그리기</span>
                         {TOKEN_TAG}

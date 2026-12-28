@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from pipeline.ai_erase_region import collect_ai_erase_allowed_rects
-    from pipeline.background_restore import apply_restore_patches
+    from pipeline.background_restore import apply_restore_patches, bubble_shapes
     from pipeline.bubble_text_filters import is_symbol_only_text
     from pipeline.font_sets import (
         DEFAULT_FONT_SET,
@@ -48,7 +48,7 @@ try:
     )
 except ImportError:
     from ai_erase_region import collect_ai_erase_allowed_rects
-    from background_restore import apply_restore_patches
+    from background_restore import apply_restore_patches, bubble_shapes
     from bubble_text_filters import is_symbol_only_text
     from font_sets import (
         DEFAULT_FONT_SET,
@@ -6318,13 +6318,15 @@ def _apply_text_overlay_unlocked(
     # 영역 기반 AI 지우기 패치는 현재 살아 있는 영역(+수동 가이드·AI 직접 그리기) 안쪽에만 합성해
     # 삭제한 영역이 원본 이미지로 돌아오게 한다. 미번역 원본 복원은 패치 합성 뒤에 실행해 빈칸을 막는다.
     allowed_ai_rects: list[list[int]] | None = None
+    bubbles: list[list] = []
     if regions_json is not None and regions_json.exists():
+        bubbles = bubble_shapes(_load_json_optional(regions_json))
         allowed_ai_rects = collect_ai_erase_allowed_rects(
             _load_json_optional(regions_json),
             manual_guidance=manual_guidance,
             ai_draw_payload=_load_json_optional(_ai_draw_path_for(regions_json)),
         )
-    apply_restore_patches(image, restore_state_path, allowed_rects=allowed_ai_rects)
+    apply_restore_patches(image, restore_state_path, allowed_rects=allowed_ai_rects, bubbles=bubbles)
     restored_untranslated = restore_untranslated_regions(
         image,
         original_image,

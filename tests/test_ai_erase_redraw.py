@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 import app
 from pipeline import ai_text_erase as ate
 from pipeline import codex_image
-from pipeline.ai_erase_region import redraw_prompt, spread_rect
+from pipeline.ai_erase_region import areas_redraw_prompt, redraw_prompt, spread_rect
 from tests.test_ai_text_erase import _write_regions
 from tests.test_background_restore import _session_with_image, _wait_job
 
@@ -237,40 +237,80 @@ def test_sfx_presets_api_lists_the_reference_table(tmp_path, monkeypatch):
     assert gin["items"][0] == {"text": "챙", "note": "칼끼리 맞부딪힘"}
 
 
-def test_area_redraw_uses_drawn_rects_without_a_region_and_survives_reanalysis(tmp_path, monkeypatch):
+def _area_patches(record):
+    return [p for p in app._restore_state(record)["patches"] if p.get("scope") == "area"]
+
+
+def test_area_redraw_pairs_each_rect_with_its_korean_and_keeps_one_patch_per_effect(tmp_path, monkeypatch):
     client, record, calls = _setup(tmp_path, monkeypatch)
-    body = {"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[10, 120, 50, 40], [100, 150, 30, 30]],
-            "redraw_text": "챙", "redraw_original": "ギン"}
-    job = _wait_job(client, client.post("/api/restore/ai-erase", json=body).json()["job_id"])
-    assert job["status"] == "done", job
-    assert "these areas, which together form one sound effect" in calls[0]["prompt"] and "ギン" in calls[0]["prompt"]
-    meta = job["meta"]
-    assert meta["scope"] == "area" and meta["area_rects"] == [[10, 120, 50, 40], [100, 150, 30, 30]]
-    assert "region_id" not in meta and len(meta["pending_sfx_rects"]) == 2
-    patch = app._restore_state(record)["patches"][0]
-    assert patch["scope"] == "area" and patch.get("region_id") is None
+    base = {"session_id": "s1", "image_id": "p1", "mode": "redraw"}
+    first, second = [10, 120, 50, 40], [100, 150, 30, 30]
 
-    # 쪽 전체 AI 지움을 적용해도 사각형 패치는 남고, 같은 자리를 다시 그리면 그 패치만 교체된다
-    job2 = _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "engine": "openai"}).json()["job_id"])
-    assert job2["status"] == "done", job2
-    assert sorted(p.get("scope") or "" for p in app._restore_state(record)["patches"]) == ["area", "page"]
-    job3 = _wait_job(client, client.post("/api/restore/ai-erase", json={**body, "rects": [[12, 122, 50, 40]]}).json()["job_id"])
-    assert job3["status"] == "done", job3
-    areas = [p for p in app._restore_state(record)["patches"] if p.get("scope") == "area"]
-    assert len(areas) == 1 and areas[0]["area_rects"] == [[12, 122, 50, 40]]
+    def run(**extra):
+        job = _wait_job(client, client.post("/api/restore/ai-erase", json={**base, **extra}).json()["job_id"])
+        assert job["status"] == "done", job
+        return job
 
+    job = run(areas=[{"rect": first, "korean": "챙", "original": "ギン"}, {"rect": second, "korean": "쿵", "layout": "아래로 기울여"}])
+    assert len(calls) == 1  # 여러 효과음도 이미지 요청은 한 번
+    line1, line2 = [line for line in calls[0]["prompt"].splitlines() if line[:2] in ("1.", "2.")]
+    assert '"챙"' in line1 and "ギン" in line1 and "쿵" not in line1
+    assert '"쿵"' in line2 and "아래로 기울여" in line2 and "챙" not in line2
+    assert "region_id" not in job["meta"]
+
+    patches = _area_patches(record)
+    assert [(p["area_rects"], p["redraw_text"]) for p in patches] == [([first], "챙"), ([second], "쿵")]
+    for patch, rect in zip(patches, (first, second)):
+        sx, sy, sw, sh = spread_rect(rect, 160, 200)
+        mask = cv2.imread(str(Path(record["restore_state_json"]).parent / patch["mask_png"]), cv2.IMREAD_GRAYSCALE)
+        cx, cy = patch["rect"][:2]
+        assert (mask[sy - cy:sy - cy + sh, sx - cx:sx - cx + sw] == 255).all() and mask.sum() == 255 * sw * sh
+
+    # 쪽 전체 AI 지움을 적용해도 효과음 패치는 남는다
+    _wait_job(client, client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "engine": "openai"}).json()["job_id"])
+    assert len(_area_patches(record)) == 2
+    # 하나만 다시 그리면 그 효과음만 교체된다
+    run(areas=[{"rect": [12, 122, 50, 40], "korean": "채앵"}])
+    assert sorted(p["redraw_text"] for p in _area_patches(record)) == ["채앵", "쿵"]
     # 영역이 모두 사라져도(재분석) 사각형 패치는 정리하지 않는다
     _write_regions(record, [])
     app.prune_stale_region_ai_patches(record)
-    assert any(p.get("scope") == "area" for p in app._restore_state(record)["patches"])
+    assert len(_area_patches(record)) == 2
 
 
-def test_area_redraw_rejects_tiny_or_outside_rects_and_estimates_crop(tmp_path, monkeypatch):
-    client, _record, _calls = _setup(tmp_path, monkeypatch)
-    bad = client.post("/api/restore/ai-erase", json={"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[500, 500, 20, 20], [0, 0, 3, 3]]})
-    assert bad.status_code == 400
-    est = client.post("/api/restore/ai-erase/estimate", json={"session_id": "s1", "image_id": "p1", "mode": "redraw", "rects": [[10, 120, 50, 40]], "redraw_original": "ドン"}).json()
-    assert est["original"] == "ドン" and est["presets"][0]["text"] == "쾅" and est["crop_size"][0] <= 160
+def test_area_patches_undo_one_by_one_or_by_job(tmp_path, monkeypatch):
+    client, record, _calls = _setup(tmp_path, monkeypatch)
+    # 겹치는 사각형도 같은 작업 안에서는 서로 밀어내지 않는다
+    body = {"session_id": "s1", "image_id": "p1", "mode": "redraw", "areas": [
+        {"rect": [10, 20, 60, 60], "korean": "쾅"}, {"rect": [15, 25, 40, 40], "korean": "퍽"}, {"rect": [100, 150, 30, 30], "korean": "쿵"}]}
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json=body).json()["job_id"])
+    assert job["status"] == "done", job
+    patches = _area_patches(record)
+    assert [p["redraw_text"] for p in patches] == ["쾅", "퍽", "쿵"]
+    undo = lambda pid: client.post("/api/restore/patch/remove", json={"session_id": "s1", "image_id": "p1", "patch_id": pid})  # noqa: E731
+    assert undo(patches[1]["id"]).status_code == 200
+    assert [p["redraw_text"] for p in _area_patches(record)] == ["쾅", "쿵"]
+    assert undo(job["job_id"]).status_code == 200
+    assert _area_patches(record) == []
+
+
+def test_area_redraw_rejects_unusable_rects_and_estimates_crop(tmp_path, monkeypatch):
+    client, _record, calls = _setup(tmp_path, monkeypatch)
+    base = {"session_id": "s1", "image_id": "p1", "mode": "redraw"}
+    good = {"rect": [10, 120, 50, 40], "korean": "쾅"}
+    for areas in ([good, {"rect": [500, 500, 20, 20]}], [{"rect": [0, 0, 3, 3]}], [good] * 9):
+        assert client.post("/api/restore/ai-erase", json={**base, "areas": areas}).status_code == 400
+    assert calls == []
+    est = client.post("/api/restore/ai-erase/estimate", json={**base, "areas": [good]}).json()
+    assert est["crop_size"][0] <= 160 and est["estimated_cost_usd"] > 0
+
+
+def test_areas_prompt_lets_model_translate_only_the_blank_one():
+    prompt = areas_redraw_prompt([
+        {"rect": [0, 0, 50, 50], "korean": "쾅", "original": "", "layout": ""},
+        {"rect": [50, 50, 50, 50], "korean": "", "original": "ゴゴゴ", "layout": ""}], [0, 0, 100, 100])
+    lines = prompt.splitlines()
+    assert "natural Korean onomatopoeia" not in lines[1] and "natural Korean onomatopoeia" in lines[2] and "ゴゴゴ" in lines[2]
 
 
 def test_sfx_suggest_accepts_drawn_rects(tmp_path, monkeypatch):
@@ -280,3 +320,31 @@ def test_sfx_suggest_accepts_drawn_rects(tmp_path, monkeypatch):
     monkeypatch.setattr(ocr, "_run_model_json", lambda paths, prompt, t, model=None, max_retries=4: ({"reading": "ドン", "candidates": [{"text": "쾅"}]}, 0.5))
     body = client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "rects": [[10, 120, 50, 40]], "original": "ド"}).json()
     assert body["reading"] == "ドン" and body["original"] == "ド" and body["candidates"][0]["text"] == "쾅"
+
+
+def test_area_redraw_sits_below_speech_bubbles_in_preview_final_and_psd(tmp_path, monkeypatch):
+    from pipeline.background_restore import apply_restore_patches, bubble_shapes
+    from pipeline.psd_exporter import _build_restore_patches_rgba
+
+    client, record, _calls = _setup(tmp_path, monkeypatch)
+    bubble = {"region_id": 2, "region_instance_ref": "auto|tg:2", "type": "bubble", "bubble_rect": [60, 20, 40, 60],
+              "polygon": [[60, 20], [100, 20], [100, 80], [60, 80]]}
+    _write_regions(record, [bubble])
+    Path(record["masked_jpg"]).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(record["masked_jpg"], np.full((200, 160, 3), 255, np.uint8))
+    body = {"session_id": "s1", "image_id": "p1", "mode": "redraw", "areas": [{"rect": [20, 10, 70, 90], "korean": "콰앙"}]}
+
+    job = _wait_job(client, client.post("/api/restore/ai-erase", json=body).json()["job_id"])
+    assert job["status"] == "done", job
+    preview = cv2.imread(str(Path(record["restore_dir"]) / "preview.png"))
+    state = Path(record["restore_state_json"])
+    rendered = np.full((200, 160, 3), 255, np.uint8)
+    # 재분석 뒤에도 효과음은 영역 목록(allowed_rects)에 없다고 잘리지 않는다
+    apply_restore_patches(rendered, state, allowed_rects=[[60, 20, 40, 60]], bubbles=bubble_shapes({"regions": [bubble]}))
+    psd = _build_restore_patches_rgba(state, (200, 160), allowed_rects=[], bubbles=bubble_shapes({"regions": [bubble]}))
+    app.prune_stale_region_ai_patches(record)
+    after_reanalysis = cv2.imread(str(Path(record["restore_dir"]) / "preview.png"))
+    for image in (preview, rendered, after_reanalysis):
+        assert (image[20:81, 60:86] == 255).all()  # 말풍선은 지우기 결과 그대로
+        assert (image[30:90, 25:50] == 90).all()  # 바깥은 다시 그린 그림
+    assert (psd[20:81, 60:86, 3] == 0).all() and (psd[30:90, 25:50, 3] == 255).all()

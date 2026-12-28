@@ -29,30 +29,60 @@ DRAW_MASK_SPREAD = 0.2
 REDRAW_SPREAD = 0.15
 
 
+# 다시 그리기 프롬프트 공통 부분: 화풍, 한글 가독성, 원문 지우기
+_REDRAW_STYLE = (
+    "Match the original lettering style: stroke weight, outline, color, slant, perspective, size and position, so it looks "
+    "drawn by the same artist. The Korean must stay clearly legible as exactly those syllables: keep every jamo complete "
+    "and recognizable even when stylized or slanted (ㅇ stays a clearly open round ring, never flattened into a line or "
+    "dash; ㅊ keeps its short top stroke; double consonants only where written). Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
+    "the artwork, screentone and lines behind it naturally. If the Korean is longer, keep it inside roughly the same area. "
+)
+
+
+def _area_text(rect: list[int], crop: list[int]) -> str:
+    x, y, w, h = rect
+    cx, cy, cw, ch = crop
+    return f"left {round((x - cx) / cw * 100)}%, top {round((y - cy) / ch * 100)}%, width {round(w / cw * 100)}%, height {round(h / ch * 100)}%"
+
+
+def _redraw_target(korean: str) -> str:
+    if korean.strip():
+        return f'the Korean sound effect "{korean.strip()}". Use exactly these Korean characters, no other letters'
+    return "a natural Korean onomatopoeia with the same meaning and rhythm, written in Hangul only"
+
+
 def redraw_prompt(rects: list[list[int]], crop: list[int], korean: str, original: str = "", layout: str = "") -> str:
-    """선택한 효과음 글자를 같은 자리·같은 화풍의 한국어 의성어로 다시 그리게 하는 프롬프트.
+    """선택한 효과음 글자를 같은 자리·같은 화풍의 한국어 의성어로 다시 그리게 하는 프롬프트. 사각형이 여러 개면 한 효과음으로 본다.
 
     korean이 비어 있으면 모델이 원문을 자연스러운 한국어 의성어로 옮기게 한다(번역 전 영역)."""
-    cx, cy, cw, ch = crop
-    boxes = "; ".join(
-        f"left {round((x - cx) / cw * 100)}%, top {round((y - cy) / ch * 100)}%, width {round(w / cw * 100)}%, height {round(h / ch * 100)}%"
-        for x, y, w, h in rects
-    )
+    boxes = "; ".join(_area_text(rect, crop) for rect in rects)
     source = f' (original reads "{original.strip()}")' if original.strip() else ""
-    if korean.strip():
-        target = f'the Korean sound effect "{korean.strip()}". Use exactly these Korean characters, no other letters'
-    else:
-        target = "a natural Korean onomatopoeia with the same meaning and rhythm, written in Hangul only"
     return (
         "This is a crop of a manga page. Replace the hand-drawn Japanese sound-effect lettering (onomatopoeia) "
-        f"in {'this area' if len(rects) == 1 else 'these areas, which together form one sound effect'} ({boxes}){source} with {target}. "
-        "Match the original lettering style: stroke weight, outline, color, slant, perspective, size and position, so it looks "
-        "drawn by the same artist. The Korean must stay clearly legible as exactly those syllables: keep every jamo complete "
-        "and recognizable even when stylized or slanted (ㅇ stays a clearly open round ring, never flattened into a line or "
-        "dash; ㅊ keeps its short top stroke; double consonants only where written). Erase every stroke of the Japanese lettering, including small dots and dashes, and restore "
-        "the artwork, screentone and lines behind it naturally. If the Korean is longer, keep it inside roughly the same area. "
-        "Keep everything outside that area exactly the same. Do not add any other text, letters or objects."
+        f"in {'this area' if len(rects) == 1 else 'these areas, which together form one sound effect'} ({boxes}){source} with {_redraw_target(korean)}. "
+        + _REDRAW_STYLE
+        + "Keep everything outside that area exactly the same. Do not add any other text, letters or objects."
         + (f" Layout instruction from the translator (Korean): {layout.strip()}" if layout.strip() else "")
+    )
+
+
+def areas_redraw_prompt(items: list[dict], crop: list[int]) -> str:
+    """위치마다 그릴 한국어가 정해진 효과음들({rect, korean, original, layout})을 한 번에 다시 그리게 하는 프롬프트."""
+    if len(items) == 1:
+        item = items[0]
+        return redraw_prompt([item["rect"]], crop, item["korean"], item["original"], item["layout"])
+    lines = []
+    for number, item in enumerate(items, start=1):
+        source = f' (original reads "{item["original"]}")' if item["original"] else ""
+        layout = f" Layout instruction from the translator (Korean): {item['layout']}" if item["layout"] else ""
+        lines.append(f"{number}. In the area at {_area_text(item['rect'], crop)}{source}: draw {_redraw_target(item['korean'])}.{layout}")
+    return (
+        f"This is a crop of a manga page with {len(items)} separate hand-drawn Japanese sound effects (onomatopoeia). "
+        "Replace each one with its own Korean text, in its own area. Never swap, merge, repeat or move the texts between areas.\n"
+        + "\n".join(lines) + "\n"
+        + _REDRAW_STYLE
+        + "Keep everything outside these areas exactly the same, including speech bubbles and their text. "
+        "Do not add any other text, letters or objects."
     )
 
 

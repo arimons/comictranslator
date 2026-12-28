@@ -25,9 +25,9 @@ import cv2
 import numpy as np
 
 try:
-    from pipeline.region_types import TEXT_BASED, region_processing_basis
+    from pipeline.region_types import BOUNDARY_BASED, TEXT_BASED, region_processing_basis
 except ImportError:
-    from region_types import TEXT_BASED, region_processing_basis
+    from region_types import BOUNDARY_BASED, TEXT_BASED, region_processing_basis
 
 Rect = list[int]
 
@@ -473,12 +473,42 @@ def _rects_mask_in_patch(
     return mask
 
 
+# 다시 그린 효과음 위에 말풍선을 남길 때 말풍선 외곽선까지 지키는 폭(긴 변 대비)
+BUBBLE_KEEP_PAD_RATIO = 0.004
+
+
+def bubble_shapes(regions_payload: Any) -> list[list]:
+    """영역 데이터에서 말풍선(경계 기반) 다각형만 뽑는다. 다시 그린 효과음은 배경 층이라 이 모양 아래에 놓인다."""
+    regions = regions_payload.get("regions", []) if isinstance(regions_payload, dict) else []
+    shapes = []
+    for region in regions:
+        if not isinstance(region, dict) or region_processing_basis(region) != BOUNDARY_BASED:
+            continue
+        polygon = region.get("polygon") or region.get("contour")
+        if isinstance(polygon, list) and len(polygon) >= 3:
+            shapes.append(polygon)
+    return shapes
+
+
+def bubbles_over_redraw(patch: dict[str, Any], bubbles: list[list] | None, x: int, y: int, pw: int, ph: int, page_long: int) -> np.ndarray | None:
+    """직접 지정해 다시 그린 효과음 패치 위에 남길 말풍선 마스크(패치 좌표계). 다른 패치면 None."""
+    if patch.get("mode") != "redraw" or patch.get("scope") != "area" or not bubbles:
+        return None
+    mask = np.zeros((ph, pw), dtype=np.uint8)
+    for polygon in bubbles:
+        points = np.array([[int(p[0]) - x, int(p[1]) - y] for p in polygon], dtype=np.int32)
+        cv2.fillPoly(mask, [points], 255)
+    pad = max(2, round(page_long * BUBBLE_KEEP_PAD_RATIO))
+    return cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (pad * 2 + 1, pad * 2 + 1))) > 0
+
+
 def apply_restore_patches(
     image: np.ndarray,
     state_path: Path | None,
     *,
     allowed_rects: list[list[int]] | None = None,
     excluded_rects: list[list[int]] | None = None,
+    bubbles: list[list] | None = None,
 ) -> int:
     """확정된 복원 패치를 마스크 내부에만 덮어쓴다(in-place). 적용 개수 반환.
 
@@ -488,6 +518,8 @@ def apply_restore_patches(
       삭제된 영역은 원본/masked 픽셀이 그대로 남아 비파괴적으로 복원된다.
     - 쪽 전체 `ai-erase` 패치(`scope == "page"` 또는 마스크 전체가 255)는 영역 밖 글자도
       지우는 모드이므로 `allowed_rects`로 자르지 않고, 대신 삭제 기록(`excluded_rects`) 자리만 뺀다.
+    - 직접 지정해 다시 그린 효과음(`scope == "area"`)은 영역과 무관하므로 `allowed_rects`로 자르지 않는다.
+      대신 `bubbles`(`bubble_shapes`)의 말풍선 모양은 건드리지 않아, 겹친 말풍선이 그림 위에 그대로 남는다.
     """
     if state_path is None or not Path(state_path).exists():
         return 0
@@ -519,6 +551,10 @@ def apply_restore_patches(
                 ]
                 if drop_rects:
                     m = m & ~_rects_mask_in_patch(drop_rects, x, y, pw, ph)
+            elif patch.get("scope") == "area":
+                over = bubbles_over_redraw(patch, bubbles, x, y, pw, ph, max(w, h))
+                if over is not None:
+                    m = m & ~over
             elif allowed_rects is not None:
                 keep_rects = [
                     *allowed_rects,

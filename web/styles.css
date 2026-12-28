@@ -5616,11 +5616,7 @@ button:disabled .paid-tag { opacity: .55; }
   display: grid;
   gap: 8px;
 }
-.ai-erase-redraw-text { display: grid; gap: 4px; margin: 10px 0 0; font-size: 13px; }
-.ai-erase-redraw-text input { width: 100%; padding: 6px 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; font-size: 14px; }
-.ai-erase-redraw-text small { color: var(--muted, #64748b); font-size: 11px; }
 .ai-erase-facts select { font-size: 13px; }
-.ai-erase-suggest { display: grid; gap: 6px; margin: 8px 0 0; }
 .ai-erase-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 .ai-erase-chips > span { color: var(--muted, #64748b); min-width: 40px; }
 .ai-erase-chips small { color: var(--muted, #64748b); font-size: 11px; }
@@ -5644,12 +5640,9 @@ button:disabled .paid-tag { opacity: .55; }
 .erase-region.target .erase-region-tag { fill: #dc2626; }
 .erase-region text { fill: #fff; font-weight: 700; pointer-events: none; }
 .ai-erase-columns { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
-.ai-erase-ref { position: sticky; top: 0; border-left: 1px solid var(--line, #dbe2eb); padding-left: 16px; }
 .sfx-ref { display: grid; gap: 6px; }
-.sfx-ref-head { display: flex; align-items: baseline; gap: 8px; }
-.sfx-ref-head small { color: var(--muted, #64748b); font-size: 11px; }
 .sfx-ref-search { width: 100%; padding: 5px 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; font-size: 13px; }
-.sfx-ref-list { display: grid; gap: 4px; max-height: min(560px, calc(100vh - 260px)); overflow-y: auto; }
+.sfx-ref-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
 .sfx-ref-row { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 6px; align-items: start; padding: 3px 4px; border-radius: 6px; }
 .sfx-ref-row.matched { background: rgba(37, 99, 235, 0.1); }
 .sfx-ref-reading { font-size: 13px; padding-top: 3px; }
@@ -5657,10 +5650,33 @@ button:disabled .paid-tag { opacity: .55; }
 .sfx-ref-chip { display: inline-flex; align-items: baseline; gap: 4px; width: auto; padding: 2px 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 999px; background: transparent; font-size: 14px; cursor: pointer; }
 .sfx-ref-chip.active { border-color: var(--accent, #2563eb); background: rgba(37, 99, 235, 0.12); }
 .sfx-ref-chip small { color: var(--muted, #64748b); font-size: 10px; }
-@media (max-width: 760px) { .ai-erase-columns { grid-template-columns: 1fr; } .ai-erase-ref { border-left: 0; padding-left: 0; } }
+@media (max-width: 760px) { .ai-erase-columns { grid-template-columns: 1fr; } }
 .ai-erase-dialog.xwide { width: min(1240px, 100%); }
-.ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 340px 260px; }
-.ai-erase-area { display: grid; gap: 8px; min-width: 0; }
+.ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 460px; }
+/* 효과음 다시 그리기 오른쪽 목록: 잘라낸 그림과 그릴 한국어를 한 줄로 짝짓는다. */
+.sfx-redraw-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.sfx-pair-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sfx-pair { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; padding: 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 8px; }
+.sfx-pair.selected { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+.sfx-pair-crop { position: relative; width: 112px; height: 96px; min-height: 0; padding: 0; overflow: hidden; border: 1px solid var(--line, #dbe2eb); border-radius: 6px; background: var(--panel-soft); }
+.sfx-pair-crop svg { display: block; width: 100%; height: 100%; }
+.sfx-pair-crop span { position: absolute; left: 0; top: 0; min-width: 20px; padding: 1px 5px; background: #f97316; color: #fff; font-size: 11px; font-weight: 700; border-radius: 0 0 4px 0; }
+.sfx-pair.selected .sfx-pair-crop span { background: #2563eb; }
+.sfx-pair-fields { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.sfx-pair-main { display: flex; gap: 6px; }
+.sfx-pair-main input { flex: 1; min-width: 0; padding: 7px 10px; font-size: 17px; font-weight: 600; }
+.sfx-pair-main input::placeholder { font-size: 13px; font-weight: 400; }
+.sfx-pair-main .icon-button { flex: 0 0 auto; }
+.sfx-pair .ai-erase-chips button { width: auto; min-height: 28px; padding: 3px 10px; font-size: 12px; }
+.sfx-pair .ai-erase-chips .chip { font-size: 14px; }
+.sfx-pair-note { color: var(--muted, #64748b); font-size: 11px; }
+.sfx-pair-more summary, .sfx-ref-fold summary { cursor: pointer; font-size: 12px; color: var(--muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfx-pair-more input { width: 100%; margin-top: 6px; padding: 5px 8px; font-size: 13px; }
+.sfx-ref-fold[open] summary { margin-bottom: 6px; }
+.sfx-pair-empty { display: grid; gap: 4px; padding: 28px 16px; border: 1px dashed var(--line, #dbe2eb); border-radius: 8px; text-align: center; font-size: 13px; }
+.sfx-pair-empty span { color: var(--muted, #64748b); font-size: 12px; }
+.ai-erase-dialog.xwide .ai-erase-actions { position: sticky; bottom: -20px; z-index: 2; margin-bottom: -20px; padding: 12px 0 20px; background: var(--panel, #fff); }
+.ai-erase-actions small { margin-right: auto; align-self: center; color: var(--muted, #64748b); font-size: 12px; }
 .area-picker { display: grid; gap: 6px; }
 .area-picker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #64748b); }
 .area-picker-bar span { flex: 1 1 200px; }
@@ -5672,9 +5688,12 @@ button:disabled .paid-tag { opacity: .55; }
 .area-picker-view.zoom .area-picker-stage { width: auto; }
 .area-picker-box { position: absolute; border: 2px solid #f97316; background: rgba(249, 115, 22, 0.14); pointer-events: none; }
 .area-picker-box.drawing { border-style: dashed; }
+.area-picker-box.selected { border-color: #2563eb; background: rgba(37, 99, 235, 0.14); z-index: 1; }
+.area-picker-box.selected .area-picker-tag { background: #2563eb; }
+.area-picker-box.tag-inside .area-picker-tag { bottom: auto; top: -2px; border-radius: 0 0 3px 0; }
 .area-picker-tag { position: absolute; left: -2px; bottom: 100%; display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; background: #f97316; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: auto; border-radius: 3px 3px 0 0; }
-.area-picker-tag button { width: auto; padding: 0 3px; border: 0; background: transparent; color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
-@media (max-width: 1100px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 320px; } .ai-erase-dialog.xwide .ai-erase-ref { grid-column: 1 / -1; border-left: 0; padding-left: 0; } }
+.area-picker-tag button { width: auto; min-height: 0; padding: 0 3px; border: 0; background: transparent; color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
+@media (max-width: 1100px) { .ai-erase-dialog.xwide .ai-erase-columns { grid-template-columns: minmax(0, 1fr) 360px; } }
 @media (max-width: 760px) { .ai-erase-dialog.xwide .ai-erase-columns, .ai-erase-dialog.wide .ai-erase-columns { grid-template-columns: 1fr; } .erase-region-picker { position: static; } .erase-region-picker svg { max-height: 45vh; } }
 
 /* 글자 입히기: 원본 접기 버튼은 넓은 화면에서도 보인다(모바일은 위의 !important 규칙으로 계속 숨김). */

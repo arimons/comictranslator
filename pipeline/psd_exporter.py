@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from pipeline.background_restore import _rects_mask_in_patch, load_restore_state
+from pipeline.background_restore import _rects_mask_in_patch, bubble_shapes, bubbles_over_redraw, load_restore_state
 from pipeline.masking_layer import (
     cleaning_layer_path_for_masked,
     composite_rgba_over_bgr,
@@ -240,6 +240,7 @@ def _build_restore_patches_rgba(
     restore_state_path: Path,
     img_shape: tuple[int, int],
     allowed_rects: list[list[int]] | None = None,
+    bubbles: list[list] | None = None,
 ) -> np.ndarray | None:
     """확정된 AI 글자 지우기·배경 복원 패치들을 투명 RGBA 레이어 하나로 조립한다."""
     h, w = img_shape
@@ -280,6 +281,9 @@ def _build_restore_patches_rgba(
         if allowed_rects is not None and patch.get("engine") == "ai-erase" and patch.get("region_id") is not None:
             clip = _rects_mask_in_patch(allowed_rects, (x1, y1, x2 - x1, y2 - y1)) > 0
             local_mask = local_mask & clip
+        over = bubbles_over_redraw(patch, bubbles, x1, y1, x2 - x1, y2 - y1, max(w, h))
+        if over is not None:
+            local_mask = local_mask & ~over
         if not np.any(local_mask):
             continue
 
@@ -525,14 +529,16 @@ def build_page_psd(
     overlay_guidance = rto.load_overlay_guidance(Path(overlay_guidance_path)) if overlay_guidance_path else {}
     regions_p = Path(regions_json_path) if regions_json_path else None
     allowed_ai_rects: list[list[int]] | None = None
+    bubbles: list[list] = []
     if regions_p is not None and regions_p.is_file():
+        bubbles = bubble_shapes(rto._load_json_optional(regions_p))
         allowed_ai_rects = rto.collect_ai_erase_allowed_rects(
             rto._load_json_optional(regions_p),
             manual_guidance=manual_guidance,
             ai_draw_payload=rto._load_json_optional(rto._ai_draw_path_for(regions_p)),
         )
     if restore_state_path:
-        retouch_rgba = _build_restore_patches_rgba(Path(restore_state_path), (h, w), allowed_rects=allowed_ai_rects)
+        retouch_rgba = _build_restore_patches_rgba(Path(restore_state_path), (h, w), allowed_rects=allowed_ai_rects, bubbles=bubbles)
         if retouch_rgba is not None:
             layers.append(PSDLayer(name="AI Retouch", rgba=retouch_rgba))
             base_for_text = composite_rgba_over_bgr(base_for_text, retouch_rgba)
