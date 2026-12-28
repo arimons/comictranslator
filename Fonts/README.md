@@ -8,7 +8,7 @@
 
 ### 프로젝트 폰트 세트 (Font Set)
 
-프로젝트 설정(`project.json`의 `overlay_font_set`)으로 3개 세트 중 하나를 고를 수 있다.
+프로젝트 설정(`project.json`의 `overlay_font_set`)으로 4개 세트 중 하나를 고를 수 있다.
 
 1. **`editorial_light` — 정발 얇은 톤 (기본, 안A)**:
    - `1 Normal`: `SCoreDreamCond-3Light.otf` (없을 때 `Freesentation-5Medium.ttf`)
@@ -26,6 +26,12 @@
    - `3 Shout` (`impact`): `Pretendard-Black.otf`
    - (하위 호환 `light`): `Freesentation-3Light.ttf`
    - `6 Serif` (`serif_bold`): `SqRoundCondB.ttf`
+
+4. **`editorial_kopub` — 정발 KoPub 톤 (2026-12-28 추가)**: 에스코어 장체는 낱글자 폭에 비해 자간이 넓어 글자가 길쭉해 보인다는 사용자 의견에 따라, 정발본 스크린샷과 가장 가까운 KoPub 계열로 만든 세트입니다.
+   - `1 Normal`: `KpDotumCond-Medium.ttf`, `2 Bold` / 내부 `semibold`: `KpDotumCond-Bold.ttf`, `light`: `KpDotumCond-Light.ttf` (KoPub돋움 가로 88%)
+   - `3 Shout`: `MobilePopCond.otf` (ONE 모바일 POP 가로 85%)
+   - `6 Serif`: `KpBatangCond-Medium.ttf`, `B` 켬 시 `KpBatangCond-Bold.ttf` (KoPub바탕 가로 88%)
+   - 위 파일과 후보용 `KORAILCondensed-Regular.ttf`는 재배포 허용 문구를 확인하지 못해 git으로 추적하지 않습니다. 파일이 없는 환경에서는 에스코어·본명조로 대체됩니다.
 
 ### 공통 9슬롯 (4~9)
 

@@ -171,6 +171,7 @@ def test_font_set_api_and_fonts_metadata(tmp_path, monkeypatch):
         "editorial_light",
         "editorial_regular",
         "legacy_freesentation",
+        "editorial_kopub",
     ]
     assert payload["styles"]["gungseo"] == "ChosunGs.ttf"
     assert "SCoreDreamCond-3Light.otf" in payload["scales"]

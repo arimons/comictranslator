@@ -6507,7 +6507,7 @@ def main() -> None:
     parser.add_argument("--restore-state", default=None, help="배경 복원 패치 state.json 경로 (선택)")
     parser.add_argument("--source-font-scale", type=float, default=SOURCE_FONT_SCALE,
                         help="원본 글자 크기에 곱할 상한 배수. 0이면 상한 없이 말풍선을 채운다")
-    parser.add_argument("--font-set", default=None, help="프로젝트 폰트 세트 id (editorial_light / editorial_regular / legacy_freesentation)")
+    parser.add_argument("--font-set", default=None, help="프로젝트 폰트 세트 id (editorial_light / editorial_regular / legacy_freesentation / editorial_kopub)")
     args = parser.parse_args()
 
     flood_vis = Path(args.flood_vis_json) if args.flood_vis_json else None

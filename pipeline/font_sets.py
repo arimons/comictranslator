@@ -67,6 +67,23 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "serif_emphasis": ("a트랙터.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
+    "editorial_kopub": {
+        "id": "editorial_kopub",
+        "label": "정발 KoPub 톤",
+        "note": "KoPub돋움 Medium → Bold, Shout 모바일 POP, Serif KoPub바탕 · 자간이 좁은 정발 톤",
+        "styles": {
+            "normal": ("KpDotumCond-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
+            "semibold": ("KpDotumCond-Bold.ttf", "SCoreDreamCond-5Medium.otf", "Freesentation-6SemiBold.ttf"),
+            "bold": ("KpDotumCond-Bold.ttf", "SCoreDreamCond-5Medium.otf", "Freesentation-7Bold.ttf"),
+            "impact": ("MobilePopCond.otf", "SCoreDreamCond-6Bold.otf", "Pretendard-Black.otf"),
+            "light": ("KpDotumCond-Light.ttf", "SCoreDreamCond-3Light.otf", "Freesentation-3Light.ttf"),
+            "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
+            "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
+            "serif_bold": ("KpBatangCond-Medium.ttf", "SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
+            "handwritten": ("NanumGiBbeumBarkEum.ttf",),
+            "serif_emphasis": ("a트랙터.ttf", "Pretendard-Black.otf"),
+        },
+    },
 }
 
 UI_STYLE_IDS: tuple[str, ...] = (
@@ -172,6 +189,9 @@ TRUE_BOLD_NEXT_BY_FILENAME: dict[str, str] = {
     "Pretendard-SemiBold.otf": "Pretendard-ExtraBold.otf",
     "Pretendard-Bold.otf": "Pretendard-Black.otf",
     "KoPub Dotum_Pro Light.otf": "KoPub Dotum_Pro Medium.otf",
+    "KpDotumCond-Light.ttf": "KpDotumCond-Medium.ttf",
+    "KpDotumCond-Medium.ttf": "KpDotumCond-Bold.ttf",
+    "KpBatangCond-Medium.ttf": "KpBatangCond-Bold.ttf",
 }
 
 
