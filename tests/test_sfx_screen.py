@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+
 import cv2
 import numpy as np
 
-from scripts.sfx_screen import clean_items, page_path
+from pipeline import sfx_suggest
+from scripts import sfx_screen
+from scripts.sfx_screen import clean_items, join_pieces, page_path
 
 
 def test_box_2d_is_read_as_y_first_and_bad_items_are_dropped():
@@ -24,3 +28,30 @@ def test_page_without_dialogue_falls_back_to_original(tmp_path):
         cv2.imwrite(str(tmp_path / name), np.zeros((8, 8, 3), np.uint8))
     assert page_path(tmp_path, "p1").name == "p1_final.jpg"
     assert page_path(tmp_path, "p2").name == "p2.png"
+
+
+def test_detached_final_consonant_joins_previous_syllable():
+    assert join_pieces(["까", "ㅇ"]) == "깡"
+    assert join_pieces(["철", "퍼덕"]) == "철퍼덕"
+    assert join_pieces(["쌕…"]) == "쌕"
+
+
+def test_learn_adds_only_reviewed_pages_once(tmp_path, monkeypatch):
+    lexicon = tmp_path / "lexicon.json"
+    monkeypatch.setattr(sfx_screen, "LEXICON_PATH", lexicon)
+    monkeypatch.setattr(sfx_suggest, "LEXICON_PATH", lexicon)
+    folder = tmp_path / "work/json"
+    folder.mkdir(parents=True)
+    items = [{"group": 1, "kind": "sfx", "full": "ギィン", "korean": "까", "scene": "칼"}, {"group": 1, "kind": "sfx", "full": "ギィン", "korean": "ㅇ"},
+             {"group": 2, "kind": "text", "full": "次回", "korean": "다음"}]
+    (folder / "p1_sfx.json").write_text(json.dumps({"items": items, "reviewed_by": "me"}), encoding="utf-8")
+    (folder / "p2_sfx.json").write_text(json.dumps({"items": items}), encoding="utf-8")
+    assert sfx_screen.learn(tmp_path, "작품") == (1, 1)
+    assert sfx_screen.learn(tmp_path, "작품") == (0, 1)
+    assert sfx_suggest.load_lexicon()[0] == {"reading": "ギィン", "korean": "깡", "scene": "칼", "tags": [], "seen": ["작품 p1"]}
+
+
+def test_lexicon_comes_before_presets_without_duplicates():
+    presets = {"ド": [("쿵", "낙하"), ("쾅", "폭발")]}
+    sfx_suggest.merge_lexicon(presets, [{"reading": "ドッ", "korean": "쿵", "scene": "부딪침", "seen": ["a"]}, {"reading": "ドッ", "korean": "쿠웅", "scene": "쏠림", "seen": ["a", "b"]}])
+    assert presets["ド"] == [("쿠웅", "쏠림"), ("쿵", "부딪침"), ("쾅", "폭발")]

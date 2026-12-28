@@ -5,6 +5,8 @@
   screen  쪽마다 비전 모델이 1차로 찾고, 찾은 상자를 그린 그림으로 빠진 조각·틀린 항목을 다시 확인한다.
           work/json/<id>_sfx.json에 저장한다. 파일이 있으면 건너뛰므로 중단 뒤 이어서 실행할 수 있다.
   sheet   work/sfx_screen/index.html에 쪽 그림과 목록을 모은다(모델 호출 없음).
+  learn   확인을 마친 목록(json의 reviewed_by가 채워진 쪽)의 효과음을 작품 공통 어휘집 pipeline/sfx_lexicon.json에 더한다.
+          직접 실행할 때만 돈다(all에는 들어가지 않는다).
 이미지 생성은 하지 않는다. 목록의 korean·place는 json을 직접 고친 뒤 sheet만 다시 만들어도 된다.
 """
 from __future__ import annotations
@@ -30,13 +32,14 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(ROOT / ".env")
 
 from pipeline.gemini_ocr_translate_v5 import _run_model_json  # noqa: E402
-from pipeline.sfx_suggest import preset_matches  # noqa: E402
+from pipeline.sfx_suggest import LEXICON_PATH, load_lexicon, normalize_reading, preset_matches  # noqa: E402
 
 MODEL = "vertex:gemini-3.8-flash"
 RETRY_WAITS = (0, 10, 25, 45)
 FORMAT = """Return JSON only:
 {"items": [{"group": 1, "kind": "sfx|text", "reading": "<the kana of this piece only>", "full": "<the whole sound effect>",
- "korean": "<Hangul to draw at this piece>", "place": "<where, in Korean, short>", "big": true, "box_2d": [ymin, xmin, ymax, xmax]}]}
+ "korean": "<Hangul to draw at this piece>", "place": "<where, in Korean, short>",
+ "scene": "<what makes the sound or what it expresses here, in Korean, max 15 characters>", "big": true, "box_2d": [ymin, xmin, ymax, xmax]}]}
 box_2d is normalized to 0-1000 on image 1 and must enclose every stroke, dot and tail of the piece."""
 RULES = """Rules
 - kind "sfx": hand-drawn onomatopoeia or mimetic lettering. kind "text": other Japanese that was missed (dialogue, narration, handwritten asides).
@@ -63,6 +66,49 @@ hold no Japanese lettering, fix boxes that cut off strokes, and fix wrong readin
 """ + RULES + "\n" + FORMAT
 
 
+def known_renderings(reading: str) -> list[dict]:
+    """읽기가 같은 후보만. 앞부분만 같은 후보(「グッ」에 「グサッ」의 푹)는 여기서는 방해가 된다."""
+    return [item for item in preset_matches(reading, 6) if item["source"] == "preset"]
+
+
+def join_pieces(pieces: list[str]) -> str:
+    """떨어뜨려 그린 조각을 한 낱말로 잇는다. 받침만 따로 있으면(까 + ㅇ) 앞 글자에 붙인다(깡)."""
+    word = ""
+    for piece in (text.strip("….~ ") for text in pieces):
+        final = {"ㄱ": 1, "ㄴ": 4, "ㅇ": 21, "ㅅ": 19, "ㅋ": 24}.get(piece)
+        if final and word and "가" <= word[-1] <= "힣" and (ord(word[-1]) - 0xAC00) % 28 == 0:
+            word = word[:-1] + chr(ord(word[-1]) + final)
+        else:
+            word += piece
+    return word
+
+
+def learn(project: Path, work: str) -> tuple[int, int]:
+    """확인을 마친 쪽의 효과음을 어휘집에 더한다. (새 항목 수, 전체 항목 수)를 돌려준다. 여러 번 실행해도 같은 쪽을 두 번 세지 않는다."""
+    entries = load_lexicon()
+    before = len(entries)
+    for path in sorted((project / "work/json").glob("*_sfx.json")):
+        page = json.loads(path.read_text(encoding="utf-8"))
+        if not page.get("reviewed_by"):
+            continue
+        words: dict[tuple, list[dict]] = {}
+        for item in page["items"]:
+            if item["kind"] == "sfx" and item["korean"]:
+                words.setdefault((item["group"], item["full"]), []).append(item)
+        for (_group, full), pieces in words.items():
+            korean = join_pieces([piece["korean"] for piece in pieces])
+            entry = next((e for e in entries if normalize_reading(e["reading"]) == normalize_reading(full) and e["korean"] == korean), None)
+            if entry is None:
+                entry = {"reading": full, "korean": korean, "scene": pieces[0].get("scene", ""), "tags": [], "seen": []}
+                entries.append(entry)
+            seen = f"{work} {path.name.removesuffix('_sfx.json')}"
+            if seen not in entry["seen"]:
+                entry["seen"].append(seen)
+    entries.sort(key=lambda entry: (normalize_reading(entry["reading"]), entry["korean"]))
+    LEXICON_PATH.write_text(json.dumps({"entries": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return len(entries) - before, len(entries)
+
+
 def clean_items(data: object, width: int, height: int) -> list[dict]:
     """모델 응답을 픽셀 좌표 목록으로 바꾼다. 좌표가 없거나 넓이가 없는 항목은 버린다."""
     raw = data.get("items") if isinstance(data, dict) else data
@@ -84,6 +130,7 @@ def clean_items(data: object, width: int, height: int) -> list[dict]:
             "full": full,
             "korean": str(item.get("korean") or "").strip(),
             "place": str(item.get("place") or "").strip(),
+            "scene": str(item.get("scene") or "").strip(),
             "big": bool(item.get("big")),
             "rect": rect,
         })
@@ -134,11 +181,11 @@ def screen_page(final_path: Path, original_path: Path, model: str, retries: list
         whole = save("page", page)
         halves = [save("upper", page[:height // 2 + overlap], zoom), save("lower", page[height // 2 - overlap:], zoom)]
         first = ask([whole, save("original", original), *halves], FIND)
-        listed = [{"n": n, **{k: item[k] for k in ("group", "kind", "reading", "full", "korean", "place")}, "presets": [f"{p['text']}({p['note']})" for p in preset_matches(item["full"], 4)] if item["kind"] == "sfx" else []} for n, item in enumerate(first, 1)]
+        listed = [{"n": n, **{k: item[k] for k in ("group", "kind", "reading", "full", "korean", "place")}, "presets": [f"{p['text']}({p['note']})" for p in known_renderings(item["full"])] if item["kind"] == "sfx" else []} for n, item in enumerate(first, 1)]
         items = ask([whole, save("boxes", draw_boxes(page, first)), *halves], CHECK.replace("{items}", json.dumps(listed, ensure_ascii=False)))
     for item in items:
         if item["kind"] == "sfx":
-            item["presets"] = [preset["text"] for preset in preset_matches(item["full"], 4)]
+            item["presets"] = [preset["text"] for preset in known_renderings(item["full"])]
     return {"model": model, "size": [width, height], "first_count": len(first), "items": items}
 
 
@@ -183,13 +230,20 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path, help="프로젝트 폴더")
-    parser.add_argument("--stage", choices=("all", "screen", "sheet"), default="all")
+    parser.add_argument("--stage", choices=("all", "screen", "sheet", "learn"), default="all")
     parser.add_argument("--ids", nargs="*", help="쪽 ID. 비우면 모든 쪽")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--work", help="learn에서 어휘집에 남길 작품 이름")
     parser.add_argument("--force", action="store_true", help="저장된 목록이 있어도 다시 찾는다(직접 고친 내용도 덮어쓴다)")
     args = parser.parse_args()
     project = args.project.expanduser()
+    if args.stage == "learn":
+        if not args.work:
+            parser.error("--stage learn에는 --work 작품 이름이 필요합니다")
+        added, total = learn(project, args.work)
+        print(f"어휘집에 새 항목 {added}개, 전체 {total}개: {LEXICON_PATH}")
+        return
     ids = args.ids or sorted(path.stem for path in (project / "input").iterdir() if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"})
     failed = 0
     if args.stage != "sheet":

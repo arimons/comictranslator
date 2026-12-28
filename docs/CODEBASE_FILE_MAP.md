@@ -37,6 +37,7 @@ NEW_COMIC_TRANSLATOR/
 │   ├── series_select.py        # 로컬 분석 기반 AI 처리 대상 페이지 선별
 │   ├── series_spend.py         # 프로젝트 누적 지출 추정·예산 한도 점검
 │   ├── series_translate.py     # 권 단위 LLM 스크리닝 및 선별 페이지 이미지 통번역
+│   ├── sfx_draw.py             # 확인한 목록대로 효과음만 다시 그려 대사 아래층에 얹기(유료)
 │   ├── sfx_screen.py           # 그리기 전 효과음 스크리닝 목록(이미지 생성 없음)
 │   ├── series_triage.py        # 썸네일 시트 기반 특별 페이지(표지·컬러 등) 저비용 선별
 │   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기
@@ -147,6 +148,7 @@ NEW_COMIC_TRANSLATOR/
     ├── ai_text_erase.py        # 이미지 편집 모델로 페이지 글자 지우기 (16배수 덧대기·잘라내기, gemini-*는 gemini_image로)
     ├── ai_erase_region.py      # AI 지우기 영역 모드의 순수 계산(크롭 사각형·합성 마스크·사라진 영역 패치 판정, 효과음 다시 그리기 프롬프트)
     ├── final_edits.py          # AI 통번역 이미지에서 지정한 곳만 다시 그린 조각을 최종 출력에 얹고 되돌리기(바탕 이미지 보관)
+    ├── sfx_lexicon.json        # 작품 공통 효과음 어휘집(확정한 번역만). 대응표 후보의 맨 앞에 합쳐진다
     ├── sfx_suggest.py          # 효과음 다시 그리기의 한국어 의성어 후보: 일본어 효과음 대응표(PRESETS) + 효과음·장면 크롭을 본 모델 제안(배치 지시 포함)
     ├── codex_image.py          # Codex CLI(ChatGPT 요금제)의 내장 이미지 생성으로 크롭 편집. `codex exec` 하위 프로세스, 비율 확인 뒤 원래 크기로
     ├── sfx_locator.py          # 효과음 찾기: CV가 못 잡는 효과음의 위치(읽기·대략 박스)를 비전 모델에게 묻는 후보 계산
@@ -351,7 +353,8 @@ Debug 산출물 시각화 도구다.
 | `scripts/run_page_flow.py` | 한 페이지를 편집기와 같은 흐름(`bind → analyze → regions → erase → final`)으로 처리해 프로젝트에 R·배경 패치·오버레이 기록 |
 | `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
 | `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
-| `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성 |
+| `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고, 바뀐 곳만 효과음별 배경 복원 패치로 남긴다 |
+| `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
 | `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
 | `scripts/series_spend.py` | 프로젝트 누적 지출 추정 및 예산 한도(`--limit`) 검사 |

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 from pathlib import Path
@@ -86,6 +87,9 @@ PRESETS: dict[str, list[tuple[str, str]]] = {
     "ニコ": [("방긋", "미소"), ("생긋", "미소")],
 }
 
+# 작품 공통 효과음 어휘집: 사람이 확정한 번역만 쌓는다(scripts/sfx_screen.py --stage learn). 대응표보다 먼저 후보로 낸다.
+LEXICON_PATH = Path(__file__).with_name("sfx_lexicon.json")
+
 _STRIP = re.compile(r"[ッっーｰ〜~！!？?・･…\s　「」『』。、.,]")
 _SMALL = str.maketrans("ァィゥェォャュョヮ", "アイウエオヤユヨワ")
 
@@ -94,6 +98,25 @@ def normalize_reading(reading: str) -> str:
     """히라가나를 가타카나로 바꾸고 작은 모음은 큰 글자로, 촉음·장음·부호는 뺀다."""
     katakana = "".join(chr(ord(ch) + 0x60) if "ぁ" <= ch <= "ゖ" else ch for ch in reading or "")
     return _STRIP.sub("", katakana).translate(_SMALL)
+
+
+def load_lexicon() -> list[dict[str, Any]]:
+    if not LEXICON_PATH.exists():
+        return []
+    return json.loads(LEXICON_PATH.read_text(encoding="utf-8"))["entries"]
+
+
+def merge_lexicon(presets: dict[str, list[tuple[str, str]]], entries: list[dict[str, Any]]) -> None:
+    """어휘집 항목을 같은 읽기의 후보 맨 앞에 넣는다. 많이 쓴 번역이 먼저이고, 같은 한국어는 어휘집 설명이 이긴다."""
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    for entry in sorted(entries, key=lambda item: -len(item.get("seen") or [])):
+        grouped.setdefault(normalize_reading(entry["reading"]), []).append((entry["korean"], entry.get("scene", "")))
+    for key, items in grouped.items():
+        known = {text for text, _note in items}
+        presets[key] = items + [item for item in presets.get(key, []) if item[0] not in known]
+
+
+merge_lexicon(PRESETS, load_lexicon())
 
 
 def preset_matches(reading: str, limit: int = 6) -> list[dict[str, Any]]:
