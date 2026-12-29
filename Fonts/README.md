@@ -42,7 +42,7 @@
 - `5 Round` (`memory_serif`): `SqRoundCondR.ttf` (`B` 켬 시 `SqRoundCondB.ttf`), 없을 때 `NanumSquareRoundR.ttf` → 본명조 Medium → RIDIBatang
 - `6 Serif` (`serif_bold`): `SourceHanSerifKCond-SemiBold.otf` (본명조 SemiBold 가로 88% 장체, `B` 켬 시 `SourceHanSerifKCond-Bold.otf`; `legacy_freesentation` 세트는 `SqRoundCondB.ttf`)
 - `B` (굵게) / `I` (기울임): 진짜 Bold 형제 파일이 있는 폰트(`SCoreDreamCond`, `SqRoundCond`, `SourceHanSerifKCond`, `Freesentation` 등)는 한 단계 굵은 폰트로 교체하고, 단일 웨이트 폰트(`ChosunGs`, `NanumGiBbeumBarkEum`, `Cafe24Dongdong`, `a트랙터` 등)는 4배 슈퍼샘플링 소프트 볼드로 보정한다. `I`는 모든 폰트에 11° 우측 기울임(Affine Shear)을 적용한다.
-- `7 Hand` (`handwritten`): `NanumGiBbeumBarkEum.ttf` (`render_text_overlay.py`에서 4x 슈퍼샘플링 +0.35px 미세 볼드 보정 자동 적용)
+- `7 Hand` (`handwritten`): `NanumGiBbeumBarkEum.ttf` (글꼴 본래의 얇은 획으로 그리고, 굵게 쓰려면 `B`를 켠다)
 - `8 EFX` (`serif_emphasis`, 호환 `sfx`/`efx`): 기본 세트(`editorial_kopub`)는 `EastSeaDokdo-Regular.ttf`(동해독도, 꺾임이 강한 붓글씨. 2026-12-29 사용자 선택), 다른 세트는 `a트랙터.ttf`, 없을 때 해당 세트의 `impact`
 - `9 Etc` (`etc`): 수동 지정 경로. UI의 최초 후보는 `Cafe24Dongdong` (`Fonts/Cafe24Dongdong.ttf`)
 

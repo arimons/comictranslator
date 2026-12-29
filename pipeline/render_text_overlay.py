@@ -129,11 +129,6 @@ def active_font_set() -> str:
     return _ACTIVE_FONT_SET
 
 
-# 나눔 기쁨밝음은 기본 획이 얇아 4배 슈퍼샘플링에서 +0.35px 미세 볼드 보정을 적용한다(2026-12-21 사용자 선택).
-_AUTO_SOFT_BOLD_PX_BY_STEM: dict[str, float] = {
-    "NanumGiBbeumBarkEum": 0.35,
-}
-
 MIN_FIT_FONT_SIZE = 16
 VERTICAL_ELLIPSIS = "⋮"
 VERTICAL_DOT_CHARS = frozenset({".", "･", "・"})
@@ -685,10 +680,6 @@ def overlay_override_font_bold(override: dict | None) -> bool:
 def overlay_override_font_italic(override: dict | None) -> bool:
     """overlay override의 기울임(I) 토글 여부."""
     return bool(isinstance(override, dict) and override.get("font_italic") is True)
-
-
-def _auto_soft_bold_px(font_path: Path) -> float:
-    return float(_AUTO_SOFT_BOLD_PX_BY_STEM.get(font_path.stem, 0.0))
 
 
 def normalized_font_weight_value(value: object) -> int | None:
@@ -3924,7 +3915,7 @@ def _bold_rendering(font_path: Path, font_size: int, font_weight: int | None, fa
         font_weight = min(900, (normalized_font_weight_value(font_weight) or 400) + 300)
         faux_bold = False
     extra = clamp(font_size * 0.017, 0.40 * _PAGE_SCALE, 1.35 * _PAGE_SCALE) if faux_bold else 0.0
-    return font_weight, _auto_soft_bold_px(font_path) * _PAGE_SCALE + extra
+    return font_weight, extra
 
 
 def _run_advance(draw: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont, text: str) -> float:
