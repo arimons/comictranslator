@@ -1,6 +1,5 @@
 # CV 기반 폰트 스타일 판정 규칙을 검증하는 테스트
 import unittest
-import unicodedata
 from pathlib import Path
 
 from pipeline.font_style_analyzer import (
@@ -71,17 +70,14 @@ class FontStyleAnalyzerTest(unittest.TestCase):
 
         self.assertEqual(font_path.resolve(), Path("Fonts/SqRoundCondR.ttf").resolve())
 
-    def test_overlay_manual_efx_and_serif_emphasis_map_to_atractor_font(self) -> None:
-        # a트랙터는 재배포할 수 없어 git으로 추적하지 않는다(Fonts/README.md). 없는 환경에서는 건너뛴다.
-        if not any(unicodedata.normalize("NFC", p.name) == "a트랙터.ttf" for p in Path("Fonts").glob("*.ttf")):
-            self.skipTest("a트랙터.ttf 없음")
+    def test_overlay_manual_efx_and_serif_emphasis_map_to_brush_font(self) -> None:
         default_font = Path("Fonts/Freesentation-5Medium.ttf")
         efx_path = font_path_for_style("efx", default_font)
         emphasis_path = font_path_for_style("serif_emphasis", default_font)
 
         self.assertEqual(efx_path, emphasis_path)
         self.assertTrue(efx_path.exists())
-        self.assertEqual(unicodedata.normalize("NFC", efx_path.name), "a트랙터.ttf")
+        self.assertEqual(efx_path.name, "EastSeaDokdo-Regular.ttf")
 
     def test_overlay_manual_handwritten_maps_to_nanum_gibbeum_font(self) -> None:
         font_path = font_path_for_style("handwritten", Path("Fonts/Freesentation-5Medium.ttf"))
