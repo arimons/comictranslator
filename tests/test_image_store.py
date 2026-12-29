@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor
@@ -206,6 +207,26 @@ def test_finish_is_refused_while_a_job_runs(tmp_path, monkeypatch):
     assert client.get("/api/session/s1/running").json()["restore_jobs"] == 1
     assert client.post("/api/session/s1/finish").status_code == 409
     assert (restore / "preview.webp").exists()
+
+
+def test_loading_project_counts_as_busy(tmp_path, monkeypatch):
+    client, restore, _job_dir, _job = _erased(tmp_path, monkeypatch)
+    assert client.get("/api/session/s1/running").json()["hydrating"] is False
+    monkeypatch.setattr(app, "_LOAD_HYDRATE_RUNNING", {("s1", "p1")})
+    assert client.get("/api/session/s1/running").json()["hydrating"] is True
+    assert client.post("/api/session/s1/finish").status_code == 409
+    assert (restore / "preview.webp").exists()
+
+
+@pytest.mark.parametrize("field, value", [("pages", {"p1": "ocr"}), ("restore_jobs", 1), ("hydrating", True)])
+def test_migration_skips_a_project_the_app_is_working_on(monkeypatch, field, value):
+    state = {"pages": {}, "restore_jobs": 0, "hydrating": False}
+    monkeypatch.setattr(convert.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(json.dumps(state).encode()))
+    assert convert.busy_reason("http://test", "s1") == ""
+    state[field] = value
+    assert convert.busy_reason("http://test", "s1") == "앱이 처리 중"
+    del state["hydrating"]
+    assert "예전 코드" in convert.busy_reason("http://test", "s1")
 
 
 def test_preview_removed_by_finish_is_rebuilt_for_a_page_without_text(tmp_path, monkeypatch):

@@ -583,6 +583,9 @@ def refuse_finish_while_busy(session_id: str) -> None:
     refuse_while_running(session_id, "작업 완료를 할")
     if active_restore_jobs(session_id):
         raise HTTPException(status_code=409, detail="AI 지우기·다시 그리기가 진행 중이라 작업 완료를 할 수 없습니다. 끝난 뒤 다시 시도하세요.")
+    # 프로젝트를 연 직후에는 저장된 편집을 뒤에서 다시 적용하며 미리보기를 새로 쓴다.
+    if load_hydration_pending(session_id):
+        raise HTTPException(status_code=409, detail="프로젝트를 불러오며 저장된 편집을 적용하는 중이라 작업 완료를 할 수 없습니다. 잠시 뒤 다시 시도하세요.")
 
 
 def session_finish_plan(session_id: str) -> dict[str, Any]:

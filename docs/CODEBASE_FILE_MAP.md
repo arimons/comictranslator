@@ -252,7 +252,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `GET /api/speakers/{session_id}/{image_id}`, `POST /api/speakers` | 페이지별 R→화자 지정(`work/speakers/{image_id}.json`의 by_region, 기존 by_tg 호환). Step 4가 R 화자 목록을 프롬프트에 붙인다 |
 | `POST /api/overlay/apply` | 오버레이 위치/폰트만 다시 렌더링 (OCR 재실행 없음). 수동값을 영역 참조(`regions_by_ref`)와 구형 번호 키(`regions`)로 함께 저장(`store_overlay_guidance`) |
 | `GET /api/session/{id}/export`, `POST /api/export/generate-missing` | 결과 ZIP 내보내기, 실패 이미지 OpenAI 이미지 생성 fallback |
-| `GET·POST /api/session/{id}/finish` | 작업 완료. GET은 지울 파일 수와 줄어들 용량만 계산하고, POST가 비교·요청 이미지와 미리보기를 지운다(`pipeline/project_finish.py`). 번역·AI 작업이 진행 중이면 409 |
+| `GET·POST /api/session/{id}/finish` | 작업 완료. GET은 지울 파일 수와 줄어들 용량만 계산하고, POST가 비교·요청 이미지와 미리보기를 지운다(`pipeline/project_finish.py`). 번역·AI 작업이 진행 중이거나 프로젝트를 연 직후 저장된 편집을 다시 적용하는 중이면 409. `/running`의 `restore_jobs`·`hydrating`으로도 알 수 있다 |
 | `GET /api/restore/preview` | 작업 완료로 지운 복원 미리보기를 다시 만들어 보여 준다. 파일이 있으면 화면은 `/api/file`을 쓴다 |
 | `GET /api/file` | 세션·입력 캐시·분석 캐시 폴더 아래 이미지 파일 서빙 |
 | `/api/restore/*` | 배경 복원 엔진 API: 상태·자동 마스크·마스크 저장·LaMa 작업 실행/조회·확정·패치 제거. 배경 복원 탭이 제거돼 현재 화면에서는 `ai-erase`·`info`·`job`·`accept`·`patch/remove`만 쓴다 (`pipeline/background_restore.py`) |

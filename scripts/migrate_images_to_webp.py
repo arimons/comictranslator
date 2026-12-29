@@ -86,9 +86,9 @@ def busy_reason(server: str, project_id: str) -> str:
         return "" if isinstance(exc.reason, ConnectionRefusedError) else f"앱 상태 확인 실패({exc.reason})"
     except (OSError, ValueError) as exc:
         return f"앱 상태 확인 실패({exc})"
-    if "restore_jobs" not in state:
+    if "hydrating" not in state:
         return "앱이 예전 코드로 돌고 있어 처리 중인지 알 수 없음(재시작 필요)"
-    return "앱이 처리 중" if state["pages"] or state["restore_jobs"] else ""
+    return "앱이 처리 중" if state["pages"] or state["restore_jobs"] or state["hydrating"] else ""
 
 
 def same_pixels(png: Path, webp: Path) -> bool:

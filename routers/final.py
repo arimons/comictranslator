@@ -165,7 +165,8 @@ def build_router(app_module) -> APIRouter:
     @router.get("/api/session/{session_id}/running")
     def running_pages(session_id: str) -> dict[str, Any]:
         """서버가 지금 처리 중인 페이지. 새로고침한 화면이 진행 상태를 다시 알아낼 때 쓴다."""
-        return {"pages": app_module.RUNNING_PAGES.active(session_id), "restore_jobs": app_module.active_restore_jobs(session_id)}
+        return {"pages": app_module.RUNNING_PAGES.active(session_id), "restore_jobs": app_module.active_restore_jobs(session_id),
+                "hydrating": app_module.load_hydration_pending(session_id)}
 
     @router.post("/api/run-final/cancel")
     def cancel_run_final(req: CancelRunRequest) -> dict[str, Any]:
