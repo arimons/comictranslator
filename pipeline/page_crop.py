@@ -14,6 +14,7 @@ from typing import Any
 
 from PIL import Image
 
+from pipeline.image_store import image_file, save_like
 from pipeline.manual_guidance import load_json, write_json
 
 Rect = list[int]
@@ -267,15 +268,9 @@ def _save_cropped_image(path: Path, box: tuple[int, int, int, int], expected_siz
         if img.size != expected_size:
             return False
         cropped = img.crop(box)
-        fmt = "PNG" if path.suffix.lower() == ".png" else "JPEG"
-        if fmt == "JPEG" and cropped.mode != "RGB":
-            cropped = cropped.convert("RGB")
-        elif fmt == "PNG" and cropped.mode not in {"1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16"}:
-            cropped = cropped.convert("RGB")
         tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            save_kwargs = {"quality": 95} if fmt == "JPEG" else {}
-            cropped.save(tmp, format=fmt, **save_kwargs)
+            save_like(cropped, path, target=tmp)
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
@@ -286,7 +281,7 @@ def _crop_restore_dir(restore_dir: Path, cx: int, cy: int, cw: int, ch: int, exp
     if not restore_dir.is_dir():
         return
     box = (cx, cy, cx + cw, cy + ch)
-    _save_cropped_image(restore_dir / "preview.png", box, expected_size)
+    _save_cropped_image(image_file(restore_dir / "preview"), box, expected_size)
     _save_cropped_image(restore_dir / "mask.png", box, expected_size)
     state_path = restore_dir / "state.json"
     state = load_json(state_path, default=None)
@@ -311,14 +306,14 @@ def _crop_restore_dir(restore_dir: Path, cx: int, cy: int, cw: int, ch: int, exp
                 rel = updated.get(file_key)
                 if not rel:
                     continue
-                target = restore_dir / rel
+                target = image_file(restore_dir / rel) if file_key == "patch_png" else restore_dir / rel
                 if target.is_file():
                     with Image.open(target) as img:
                         if img.size == (pw, ph):
                             sub = img.crop(sub_box)
                             tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
                             try:
-                                sub.save(tmp, format="PNG")
+                                save_like(sub, target, target=tmp)
                                 os.replace(tmp, target)
                             finally:
                                 tmp.unlink(missing_ok=True)
@@ -430,14 +425,8 @@ def _copy_cropped_image(src: Path, dst: Path, box: tuple[int, int, int, int], ex
         if img.size != expected_size:
             return False
         cropped = img.crop(box)
-        fmt = "PNG" if dst.suffix.lower() == ".png" else "JPEG"
-        if fmt == "JPEG" and cropped.mode != "RGB":
-            cropped = cropped.convert("RGB")
-        elif fmt == "PNG" and cropped.mode not in {"1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16"}:
-            cropped = cropped.convert("RGB")
         dst.parent.mkdir(parents=True, exist_ok=True)
-        save_kwargs = {"quality": 95} if fmt == "JPEG" else {}
-        cropped.save(dst, format=fmt, **save_kwargs)
+        save_like(cropped, dst)
     return True
 
 
@@ -465,17 +454,19 @@ def _copy_cropped_restore_dir(
                 rel = updated.get(file_key)
                 if not rel:
                     continue
-                src_file = src_dir / rel
-                dst_file = dst_dir / rel
+                src_file = image_file(src_dir / rel) if file_key == "patch_png" else src_dir / rel
+                dst_file = (dst_dir / rel).with_name(src_file.name)
+                updated[file_key] = str(Path(rel).with_name(src_file.name))
                 if src_file.is_file():
                     dst_file.parent.mkdir(parents=True, exist_ok=True)
                     with Image.open(src_file) as img:
                         out = img.crop(sub_box) if (sub_box != (0, 0, pw, ph) and img.size == (pw, ph)) else img
-                        out.save(dst_file, format="PNG")
+                        save_like(out, dst_file)
             new_patches.append(updated)
     if new_patches:
         dst_dir.mkdir(parents=True, exist_ok=True)
-        _copy_cropped_image(src_dir / "preview.png", dst_dir / "preview.png", box, expected_size)
+        preview = image_file(src_dir / "preview")
+        _copy_cropped_image(preview, dst_dir / preview.name, box, expected_size)
         _copy_cropped_image(src_dir / "mask.png", dst_dir / "mask.png", box, expected_size)
         write_json(dst_dir / "state.json", {**(state or {}), "patches": new_patches})
 

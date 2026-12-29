@@ -230,6 +230,7 @@ def erase_regions(client: TestClient, sid: str, iid: str, quality: str, model: s
     from pipeline.ai_text_erase import MAX_SIDE, erase_page_text
     from pipeline.background_restore import MaskParams, build_text_stroke_mask
     from pipeline.gemini_image import image_model_for
+    from pipeline.image_store import SUFFIXES as IMAGE_SUFFIXES, save_image
 
     record = comic_app._restore_record(sid, iid)
     guidance = comic_app.load_json(record["guidance_json"], default={}) or {}
@@ -289,8 +290,8 @@ def erase_regions(client: TestClient, sid: str, iid: str, quality: str, model: s
             white = (sub_o.min(axis=2) >= 250) & (sub_e.min(axis=2) >= 238)
             sub_e[white] = sub_o[white]
         mask = mask[cy:cy + ch, cx:cx + cw]
-        cv2.imwrite(str(job_dir / "crop_before.png"), crop)
-        cv2.imwrite(str(job_dir / "crop_after.png"), edited)
+        save_image(job_dir / "crop_before", crop)
+        save_image(job_dir / "crop_after", edited)
         cv2.imwrite(str(job_dir / "crop_mask.png"), mask)
         usage = {k: meta[k] for k in ("input_tokens", "output_tokens", "estimated_cost_usd", "request_size")}
         with comic_app._RESTORE_JOBS_LOCK:
@@ -301,9 +302,9 @@ def erase_regions(client: TestClient, sid: str, iid: str, quality: str, model: s
                          "params": {"engine": comic_app.AI_ERASE_ENGINE, "model": meta["model"], "quality": meta["quality"]},
                          "timing": {"total_sec": meta["elapsed_sec"]}, "usage": usage}}
         call(client, "POST", "/api/restore/accept", json={"session_id": sid, "image_id": iid, "job_id": job_id})
-        # 확정된 패치는 patches/에 복사돼 있다. 작업 폴더의 PNG는 중복이라 지워 디스크를 아낀다(prompt.txt는 남김)
-        for png in job_dir.glob("*.png"):
-            png.unlink(missing_ok=True)
+        # 확정된 패치는 patches/에 복사돼 있다. 작업 폴더의 이미지는 중복이라 지워 디스크를 아낀다(prompt.txt는 남김)
+        for path in [item for item in job_dir.iterdir() if item.suffix in IMAGE_SUFFIXES]:
+            path.unlink(missing_ok=True)
         total += meta["estimated_cost_usd"]
         print(f"  호출 {gi}/{len(groups)} 확정 지우기 {len(g_erase)}·그리기 {len(g_draws)} 크롭={[cx, cy, cw, ch]} "
               f"토큰 {usage['input_tokens']}/{usage['output_tokens']} ${meta['estimated_cost_usd']}", flush=True)

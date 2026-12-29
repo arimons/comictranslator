@@ -108,6 +108,7 @@ import useReviewProgress from "./hooks/useReviewProgress.js";
 import useSpeakerNotes from "./hooks/useSpeakerNotes.js";
 import DialogHost from "./DialogHost.jsx";
 import { askChoice, askConfirm, askText } from "./dialogs.js";
+import { finishProject, sizeLabel } from "./finishProject.js";
 
 // 상태 메시지가 실패/오류 성격인지 판정해 지속 오류 배너에 노출한다.
 const ERROR_STATUS_RE = /(실패|오류|에러|못했습니다|불러오지 못|중단됐|HTTP\s*[45]\d\d|Failed to fetch|Internal Server Error)/i;
@@ -2539,6 +2540,21 @@ export default function App() {
     setStatus("프로젝트 이름을 변경했습니다.");
   }
 
+  // 검토를 마친 프로젝트의 중간 이미지를 지운다(내보내기와 별개). 편집기에서는 지운 뒤 쪽 정보를 다시 읽어 미리보기 주소를 바꾼다.
+  async function finishSession(sid, label) {
+    try {
+      const result = await finishProject(sid, label);
+      setRecentMenuId("");
+      if (!result) return;
+      setStatus(`작업 완료: 중간 이미지 ${result.files}개를 지워 ${sizeLabel(result.bytes)}를 비웠습니다.`);
+      if (sid !== sessionIdRef.current) return;
+      await refresh(sid);
+      await reloadSelectedPage();
+    } catch (err) {
+      setStatus(`작업 완료 실패: ${err.message || err}`);
+    }
+  }
+
   async function deleteRecentSession(recent) {
     if (!recent?.session_id) return;
     const label = recent.project_name || recent.session_id;
@@ -4081,7 +4097,7 @@ export default function App() {
       splitLandscape={splitLandscape} setSplitLandscape={changeSplitLandscape}
       removeLoadedImage={removeLoadedImage} openRecentSession={openRecentSession} openSessionForSetup={openSessionForSetup}
       recentMenuId={recentMenuId} setRecentMenuId={setRecentMenuId}
-      renameRecentSession={renameRecentSession} deleteRecentSession={deleteRecentSession}
+      renameRecentSession={renameRecentSession} deleteRecentSession={deleteRecentSession} finishSession={finishSession}
       projectRedraw={projectRedraw} openProjectRedraw={openProjectRedraw} startProjectRedraw={startProjectRedraw}
       closeProjectRedraw={() => setProjectRedraw((job) => job?.running ? { ...job, open: false } : null)}
       ocrModels={ocrModels} ocrModel={effectiveOcrModel} ocrDefaultModel={ocrDefaultModel} ocrKeyReady={ocrKeyReady}
@@ -4284,6 +4300,8 @@ export default function App() {
             <span>{jobsChipLabel}</span>
           </button>
           <button type="button" className="jobs-drawer-trigger" onClick={() => setProjectSettingsOpen(true)} aria-haspopup="dialog" title="이 프로젝트의 작업별 AI 모델과 경로를 보고 바꿉니다">AI 설정</button>
+          <button type="button" className="jobs-drawer-trigger" onClick={() => finishSession(sessionId, projectName || "이 프로젝트")} disabled={!sessionId || anyBusy || Boolean(renumberBlockedReason)}
+            title="검토를 마친 프로젝트에서 AI 작업의 비교·요청 이미지와 미리보기를 지워 용량을 줄입니다. 지우기 전에 줄어들 용량을 보여 줍니다">작업 완료</button>
           {taskProgress?.running && !taskModalOpen ? (
             <button
               type="button"

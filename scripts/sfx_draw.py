@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -24,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
+
+from pipeline.image_store import find_image, image_file, link_image, save_image  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
@@ -231,8 +232,8 @@ def draw_page(comic_app, session_id: str, image_id: str, page: dict, model: str,
             limited = "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc)
             if not limited or turn == len(RATE_WAITS) - 1:
                 raise
-    cv2.imwrite(str(job_dir / "crop_before.png"), before)
-    cv2.imwrite(str(job_dir / "crop_after.png"), after)
+    save_image(job_dir / "crop_before", before)
+    save_image(job_dir / "crop_after", after)
     (job_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     page["draw_job"] = job_id
     return float(meta["estimated_cost_usd"] or 0), compose_page(comic_app, session_id, image_id, page)
@@ -275,10 +276,9 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     record = comic_app._restore_record(session_id, image_id)
     job_id = page["draw_job"]
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
-    raw = job_dir / "crop_model.png"  # 모델이 준 그대로. crop_after.png는 합성용이라 다시 합성할 때마다 새로 만든다
-    if not raw.exists():
-        shutil.copy2(job_dir / "crop_after.png", raw)
-    before, after = comic_app._read_bgr(job_dir / "crop_before.png"), comic_app._read_bgr(raw)
+    # crop_model은 모델이 준 그대로다. crop_after는 합성용이라 다시 합성할 때마다 새로 만든다
+    raw = find_image(job_dir / "crop_model") or link_image(job_dir / "crop_after", job_dir / "crop_model")
+    before, after = comic_app._read_bgr(image_file(job_dir / "crop_before")), comic_app._read_bgr(raw)
     meta = json.loads((job_dir / "meta.json").read_text(encoding="utf-8"))
     height, width = before.shape[:2]
     texts = page.get("art_texts") or []
@@ -286,7 +286,7 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     masks = change_masks(before, after, [item["rect"] for item in items])
     if texts:
         masks[len(page["items"]):] = blend_erased(before, after, masks, erase_zones(record, texts, (height, width)))
-        cv2.imwrite(str(job_dir / "crop_after.png"), after)
+        save_image(job_dir / "crop_after", after)
     kept = [(item, mask) for item, mask in zip(items, masks) if mask.any()]
     # 붙어 있는 조각은 변화가 한 덩어리로 잡혀 한쪽 마스크에만 들어간다. 자리 근처가 정말 그대로일 때만 알린다.
     union, slack = np.maximum.reduce(masks), round(max(height, width) * SLACK_RATIO)

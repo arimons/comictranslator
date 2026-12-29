@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 
 from pipeline import gemini_image
+from pipeline.image_store import compact_sent_image
 from pipeline.openai_tasks import IMAGE_MODEL
 
 # 모델 문자열은 llm-model-reference(2026-10-06)의 이미지 편집 최고 품질 모델. 단가: 입력 $8 / 출력 $30 (100만 토큰당)
@@ -97,15 +98,18 @@ def erase_page_text(
         client = OpenAI(api_key=api_key, timeout=300, max_retries=0)
 
     started = time.perf_counter()
-    with request_path.open("rb") as handle:
-        response = client.images.edit(
-            model=model,
-            image=[handle],
-            prompt=prompt,
-            size=f"{pad_w}x{pad_h}",
-            quality=quality,
-            output_format="png",
-        )
+    try:
+        with request_path.open("rb") as handle:
+            response = client.images.edit(
+                model=model,
+                image=[handle],
+                prompt=prompt,
+                size=f"{pad_w}x{pad_h}",
+                quality=quality,
+                output_format="png",
+            )
+    finally:
+        compact_sent_image(request_path)
     elapsed = time.perf_counter() - started
 
     data = getattr(response, "data", None) or []

@@ -12,6 +12,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+from pipeline.image_store import find_image
+
 
 class GenerationResultRequest(BaseModel):
     session_id: str
@@ -163,7 +165,7 @@ def build_router(app_module) -> APIRouter:
     @router.get("/api/session/{session_id}/running")
     def running_pages(session_id: str) -> dict[str, Any]:
         """서버가 지금 처리 중인 페이지. 새로고침한 화면이 진행 상태를 다시 알아낼 때 쓴다."""
-        return {"pages": app_module.RUNNING_PAGES.active(session_id)}
+        return {"pages": app_module.RUNNING_PAGES.active(session_id), "restore_jobs": app_module.active_restore_jobs(session_id)}
 
     @router.post("/api/run-final/cancel")
     def cancel_run_final(req: CancelRunRequest) -> dict[str, Any]:
@@ -247,6 +249,9 @@ def build_router(app_module) -> APIRouter:
         ) or app_module.source_library().allowed_source(resolved, app_module.SESSION_ROOT)):
             raise HTTPException(status_code=403, detail="File outside workspace is not served")
         if not resolved.exists():
+            # 화면을 연 뒤 PNG가 WebP로 바뀌었을 수 있다. 같은 폴더의 같은 이름만 찾는다.
+            resolved = find_image(resolved)
+        if resolved is None:
             raise HTTPException(status_code=404, detail="File not found")
         return FileResponse(resolved)
 

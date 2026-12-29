@@ -43,6 +43,7 @@ NEW_COMIC_TRANSLATOR/
 │   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기
 │   ├── prepare_workspace.py    # 데이터 홈 기본 폴더·안내 생성
 │   ├── migrate_workspace.py    # 로컬 작업 데이터를 데이터 홈으로 APFS 백업 이전
+│   ├── migrate_images_to_webp.py # 예전 PNG 중간 이미지를 무손실 WebP로 변환(기본 dry-run)
 │   ├── migrate_input_sources.py # 일반 페이지 원본 해시 재연결 마이그레이션
 │   ├── probe_lama_shape_memory.py # LaMa(MPS) 입력 크기 변화 메모리 footprint 측정
 │   └── probe_step3_memory.py   # Step 3 반복 호출 메모리 증가 측정
@@ -112,6 +113,8 @@ NEW_COMIC_TRANSLATOR/
     ├── pipeline_runner.py      # 5단계 파이프라인 실행 엔진 + stream_subprocess()
     ├── input_preprocessor.py   # 입력 정리 (가로 2페이지 spread 자동 분할)
     ├── page_preparation.py     # UI 입력: 중앙 표지 crop(흰색·회색 등 균일 여백 포함)·우→좌 펼침 계획(page_plan·build_plan)과 같은 프로젝트 안 분할(split_in_place, 원본 보존)
+    ├── image_store.py          # 중간 이미지의 이름·저장 형식(무손실 WebP, 예전 PNG 읽기, 하드 링크)을 정하는 한 곳
+    ├── project_finish.py       # "작업 완료": 비교·요청 이미지와 미리보기 정리
     ├── page_crop.py            # 편집기 내 단일 페이지 여백 자르기·크롭 엔진(외부 원본 무손상, 기존 작업 JSON·마스크·복원 패치·최종 이미지 좌표/크기 보정)
     ├── page_rebase.py          # AI 통번역 이미지를 새 바탕(입력)으로 놓아 다시 편집하게 하고, 이전 상태를 보관·복원
     ├── page_renumber.py        # 프로젝트 내 페이지 파일명과 연관 작업 산출물을 5자리 순번(00001…)으로 원자적 일괄 리네이밍(외부 원본 무손상·고아 파일 격리)
@@ -249,6 +252,8 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `GET /api/speakers/{session_id}/{image_id}`, `POST /api/speakers` | 페이지별 R→화자 지정(`work/speakers/{image_id}.json`의 by_region, 기존 by_tg 호환). Step 4가 R 화자 목록을 프롬프트에 붙인다 |
 | `POST /api/overlay/apply` | 오버레이 위치/폰트만 다시 렌더링 (OCR 재실행 없음). 수동값을 영역 참조(`regions_by_ref`)와 구형 번호 키(`regions`)로 함께 저장(`store_overlay_guidance`) |
 | `GET /api/session/{id}/export`, `POST /api/export/generate-missing` | 결과 ZIP 내보내기, 실패 이미지 OpenAI 이미지 생성 fallback |
+| `GET·POST /api/session/{id}/finish` | 작업 완료. GET은 지울 파일 수와 줄어들 용량만 계산하고, POST가 비교·요청 이미지와 미리보기를 지운다(`pipeline/project_finish.py`). 번역·AI 작업이 진행 중이면 409 |
+| `GET /api/restore/preview` | 작업 완료로 지운 복원 미리보기를 다시 만들어 보여 준다. 파일이 있으면 화면은 `/api/file`을 쓴다 |
 | `GET /api/file` | 세션·입력 캐시·분석 캐시 폴더 아래 이미지 파일 서빙 |
 | `/api/restore/*` | 배경 복원 엔진 API: 상태·자동 마스크·마스크 저장·LaMa 작업 실행/조회·확정·패치 제거. 배경 복원 탭이 제거돼 현재 화면에서는 `ai-erase`·`info`·`job`·`accept`·`patch/remove`만 쓴다 (`pipeline/background_restore.py`) |
 | `POST /api/sfx/locate` | 영역 분석 탭 `⋯` 메뉴의 `효과음 찾기`(요청할 때만). 쪽 이미지를 줄여 프로젝트 OCR·번역 경로의 비전 모델에 직접 보내 효과음의 읽기와 대략의 박스를 받는다. CV·TG를 거치지 않는다. 이미 영역인 곳은 빼고 박스를 사방으로 넓힌 후보만 돌려주며 영역은 만들지 않는다. 화면이 후보를 가이드의 텍스트 기반 영역(`manual_ubox_guide`)으로 추가하고 `변경사항 적용`에서 영역이 만들어진다 (`pipeline/sfx_locator.py`, `routers/analysis.py`) |
@@ -289,6 +294,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/OcrJobsDrawer.jsx` | 상단 `번역·작업` 칩(`Alt+4`)으로 여는 공용 슬라이드 드로어. OCR·번역 대기열·실행 버튼·모델·추가 번역 프롬프트·작업 기록·백그라운드 진행 상태를 탭 전환 없이 확인하며, `넓게 보기`로 4단 보드 전환을 지원한다 |
 | `frontend/src/TaskProgressModal.jsx` | 페이지 번역·재번역·AI 통번역·효과음 찾기 실행 시 단계·경과 시간·최근 서버 로그를 띄우는 실시간 진행 팝업. 닫아도 서버에서 작업이 계속되며 상단 칩으로 다시 열 수 있다 |
 | `frontend/src/PageCropModal.jsx` | 편집기 상단 `자르기·분할` 버튼에서 여는 모달. 좌우·상하 균일 여백 자동 감지·드래그 크롭(`POST /api/page/crop-suggest`, `/api/page/crop`)과 단일 페이지 분할선 드래그 우→좌 2쪽 나누기(`POST /api/page/split`)를 함께 제공한다 |
+| `pipeline/image_store.py` | 확정 패치·jobs 이미지·복원 미리보기의 이름과 형식. 새 파일은 무손실 WebP, 읽기는 `.webp`와 `.png` 모두. 이 파일들은 하드 링크를 나눠 쓰므로 `cv2.imwrite`로 제자리에 쓰지 않는다 |
 | `pipeline/page_crop.py` | 단일 페이지 크롭·분할 시 외부 원본을 건드리지 않고 프로젝트 소유 PNG로 저장하며, 기존 CV·TG·영역·가이드·오버레이·AI 복원 패치·최종 출력의 좌표와 크기를 함께 보정·분할한다 |
 | `pipeline/page_rebase.py` | 통번역 이미지를 입력으로 바꾸며 이전 입력 링크·분석·번역·최종 출력을 프로젝트의 work/page_rebase로 옮기고, 되돌리면 전환 뒤 작업을 따로 보관한다. API는 `POST /api/export-recovery/rebase`와 `POST /api/export-recovery/rebase/undo` |
 | `pipeline/page_renumber.py` | 프로젝트의 모든 페이지와 연관 작업 파일(`input`, `work/json`, `masked`, `vis`, `sheets`, `speakers`, `page_policy`, `restore`, `image_generation`, `output/final`)을 5자리 순번(`00001…`)으로 2단계 원자적 리네이밍한다 |
@@ -370,6 +376,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/cover_title_redraw.py` | 표지 작품명 영역만 크롭해 이미지 모델로 한국어화 후 원본에 합성 |
 | `scripts/prepare_workspace.py` | 데이터 홈(`~/ComicTranslator`) 기본 폴더와 안내 생성 |
 | `scripts/migrate_workspace.py` | 로컬 작업 데이터를 APFS clone 백업과 함께 데이터 홈으로 이전·롤백 |
+| `scripts/migrate_images_to_webp.py` | 예전 프로젝트의 AI 결과 조각·jobs 이미지·미리보기를 무손실 WebP로 변환. 픽셀 비교 뒤에만 PNG를 지우고, 최근 24시간 안에 바뀌었거나 앱이 처리 중인 프로젝트는 건너뛴다. 기본은 dry-run |
 | `scripts/migrate_input_sources.py` | 일반 페이지를 해시 일치 원본 폴더에 재연결하고 분할 조각을 프로젝트 소유로 보존 |
 | `scripts/probe_lama_shape_memory.py`, `scripts/probe_step3_memory.py` | LaMa(MPS) 입력 크기 변화·Step 3 반복 호출 메모리 footprint 진단 ([조사 메모](BATCH_MEMORY_GROWTH_NOTES.md)) |
 
@@ -614,15 +621,15 @@ indexed sheet crop의 획두께·ink density를 재서 OpenAI가 준 `render_hin
 - 문맥 영역(`context_rect`)과 제거 마스크를 분리한다. 모델에는 문맥 영역을 잘라 넘기고, 바꾸는 것은 마스크 픽셀뿐이다(`composite_inside_mask`). 마스크 바깥 픽셀이 하나라도 바뀌면 결과를 버린다(`changed_pixels_outside_mask`).
 - 처리 해상도는 긴 변 512/768/원본 중 고르며 기본은 원본이다. 16의 배수 패딩과 역변환은 `prepare_model_input`/`restore_from_model_output`이 맡고, 이진 마스크는 최근접 보간만 쓴다.
 - 자동 마스크(`build_text_stroke_mask`)는 `regions.json`의 텍스트 기반 영역과 CV 단어 bbox를 seed로 글자 획만 고른다.
-- 확정 패치는 세션 작업 폴더의 `restore/<이미지>/`에 PNG로 저장해 페이지 JPEG를 다시 저장하지 않는다.
-- 확정 패치를 얹은 미리보기 `restore/<이미지>/preview.png`는 페이지 레코드의 `restore_preview_url`로 나가고, 영역 분석 탭 "마스크" 미리보기가 masked.jpg 대신 이것을 보여 준다.
+- 확정 패치는 세션 작업 폴더의 `restore/<이미지>/`에 무손실(WebP, 예전 것은 PNG)로 저장해 페이지 JPEG를 다시 저장하지 않는다.
+- 확정 패치를 얹은 미리보기 `restore/<이미지>/preview.webp`는 페이지 레코드의 `restore_preview_url`로 나가고, 영역 분석 탭 "마스크" 미리보기가 masked.jpg 대신 이것을 보여 준다.
 
 ### `pipeline/ai_text_erase.py`
 
 LaMa·Telea 지우기 결과가 아쉬운 페이지를 이미지 편집 모델(`gpt-image-2.5-sunburst`, quality medium)로 통째로 보내 글자만 지운 배경을 받는다. 번역 글자는 오버레이가 따로 얹는다.
 
 - 모델은 16의 배수 크기만 받는다. 비율을 바꿔 늘이면 그림이 틀어지므로 원본 오른쪽·아래를 가장자리 픽셀로 덧대 보내고, 받은 뒤 잘라 원본 크기로 되돌린다(`padded_size`). 응답 크기가 요청과 다르면 쓰지 않는다. 최소 픽셀 수(655,360) 미만 페이지는 보내기 전에 거절한다.
-- 결과는 배경 복원 작업과 같은 형식(`crop_after.png`, 전부 255인 `crop_mask.png`, `context_rect`=페이지 전체)으로 남겨 기존 확정 흐름이 페이지 전체 패치로 저장한다. Step 3를 다시 돌려도 패치는 유지되고, 영역·OCR 시트는 원본에서 만든 기존 것을 쓴다.
+- 결과는 배경 복원 작업과 같은 형식(`crop_after`, 전부 255인 `crop_mask.png`, `context_rect`=페이지 전체)으로 남겨 기존 확정 흐름이 페이지 전체 패치로 저장한다. Step 3를 다시 돌려도 패치는 유지되고, 영역·OCR 시트는 원본에서 만든 기존 것을 쓴다.
 - 실측(2026-10-20·21, medium): 1350×1920 약 24초·2.7센트, 960×1080 약 20〜23초·2.1센트. 메타에 토큰 수와 추정 비용(입력 $8, 출력 $30 / 100만 토큰)을 남긴다.
 - `model`이 `gemini-*`이면 `gemini_image.edit_image()`로 보낸다. 앱은 이번 요청의 `engine`, 프로젝트 설정(`image_routes`), 기본 경로 순으로 모델을 고른다(`image_routes.model_for`). 기본 경로일 때만 실패 뒤 대체 경로로 넘어가고, 지우기의 대체 모델은 `gemini_image.image_model_for`가 정한다.
 

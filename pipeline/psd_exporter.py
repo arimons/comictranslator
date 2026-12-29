@@ -29,6 +29,7 @@ import numpy as np
 from PIL import Image
 
 from pipeline.background_restore import _rects_mask_in_patch, bubble_shapes, bubbles_over_redraw, load_restore_state
+from pipeline.image_store import image_file
 from pipeline.masking_layer import (
     cleaning_layer_path_for_masked,
     composite_rgba_over_bgr,
@@ -261,7 +262,7 @@ def _build_restore_patches_rgba(
         x, y, pw, ph = [int(v) for v in rect]
         if pw <= 0 or ph <= 0:
             continue
-        patch_file = base_dir / str(patch.get("patch_png") or "")
+        patch_file = image_file(base_dir / str(patch.get("patch_png") or ""))
         mask_file = base_dir / str(patch.get("mask_png") or "")
         if not patch_file.is_file() or not mask_file.is_file():
             continue

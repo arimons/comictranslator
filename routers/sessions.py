@@ -103,6 +103,16 @@ def build_router(app_module) -> APIRouter:
     def renumber_session(req: app_module.SessionRenumberRequest) -> dict[str, Any]:
         return app_module.renumber_session_in_place(req.session_id, digits=req.digits)
 
+    @router.get("/api/session/{session_id}/finish")
+    def session_finish_plan(session_id: str) -> dict[str, Any]:
+        """'작업 완료'를 누르기 전에 보여 줄 용량. 아무것도 지우지 않는다."""
+        return app_module.session_finish_plan(session_id)
+
+    @router.post("/api/session/{session_id}/finish")
+    def finish_session(session_id: str) -> dict[str, Any]:
+        """비교·요청 이미지와 미리보기를 지운다. AI 결과 조각·편집 상태·마스크·완성본·입력은 남긴다."""
+        return app_module.finish_session(session_id)
+
     @router.get("/api/session/{session_id}")
     def read_session(session_id: str) -> dict[str, Any]:
         # 목록용 요약만 돌려준다. 페이지 상세(regions, integrated 등)는 /page/{image_id}로 받는다.

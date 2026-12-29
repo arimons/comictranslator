@@ -120,7 +120,7 @@ def test_run_restore_with_stub_engine_keeps_outside(monkeypatch, tmp_path):
     assert result["meta"]["outside_mask_changed_pixels"] == 0
     assert result["meta"]["mask_pixels_dropped_outside_context"] == 25
     assert np.array_equal(out[inside == 0], page[inside == 0])
-    assert (tmp_path / "crop_after.png").exists()
+    assert (tmp_path / "crop_after.webp").exists()
 
 
 def test_apply_restore_patches_only_inside_patch_mask(tmp_path):

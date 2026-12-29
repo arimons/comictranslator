@@ -51,8 +51,8 @@ def ensure_final(sid: str, iid: str) -> None:
     item = comic_app.get_image(sid, iid)
     record = comic_app.image_record(sid, Path(item["input_path"]), item.get("image_sha256"))
     final = Path(record["final_jpg"])
-    preview = Path(record["restore_dir"]) / "preview.png"
-    if not final.exists() and preview.exists():
+    preview = None if final.exists() else comic_app.ensure_restore_preview(record)
+    if preview is not None:
         final.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(final), cv2.imread(str(preview)), [cv2.IMWRITE_JPEG_QUALITY, 92])
 

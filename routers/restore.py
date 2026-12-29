@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 
 
 def build_router(app_module) -> APIRouter:
@@ -24,6 +25,14 @@ def build_router(app_module) -> APIRouter:
     @router.get("/api/restore/info")
     def restore_info_endpoint(session_id: str, image_id: str) -> dict[str, Any]:
         return app_module.restore_info(app_module._restore_record(session_id, image_id))
+
+    @router.get("/api/restore/preview")
+    def restore_preview(session_id: str, image_id: str) -> FileResponse:
+        """'작업 완료'로 지운 미리보기를 다시 만들어 보여 준다. 파일이 있으면 화면은 /api/file 주소를 쓴다."""
+        preview = app_module.ensure_restore_preview(app_module._restore_record(session_id, image_id))
+        if preview is None:
+            raise HTTPException(status_code=404, detail="적용한 복원 결과가 없습니다")
+        return FileResponse(preview)
 
     @router.post("/api/restore/auto-mask")
     def restore_auto_mask(req: app_module.RestoreAutoMaskRequest) -> dict[str, Any]:

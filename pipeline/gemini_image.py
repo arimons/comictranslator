@@ -26,6 +26,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from pipeline.image_store import save_image
+
 GEMINI_IMAGE_MODEL = "gemini-nano-banana-3"
 # Vertex(Cloud 청구) 경로. OCR·번역의 vertex: 접두사와 같은 규칙이다.
 VERTEX_PREFIX = "vertex:"
@@ -130,11 +132,13 @@ def edit_image(
     ratio, pad_w, pad_h = fit_aspect_ratio(width, height)
     padded = cv2.copyMakeBorder(image, 0, pad_h - height, 0, pad_w - width, cv2.BORDER_REPLICATE)
     work_dir.mkdir(parents=True, exist_ok=True)
-    request_path = work_dir / "gemini_image_request.png"
-    cv2.imwrite(str(request_path), padded)
+    ok, request_png = cv2.imencode(".png", padded)  # 보내는 형식은 PNG이고, 디스크에는 무손실 WebP 사본만 남긴다
+    if not ok:
+        raise GeminiImageError("요청 이미지를 만들 수 없습니다")
+    save_image(work_dir / "gemini_image_request", padded)
 
     if is_vertex_image_model(model):
-        return _edit_image_vertex(padded, prompt, model, quality, image_size, ratio, (width, height), (pad_w, pad_h), client)
+        return _edit_image_vertex(request_png.tobytes(), prompt, model, quality, image_size, ratio, (width, height), (pad_w, pad_h), client)
 
     client = _client(client)
     started = time.perf_counter()
@@ -142,7 +146,7 @@ def edit_image(
         model=model,
         input=[
             {"type": "text", "text": prompt},
-            {"type": "image", "data": base64.b64encode(request_path.read_bytes()).decode("ascii"), "mime_type": "image/png"},
+            {"type": "image", "data": base64.b64encode(request_png.tobytes()).decode("ascii"), "mime_type": "image/png"},
         ],
         response_format={"type": "image", "mime_type": "image/jpeg", "aspect_ratio": ratio, "image_size": image_size},
     )
@@ -212,7 +216,7 @@ def _empty_reason(response: Any) -> str:
 
 
 def _edit_image_vertex(
-    padded: np.ndarray,
+    request_png: bytes,
     prompt: str,
     model: str,
     quality: str,
@@ -227,14 +231,11 @@ def _edit_image_vertex(
 
     width, height = original_size
     pad_w, pad_h = padded_size
-    ok, buf = cv2.imencode(".png", padded)
-    if not ok:
-        raise GeminiImageError("요청 이미지를 만들 수 없습니다")
     client = _vertex_client(client)
     started = time.perf_counter()
     response = client.models.generate_content(
         model=model[len(VERTEX_PREFIX):],
-        contents=[types.Part.from_bytes(data=buf.tobytes(), mime_type="image/png"), prompt],
+        contents=[types.Part.from_bytes(data=request_png, mime_type="image/png"), prompt],
         config=types.GenerateContentConfig(
             response_modalities=["IMAGE"],
             image_config=types.ImageConfig(aspect_ratio=ratio, image_size=image_size),

@@ -21,6 +21,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from pipeline.image_store import compact_sent_image, save_image
+
 CODEX_IMAGE_MODEL = "codex:image_gen"
 TIMEOUT_SEC = 300
 # 반환 이미지 비율이 요청과 이만큼 넘게 다르면 그림이 틀어진 것이라 쓰지 않는다
@@ -85,6 +87,8 @@ def edit_image(image: np.ndarray, prompt: str, work_dir: Path, *, timeout: int =
         )
     except subprocess.TimeoutExpired as exc:
         raise CodexImageError(f"Codex 이미지 생성이 {timeout}초 안에 끝나지 않았습니다") from exc
+    finally:
+        compact_sent_image(request_path)
     elapsed = time.time() - started
     (work_dir / "codex_stdout.txt").write_text((proc.stdout or "")[-20000:] + "\n--- stderr ---\n" + (proc.stderr or "")[-20000:], encoding="utf-8")
     if proc.returncode != 0:
@@ -99,7 +103,7 @@ def edit_image(image: np.ndarray, prompt: str, work_dir: Path, *, timeout: int =
     diff = abs((gen_w / gen_h) / (width / height) - 1)
     if diff > MAX_RATIO_DIFF:
         raise CodexImageError(f"Codex 결과 비율이 원본과 {diff * 100:.1f}% 달라 쓰지 않습니다({gen_w}×{gen_h}, 원본 {width}×{height})")
-    cv2.imwrite(str(work_dir / "crop_model_raw.png"), generated)
+    save_image(work_dir / "crop_model_raw", generated)
     result = cv2.resize(generated, (width, height), interpolation=cv2.INTER_AREA if gen_w > width else cv2.INTER_CUBIC)
     meta = {
         "model": CODEX_IMAGE_MODEL,

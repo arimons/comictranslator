@@ -55,7 +55,7 @@ def test_only_the_marked_rect_of_the_translated_image_changes_and_undo_restores_
     assert job["status"] == "done", job
     assert job["applied"]["final_rerender"] == "final_edited" and job["meta"]["target"] == "final"
     assert '"고오"' in calls[0]["prompt"] and "already been translated" in calls[0]["prompt"]
-    sent = cv2.imread(str(Path(record["restore_dir"]) / "jobs" / job["job_id"] / "crop_before.png"))
+    sent = cv2.imread(str(Path(record["restore_dir"]) / "jobs" / job["job_id"] / "crop_before.webp"))
     assert abs(sent.astype(int) - before).max() <= 3  # 원본(흰색)이 아니라 통번역 이미지를 보냈다
 
     after = cv2.imread(str(final)).astype(int)
@@ -77,7 +77,7 @@ def test_edits_stack_replace_the_same_spot_and_undo_one_by_one(tmp_path, monkeyp
     again = _redraw(client, ([12, 12, 30, 30], "쿠웅"))
     assert sorted(p["redraw_text"] for p in _final_patches(client)) == ["쾅", "쿠웅"]
     # 같은 자리를 다시 그릴 때는 전에 그린 조각이 아니라 통번역 이미지를 보낸다
-    sent = cv2.imread(str(Path(record["restore_dir"]) / "jobs" / again["job_id"] / "crop_before.png"))
+    sent = cv2.imread(str(Path(record["restore_dir"]) / "jobs" / again["job_id"] / "crop_before.webp"))
     assert sent[14:36, 14:36].min() > 100 and abs(sent[155:175, 105:125].astype(int) - 90).max() <= 2
     for patch in _final_patches(client):
         _undo(client, patch["id"])

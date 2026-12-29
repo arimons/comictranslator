@@ -26,10 +26,23 @@
 기존 입력 사본과 CV·분석 캐시도 함께 옮기면 재연결 전 작업 및 캐시 재사용이 가능합니다.
 자세한 이전 방법과 브라우저 업로드 예외는 [원본 참조 안내](INPUT_SOURCES.md)를 참고합니다.
 
-배경 복원 데이터는 `projects/{id}/work/restore/{페이지}/`에 둡니다. `state.json`(확정 패치 목록), `patches/`(확정 패치 PNG),
-`preview.png`(확정 패치를 얹은 미리보기, 영역 분석 탭 "마스크"가 사용), `jobs/{작업 ID}/`(실행 후보)로 나뉩니다.
-AI 글자 지우기 작업은 `jobs/` 안에 보낸 이미지(OpenAI는 `ai_erase_request.png`, Gemini는 `gemini_image_request.png`)와 후보(`crop_after.png`)를 남깁니다. 확정 패치의 `usage`에는 토큰 수와 추정 비용(실제 청구액이 아님)이 남습니다.
+배경 복원 데이터는 `projects/{id}/work/restore/{페이지}/`에 둡니다. `state.json`(확정 패치 목록), `patches/`(확정 패치 `*_patch.webp`와 마스크 `*_mask.png`),
+`preview.webp`(확정 패치를 얹은 미리보기, 영역 분석 탭 "마스크"가 사용), `jobs/{작업 ID}/`(실행 후보)로 나뉩니다.
+AI 글자 지우기 작업은 `jobs/` 안에 보낸 이미지(OpenAI는 `ai_erase_request`, Gemini는 `gemini_image_request`)와 후보(`crop_after`)를 남깁니다. 확정 패치의 `usage`에는 토큰 수와 추정 비용(실제 청구액이 아님)이 남습니다.
 원본 라이브러리 등록은 `local/hosts/{호스트 ID 해시}/source_roots.json`이며, macOS 호스트 ID는 하드웨어 UUID입니다.
+
+### 중간 이미지 형식과 용량 (2026-12-29)
+
+확정 패치, `jobs/` 이미지, 미리보기는 무손실 WebP로 저장합니다. 받은 그림을 PNG로 두면 원본보다 몇 배 커지기 때문입니다. 이름과 형식은 `pipeline/image_store.py` 한 곳이 정합니다.
+
+- 예전 PNG도 그대로 읽습니다. `state.json`의 키 이름은 `patch_png` 그대로이고, 적힌 이름의 파일이 없으면 같은 이름의 `.webp`나 `.png`를 찾습니다.
+- 입력, 마스크, 분석 캐시는 바꾸지 않습니다. 모델에 보내는 요청도 PNG 그대로이고 디스크에 남기는 사본만 WebP입니다.
+- 미리보기도 무손실입니다. 글자를 입힐 영역이 없는 쪽에서는 `scripts/series_batch.py`가 미리보기를 최종 출력으로 쓰기 때문입니다.
+- `crop_after`와 확정 패치는 하드 링크로 한 번만 저장합니다. 저장은 늘 새 파일을 만들어 교체하므로 한쪽을 지우거나 고쳐도 다른 쪽은 그대로입니다. 하드 링크를 모르는 방법으로 폴더를 복사하면 두 파일로 늘어날 뿐 동작은 같습니다.
+
+**작업 완료**(`pipeline/project_finish.py`)는 검토를 마친 프로젝트에서 비교·요청 이미지와 미리보기를 지웁니다. 확정 패치, 편집 상태, 마스크, 완성본, 입력은 남기고, 미리보기는 쪽을 열 때 다시 만듭니다. 다음 파일은 다시 만들 수 없거나 편집에 쓰여서 지우지 않습니다: 확정 패치가 직접 가리키는 파일, 패치로 저장된 적 없는 AI 결과, `scripts/sfx_draw.py --recompose`가 읽는 원본.
+
+예전 프로젝트는 `scripts/migrate_images_to_webp.py`로 바꿉니다. 기본은 예상 절감량만 보여 주는 dry-run이고 `--apply`가 실제 변환입니다. 픽셀이 같은지 확인한 뒤에만 PNG를 지우며, 중간에 끊겨도 다시 실행하면 이어집니다.
 
 ## JSON 호환
 

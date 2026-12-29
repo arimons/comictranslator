@@ -32,7 +32,7 @@ export default function StartScreen({
   folderPath, setFolderPath, fileRef, uploadFiles, uploadFromInput, importPath,
   inputBusy, analyzeBusy, analyzeWorkers, setAnalyzeWorkers, analysisPolicy, setAnalysisPolicy,
   startRegionAnalysis, splitLandscape, setSplitLandscape, removeLoadedImage, openRecentSession, openSessionForSetup, recentMenuId, setRecentMenuId,
-  renameRecentSession, deleteRecentSession,
+  renameRecentSession, deleteRecentSession, finishSession,
   projectRedraw = null, openProjectRedraw, startProjectRedraw, closeProjectRedraw,
   status, setStatus, homeNotice = "", onDismissHomeNotice, ocrModelLabel,
   earlyProgress = null, prefetchEnabled = true,
@@ -223,6 +223,7 @@ export default function StartScreen({
                           <button onClick={() => safely(() => openSessionForSetup(recent))} title="편집기로 들어가지 않고 이미지 제외·가로 이미지 나누기를 다시 봅니다">준비 화면에서 열기</button>
                           <button onClick={() => safely(() => renameRecentSession(recent))}>이름 변경</button>
                           <button onClick={() => openProjectRedraw(recent)} title="폰트 세트·글자 크기를 골라 이미 그린 결과 이미지를 모두 다시 그립니다">전체 다시 그리기</button>
+                          <button onClick={() => finishSession(recent.session_id, recent.project_name || recent.source_folder_name || "이 프로젝트")} title="AI 작업의 비교·요청 이미지와 미리보기를 지워 용량을 줄입니다. 지우기 전에 줄어들 용량을 보여 줍니다">작업 완료(용량 줄이기)</button>
                           <button className="danger-text" onClick={() => safely(() => deleteRecentSession(recent))}>프로젝트 삭제</button>
                         </div>
                       </>}

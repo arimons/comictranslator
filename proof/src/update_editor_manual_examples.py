@@ -3,6 +3,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from pipeline.paths import DATA_HOME, PROJECTS_DIR, PROOF_DIR
 from pipeline.project_paths import manifest_path
+from pipeline.image_store import image_file
 """실제 앱 캡처를 매뉴얼에 내장한다. 기존 디자인과 본문은 유지한다."""
 from pathlib import Path
 import base64
@@ -159,7 +160,7 @@ def main():
     job = next((PROJECTS_DIR / '20261019_222000_manual/work/restore/00008/jobs').glob('*/meta.json')).parent
     for file, label in [('crop_before.png','복원 전 원본 문맥'),('crop_mask.png','제거 마스크 · 흰 픽셀만 제거 대상'),('crop_after.png','LaMa 실행 결과 · 품질 확인 전, 미확정')]:
         # 캡처 파일과 동일하게 실제 산출물 자체를 문서에 내장한다.
-        with Image.open(job/file) as image:
+        with Image.open(image_file(job/file)) as image:
             buffer=io.BytesIO(); image.convert('RGB').save(buffer,format='JPEG',quality=90,optimize=True)
             uri=base64.b64encode(buffer.getvalue()).decode('ascii')
         restore += f'<figure style="margin:16px 0"><img src="data:image/jpeg;base64,{uri}" alt="{label}" loading="lazy" style="display:block;width:100%;height:auto"><figcaption>{label}</figcaption></figure>'

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import app
 from pipeline import ai_text_erase as ate
 from pipeline import codex_image
+from pipeline.image_store import image_file
 from pipeline.ai_erase_region import areas_redraw_prompt, redraw_prompt, spread_rect
 from tests.test_ai_text_erase import _write_regions
 from tests.test_background_restore import _session_with_image, _wait_job
@@ -336,14 +337,14 @@ def test_area_redraw_sits_below_speech_bubbles_in_preview_final_and_psd(tmp_path
 
     job = _wait_job(client, client.post("/api/restore/ai-erase", json=body).json()["job_id"])
     assert job["status"] == "done", job
-    preview = cv2.imread(str(Path(record["restore_dir"]) / "preview.png"))
+    preview = cv2.imread(str(image_file(Path(record["restore_dir"]) / "preview")))
     state = Path(record["restore_state_json"])
     rendered = np.full((200, 160, 3), 255, np.uint8)
     # 재분석 뒤에도 효과음은 영역 목록(allowed_rects)에 없다고 잘리지 않는다
     apply_restore_patches(rendered, state, allowed_rects=[[60, 20, 40, 60]], bubbles=bubble_shapes({"regions": [bubble]}))
     psd = _build_restore_patches_rgba(state, (200, 160), allowed_rects=[], bubbles=bubble_shapes({"regions": [bubble]}))
     app.prune_stale_region_ai_patches(record)
-    after_reanalysis = cv2.imread(str(Path(record["restore_dir"]) / "preview.png"))
+    after_reanalysis = cv2.imread(str(image_file(Path(record["restore_dir"]) / "preview")))
     for image in (preview, rendered, after_reanalysis):
         assert (image[20:81, 60:86] == 255).all()  # 말풍선은 지우기 결과 그대로
         assert (image[30:90, 25:50] == 90).all()  # 바깥은 다시 그린 그림

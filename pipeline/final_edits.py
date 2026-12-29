@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image, JpegImagePlugin
 
 from pipeline.ai_erase_region import overlap_ratio
+from pipeline.image_store import image_file
 
 SAME_AREA_OVERLAP = 0.5
 
@@ -77,7 +78,7 @@ def _compose(edits_dir: Path, base_raw: bytes, patches: list[dict[str, Any]]) ->
     image = _decode(base_raw)
     for patch in patches:
         x, y, w, h = patch["rect"]
-        pixels = cv2.imread(str(edits_dir / patch["patch_png"]), cv2.IMREAD_COLOR)
+        pixels = cv2.imread(str(image_file(edits_dir / patch["patch_png"])), cv2.IMREAD_COLOR)
         mask = cv2.imread(str(edits_dir / patch["mask_png"]), cv2.IMREAD_GRAYSCALE) > 127
         image[y:y + h, x:x + w][mask] = pixels[mask]
     return image

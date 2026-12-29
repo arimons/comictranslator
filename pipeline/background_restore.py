@@ -24,6 +24,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from pipeline.image_store import image_file, save_image
+
 try:
     from pipeline.region_types import BOUNDARY_BASED, TEXT_BASED, region_processing_basis
 except ImportError:
@@ -404,13 +406,12 @@ def run_restore(
 
     work_dir.mkdir(parents=True, exist_ok=True)
     img_in, mask_in, transform = prepare_model_input(source, inside, rect, RESOLUTION_CHOICES[params.resolution])
-    in_path, mask_path, out_path = work_dir / "model_input.png", work_dir / "model_mask.png", work_dir / "model_output.png"
-    cv2.imwrite(str(in_path), img_in)
-    cv2.imwrite(str(mask_path), mask_in)
+    save_image(work_dir / "model_input", img_in)
+    cv2.imwrite(str(work_dir / "model_mask.png"), mask_in)
 
     started = time.perf_counter()
     output, timing = run_lama(img_in, mask_in)
-    cv2.imwrite(str(out_path), output)
+    save_image(work_dir / "model_output", output)
     total_sec = time.perf_counter() - started
 
     restored_crop = restore_from_model_output(output, transform)
@@ -420,10 +421,10 @@ def run_restore(
         raise EngineError(f"마스크 바깥 픽셀 {outside_changed}개가 바뀌었습니다. 결과를 버립니다.")
 
     crop_mask = inside[y:y + ch, x:x + cw]
-    cv2.imwrite(str(work_dir / "crop_before.png"), source[y:y + ch, x:x + cw])
-    cv2.imwrite(str(work_dir / "crop_after.png"), page[y:y + ch, x:x + cw])
+    save_image(work_dir / "crop_before", source[y:y + ch, x:x + cw])
+    save_image(work_dir / "crop_after", page[y:y + ch, x:x + cw])
     cv2.imwrite(str(work_dir / "crop_mask.png"), crop_mask)
-    cv2.imwrite(str(work_dir / "crop_model_raw.png"), restored_crop)
+    save_image(work_dir / "crop_model_raw", restored_crop)
     meta = {
         "engine": params.engine,
         "params": asdict(params),
@@ -512,7 +513,7 @@ def apply_restore_patches(
 ) -> int:
     """확정된 복원 패치를 마스크 내부에만 덮어쓴다(in-place). 적용 개수 반환.
 
-    패치는 PNG(무손실)로 저장되어 있어 페이지 JPEG를 다시 저장하지 않고 렌더 시점에 합성된다.
+    패치는 무손실(WebP, 예전 것은 PNG)로 저장되어 있어 페이지 JPEG를 다시 저장하지 않고 렌더 시점에 합성된다.
     - `allowed_rects`가 주어지면 영역 기반 `ai-erase` 패치(전체 페이지 채우기가 아닌 패치)는
       현재 살아 있는 영역(`allowed_rects` + 패치의 `pending_sfx_rects`) 안쪽에만 합성한다.
       삭제된 영역은 원본/masked 픽셀이 그대로 남아 비파괴적으로 복원된다.
@@ -533,7 +534,7 @@ def apply_restore_patches(
         rect = clamp_rect(patch.get("rect"), w, h)
         if rect is None or list(rect) != [int(v) for v in patch["rect"][:4]]:
             continue
-        pixels = cv2.imread(str(base / patch["patch_png"]), cv2.IMREAD_COLOR)
+        pixels = cv2.imread(str(image_file(base / patch["patch_png"])), cv2.IMREAD_COLOR)
         pmask = cv2.imread(str(base / patch["mask_png"]), cv2.IMREAD_GRAYSCALE)
         x, y, pw, ph = rect
         if pixels is None or pmask is None or pixels.shape[:2] != (ph, pw) or pmask.shape[:2] != (ph, pw):

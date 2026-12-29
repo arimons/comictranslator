@@ -53,10 +53,12 @@ from pipeline.region_refs import (
 )
 from pipeline.region_types import region_binding_key, regions_with_processing_basis
 from pipeline.source_library import SourceLibrary, atomic_link, digest as source_digest
+from pipeline.image_store import find_image, image_file, link_image, remove_image, save_image
 from pipeline.page_preparation import build_plan, detect_uniform_margin_rect, is_split_page, split_in_place
 from pipeline.page_crop import crop_page_artifacts, split_page_artifacts
 from pipeline.page_rebase import rebase_on_final, restore_before_rebase
 from pipeline.page_renumber import renumber_session_pages
+from pipeline.project_finish import finish_project, plan_finish
 from pipeline.image_generation_bridge import ImageGenerationStore  # noqa: F401 (routers가 app_module로 쓴다)
 from pipeline.openai_image_redraw import redraw_image_with_openai
 from pipeline.openai_tasks import IMAGE_MODEL
@@ -575,6 +577,27 @@ def renumber_session_in_place(session_id: str, digits: int = 5) -> dict[str, Any
         **summary,
         "images": session_image_summaries(session_id),
     }
+
+
+def refuse_finish_while_busy(session_id: str) -> None:
+    refuse_while_running(session_id, "작업 완료를 할")
+    if active_restore_jobs(session_id):
+        raise HTTPException(status_code=409, detail="AI 지우기·다시 그리기가 진행 중이라 작업 완료를 할 수 없습니다. 끝난 뒤 다시 시도하세요.")
+
+
+def session_finish_plan(session_id: str) -> dict[str, Any]:
+    """'작업 완료'로 지울 파일 수와 줄어들 용량(지우지 않는다)."""
+    load_session(session_id)
+    with _RESTORE_STATE_LOCK:
+        return plan_finish(session_dir(session_id)).summary()
+
+
+def finish_session(session_id: str) -> dict[str, Any]:
+    """비교·요청 이미지와 미리보기를 지운다. 확정 패치를 저장하는 쪽과 겹치지 않게 같은 잠금을 쓴다."""
+    load_session(session_id)
+    with _RESTORE_STATE_LOCK:
+        refuse_finish_while_busy(session_id)
+        return finish_project(session_dir(session_id))
 
 
 class ImportPathRequest(BaseModel):
@@ -1900,6 +1923,7 @@ def image_record(
     sheets_dir = work / "sheets"
     masked_dir = work / "masked"
     restore_dir = work / "restore" / stem
+    restore_patch_count = len(load_json(restore_dir / "state.json", default={}).get("patches", []))
     final_path = output / "final" / f"{stem}_final.jpg"
     export_recovery_path = json_dir / f"{stem}_export_recovery.json"
     export_recovery = load_json(export_recovery_path, default={})
@@ -1947,9 +1971,9 @@ def image_record(
         "restore_state_json": str(restore_dir / "state.json"),
         "restore_mask_png": str(restore_dir / "mask.png"),
         "restore_mask_url": file_url(restore_dir / "mask.png"),
-        "restore_patch_count": len(load_json(restore_dir / "state.json", default={}).get("patches", [])),
+        "restore_patch_count": restore_patch_count,
         # 확정 패치를 얹은 현재 지우기 결과. 분석 탭 "마스크" 미리보기가 masked.jpg 대신 이것을 보여 준다.
-        "restore_preview_url": file_url(restore_dir / "preview.png"),
+        "restore_preview_url": restore_preview_url(session_id, stem, restore_dir, masked_dir / f"{stem}_masked.jpg", restore_patch_count > 0),
         "has_effective_text_groups": (json_dir / f"{stem}_text_groups_effective.json").exists(),
         "has_integrated_json": not excluded and not not_run_skip and (json_dir / f"{stem}_integrated.json").exists(),
         "ocr_status": ocr_status,
@@ -3847,15 +3871,30 @@ def restore_source_image(record: dict[str, Any], source: str):
 
 
 def write_restore_preview(record: dict[str, Any]) -> None:
-    """확정 패치를 얹은 현재 페이지 미리보기(PNG). 최종 출력 경로와 무관한 확인용이다."""
-    import cv2
-
-    preview = Path(record["restore_dir"]) / "preview.png"
+    """확정 패치를 얹은 현재 페이지 미리보기. 글자를 입힐 영역이 없는 쪽은 series_batch가 이것을 최종 출력으로 쓰므로 무손실로 둔다."""
+    preview = Path(record["restore_dir"]) / "preview"
     if not _restore_state(record).get("patches"):
-        preview.unlink(missing_ok=True)
+        remove_image(preview)
         return
     image, _ = restore_source_image(record, "masked")
-    cv2.imwrite(str(preview), image)
+    save_image(preview, image, fast=True)
+
+
+def ensure_restore_preview(record: dict[str, Any]) -> Path | None:
+    """미리보기 파일. '작업 완료'로 지웠으면 다시 만든다. 확정 패치가 없으면 None."""
+    preview = Path(record["restore_dir"]) / "preview"
+    if find_image(preview) is None:
+        write_restore_preview(record)
+    return find_image(preview)
+
+
+def restore_preview_url(session_id: str, image_id: str, restore_dir: Path, masked: Path, has_patches: bool) -> str | None:
+    """미리보기 주소. 파일이 없고 확정 패치가 있으면, 열 때 다시 만드는 주소를 준다."""
+    preview = find_image(restore_dir / "preview")
+    if preview is not None or not has_patches:
+        return file_url(preview) if preview else None
+    version = max(path.stat().st_mtime_ns if path.exists() else 0 for path in (restore_dir / "state.json", masked))
+    return f"/api/restore/preview?session_id={quote(session_id)}&image_id={quote(image_id)}&v={version}"
 
 
 def restore_info(record: dict[str, Any]) -> dict[str, Any]:
@@ -3865,6 +3904,7 @@ def restore_info(record: dict[str, Any]) -> dict[str, Any]:
 
     original = _read_bgr(record["input_path"])
     state = _restore_state(record)
+    preview = find_image(Path(record["restore_dir"]) / "preview")
     return {
         "image_id": record["id"],
         "width": int(original.shape[1]),
@@ -3873,13 +3913,13 @@ def restore_info(record: dict[str, Any]) -> dict[str, Any]:
         "state": state,
         "mask_url": record.get("restore_mask_url"),
         "has_masked": Path(record["masked_jpg"]).exists(),
-        "preview_url": file_url(Path(record["restore_dir"]) / "preview.png"),
+        "preview_url": file_url(preview) if preview else (record.get("restore_preview_url") if state.get("patches") else None),
         "masked_url": record.get("masked_url"),
         "input_url": record.get("input_url"),
         "patches": [
             {
                 **patch,
-                "patch_url": file_url(Path(record["restore_dir"]) / patch["patch_png"]),
+                "patch_url": file_url(image_file(Path(record["restore_dir"]) / patch["patch_png"])),
                 "mask_url": file_url(Path(record["restore_dir"]) / patch["mask_png"]),
             }
             for patch in state.get("patches", [])
@@ -3891,6 +3931,12 @@ def restore_info(record: dict[str, Any]) -> dict[str, Any]:
 
 def _restore_job_public(job: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in job.items() if not key.startswith("_")}
+
+
+def active_restore_jobs(session_id: str) -> int:
+    """아직 끝나지 않은 복원·AI 지우기 작업 수."""
+    with _RESTORE_JOBS_LOCK:
+        return sum(1 for job in _RESTORE_JOBS.values() if job.get("session_id") == session_id and job.get("status") not in _RESTORE_JOB_TERMINAL)
 
 
 def prune_restore_jobs(now: float | None = None) -> list[str]:
@@ -3968,10 +4014,10 @@ def submit_restore_job(req: RestoreRunRequest) -> dict[str, Any]:
             result = run_restore(page, mask, req.context_rect, params, job_dir)
             job["meta"] = result["meta"]
             job["result"] = {
-                "crop_before_url": file_url(job_dir / "crop_before.png"),
-                "crop_after_url": file_url(job_dir / "crop_after.png"),
+                "crop_before_url": file_url(image_file(job_dir / "crop_before")),
+                "crop_after_url": file_url(image_file(job_dir / "crop_after")),
                 "crop_mask_url": file_url(job_dir / "crop_mask.png"),
-                "crop_model_raw_url": file_url(job_dir / "crop_model_raw.png"),
+                "crop_model_raw_url": file_url(image_file(job_dir / "crop_model_raw")),
             }
             job["status"] = "done"
         except Exception as exc:  # noqa: BLE001 - 실패는 작업 상태로 돌려주고 기존 결과는 건드리지 않는다
@@ -4312,8 +4358,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                         erase_prompt = sfx_erase_prompt(ERASE_PROMPT, sfx_items, w, h)
                 erased, meta = erase_page_text(page, job_dir, model=model, quality=quality, **({"prompt": erase_prompt} if erase_prompt else {}))
                 # 배경 복원 확정 흐름이 그대로 쓰도록 같은 파일 이름으로 남긴다(페이지 전체 = rect)
-                cv2.imwrite(str(job_dir / "crop_before.png"), page)
-                cv2.imwrite(str(job_dir / "crop_after.png"), erased)
+                save_image(job_dir / "crop_before", page)
+                save_image(job_dir / "crop_after", erased)
                 context = [0, 0, w, h]
                 if req.scope == "regions":
                     # 영역(R) 안의 글자 획 주변만 합성한다. 영역 밖의 효과음·그림 속 글자는 원본 그대로 남는다.
@@ -4325,11 +4371,11 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     base_path = Path(record["masked_jpg"])
                     preview = (_read_bgr(str(base_path)) if base_path.exists() else page.copy())
                     preview[mask > 0] = erased[mask > 0]
-                    cv2.imwrite(str(job_dir / "candidate_page.png"), preview)
-                    preview_url = file_url(job_dir / "candidate_page.png")
+                    save_image(job_dir / "candidate_page", preview)
+                    preview_url = file_url(image_file(job_dir / "candidate_page"))
                 else:
                     cv2.imwrite(str(job_dir / "crop_mask.png"), np.full((h, w), 255, dtype=np.uint8))
-                    preview_url = file_url(job_dir / "crop_after.png")
+                    preview_url = file_url(image_file(job_dir / "crop_after"))
             else:
                 from pipeline.ai_erase_region import ERASE_PROMPT, areas_redraw_prompt, redraw_prompt, region_patch_mask, spread_rect
 
@@ -4387,8 +4433,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                     for one_rect in region_info["region_rects"]:
                         one = region_patch_mask(page, one_rect, context)
                         mask = one if mask is None else np.maximum(mask, one)
-                cv2.imwrite(str(job_dir / "crop_before.png"), crop)
-                cv2.imwrite(str(job_dir / "crop_after.png"), erased)
+                save_image(job_dir / "crop_before", crop)
+                save_image(job_dir / "crop_after", erased)
                 cv2.imwrite(str(job_dir / "crop_mask.png"), mask)
                 # 미리보기는 쪽 크기 이미지여야 다른 탭과 나란히 비교된다. 지금 지우기 결과 위에 이 영역만 얹어 보여 준다.
                 base_path = Path(record["masked_jpg"])
@@ -4396,8 +4442,8 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 preview = base.copy()
                 region_view = preview[cy:cy + ch, cx:cx + cw]
                 region_view[mask > 0] = erased[mask > 0]
-                cv2.imwrite(str(job_dir / "candidate_page.png"), preview)
-                preview_url = file_url(job_dir / "candidate_page.png")
+                save_image(job_dir / "candidate_page", preview)
+                preview_url = file_url(image_file(job_dir / "candidate_page"))
             job["meta"] = {
                 "context_rect": context,
                 "params": {"engine": AI_ERASE_ENGINE, "model": meta["model"], "quality": meta["quality"]},
@@ -4414,7 +4460,7 @@ def submit_ai_erase_job(req: AiEraseRequest) -> dict[str, Any]:
                 **({"fallback": job["fallback"]} if job.get("fallback") else {}),
             }
             job["result"] = {
-                "crop_before_url": file_url(job_dir / "crop_before.png"),
+                "crop_before_url": file_url(image_file(job_dir / "crop_before")),
                 "crop_after_url": preview_url,
                 # 마스크 비교 화면에서 후보가 바꾼 곳을 표시하는 데 쓴다(context_rect 크기, 흰색=지운 곳).
                 "crop_mask_url": file_url(job_dir / "crop_mask.png"),
@@ -4456,7 +4502,7 @@ def _accept_final_edit(job: dict[str, Any], record: dict[str, Any], base_sha: st
     job_dir, job_id, meta = Path(job["_job_dir"]), job["job_id"], job["meta"]
     edits_dir = final_edits_dir(record)
     (edits_dir / "patches").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(job_dir / "crop_after.png", edits_dir / "patches" / f"{job_id}_patch.png")
+    patch_file = link_image(job_dir / "crop_after", edits_dir / "patches" / f"{job_id}_patch")
     patches = []
     for index, item in enumerate(meta["area_items"], start=1):
         one_id = f"{job_id}_{index}"
@@ -4464,7 +4510,7 @@ def _accept_final_edit(job: dict[str, Any], record: dict[str, Any], base_sha: st
         patches.append({
             "id": one_id, "job_id": job_id, "engine": job["engine"], "mode": "redraw", "scope": "area", "target": "final",
             "rect": meta["context_rect"], "area_rects": [item["rect"]], "redraw_text": item["korean"],
-            "patch_png": f"patches/{job_id}_patch.png", "mask_png": f"patches/{one_id}_mask.png",
+            "patch_png": f"patches/{patch_file.name}", "mask_png": f"patches/{one_id}_mask.png",
             "params": meta["params"], "timing": meta["timing"], "usage": meta["usage"] if index == 1 else None,
             "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
         })
@@ -4481,7 +4527,7 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
     patches_dir = Path(record["restore_dir"]) / "patches"
     patches_dir.mkdir(parents=True, exist_ok=True)
     patch_id = job["job_id"]
-    shutil.copy2(job_dir / "crop_after.png", patches_dir / f"{patch_id}_patch.png")
+    patch_file = link_image(job_dir / "crop_after", patches_dir / f"{patch_id}_patch")
     meta = job.get("meta", {})
     area_items = meta.get("area_items") or []
     if not area_items:
@@ -4490,7 +4536,7 @@ def _accept_finished_restore_job(job: dict[str, Any], record: dict[str, Any]) ->
         "id": patch_id,
         "engine": job["engine"],
         "rect": meta.get("context_rect"),
-        "patch_png": f"patches/{patch_id}_patch.png",
+        "patch_png": f"patches/{patch_file.name}",
         "mask_png": f"patches/{patch_id}_mask.png",
         "params": meta.get("params"),
         "timing": meta.get("timing"),
@@ -4664,13 +4710,13 @@ def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
     patch_id = f"dots_{uuid.uuid4().hex[:10]}"
     patches_dir = Path(record["restore_dir"]) / "patches"
     patches_dir.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(patches_dir / f"{patch_id}_patch.png"), result[y1:y2, x1:x2])
+    patch_file = save_image(patches_dir / f"{patch_id}_patch", result[y1:y2, x1:x2])
     cv2.imwrite(str(patches_dir / f"{patch_id}_mask.png"), mask[y1:y2, x1:x2])
     patch = {
         "id": patch_id,
         "engine": "dot-fill",
         "rect": [x1, y1, x2 - x1, y2 - y1],
-        "patch_png": f"patches/{patch_id}_patch.png",
+        "patch_png": f"patches/{patch_file.name}",
         "mask_png": f"patches/{patch_id}_mask.png",
         "params": {"tiles": tiles, **({"clone_offset": [int(round(clone[0])), int(round(clone[1]))]} if clone else {"method": method})},
         "accepted_at": dt.datetime.now().isoformat(timespec="seconds"),
