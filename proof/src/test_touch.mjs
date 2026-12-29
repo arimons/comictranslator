@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  altOn, canvasTouches, detectTouchUi, modifiersFor, pinStageToCanvasTouches, releaseHeldModifiers, setHeldModifier, shiftOn,
+  altOn, canvasTouches, detectTouchUi, isPalmEvent, modifiersFor, pinStageToCanvasTouches, releaseHeldModifiers, setHeldModifier, shiftOn, trackPalms,
 } from "../../frontend/src/touch.js";
 
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15";
@@ -42,8 +42,25 @@ test("Konva에는 캔버스 손가락만 넘기고 마우스 이벤트는 그대
   stage.setPointersPositions(mouse);
   assert.equal(seen[0].touches.length, 1);
   assert.equal(seen[0].touches[0].id, 1);
-  assert.equal(seen[0].changedTouches, changedTouches);
+  assert.deepEqual(seen[0].changedTouches, changedTouches);
   assert.equal(seen[1], mouse);
+});
+
+test("펜을 떼는 순간 남은 손바닥을 끝점으로 읽지 않고, 손바닥이 떨어지면 다시 쓴다", () => {
+  const pen = { target: inside, identifier: 11, touchType: "stylus" };
+  const palm = { target: inside, identifier: 10, touchType: "direct" };
+  trackPalms({ type: "touchstart", touches: [palm, pen], changedTouches: [pen] });
+  const seen = [];
+  const stage = { setPointersPositions: (event) => seen.push(event) };
+  pinStageToCanvasTouches(stage, host);
+  stage.setPointersPositions({ type: "touchend", touches: [palm], changedTouches: [pen] });
+  assert.deepEqual(seen[0], { touches: [], changedTouches: [pen] });
+  assert.equal(isPalmEvent({ type: "touchend", changedTouches: [palm] }), true);
+  assert.equal(isPalmEvent({ type: "touchmove", changedTouches: [palm, pen] }), false);
+  // 손바닥이 떨어진 뒤 새로 댄 손가락은 정상 손가락이다
+  const finger = { target: inside, identifier: 10, touchType: "direct" };
+  trackPalms({ type: "touchstart", touches: [{ target: inside, identifier: 12, touchType: "direct" }] });
+  assert.deepEqual(canvasTouches([finger], host), [finger]);
 });
 
 test("화면 보조 키는 키보드 Shift·Alt와 합쳐서 읽는다", () => {

@@ -611,6 +611,8 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   // 두 손가락 확대나 길게 누르기가 시작되면 첫 손가락이 긋던 선·칠·영역 크기 조절을 없던 일로 한다.
   function cancelTouchDrag() {
     const drag = dragRef.current;
+    // 진행 중인 것이 없으면 다시 그리지 않는다. 다시 그리면 방금 댄 펜의 캔버스가 DOM에서 빠져 탭 선택이 끊긴다.
+    if (!drag && !Konva.isDragging() && !Konva.isTransforming()) return;
     if (drag?.cloneBefore) updateCloneSource(drag.cloneBefore);
     dragRef.current = null;
     setDragPreview(null);
@@ -1594,7 +1596,9 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       dragRef.current = { mode: "draw", start: point, tg: group ? tgId(group) : selectedTgRef.current };
       setDragPreview({ tool: currentTool, start: point, end: point });
     });
-    const onDrawMove = () => {
+    const onDrawMove = (evt) => {
+      // 손가락·펜으로 시작한 그리기가 끝 신호를 못 받았는데 띄운 펜(hover)이 마우스 움직임으로 들어오면 따라가지 않고 버린다.
+      if (evt?.evt?.type === "mousemove" && dragRef.current && touchInputRef.current) { cancelTouchDrag(); return; }
       if (toolRef.current === "mask" && imageObjRef.current && stage.getPointerPosition()) {
         const point = pointerToImage(stage);
         const drag = dragRef.current;

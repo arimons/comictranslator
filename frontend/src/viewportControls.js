@@ -6,7 +6,7 @@
 // - 터치: 두 손가락 = 핀치 확대 + 이동, Hand 도구에서 한 손가락 = 이동
 //   두·세 손가락 탭과 길게 누르기는 캔버스가 준 콜백(onMultiTap, onLongPress)으로 넘긴다
 
-import { canvasTouches } from "./touch.js";
+import { canvasTouches, isPalmEvent } from "./touch.js";
 
 const ZOOM_WHEEL_K = 0.01;
 const ZOOM_WHEEL_DELTA_LIMIT = 25;
@@ -355,18 +355,21 @@ export function createViewport(options) {
         touch = { mode: "pan", x: t.clientX, y: t.clientY };
       }
     };
+    const releaseTouch = () => {
+      touch = null;
+      multi = null;
+      window.removeEventListener("touchmove", onTouchMove, true);
+      window.removeEventListener("touchend", onTouchEnd, true);
+      window.removeEventListener("touchcancel", onTouchEnd, true);
+      window.removeEventListener("pointermove", swallowTouchPointer, true);
+    };
     const onTouchEnd = (event) => {
       if (!touch) return;
       swallow(event);
       if (event.type === "touchcancel" && multi) multi.moved = true;
       if (touchesOf(event).length === 0) {
-        touch = null;
-        window.removeEventListener("touchmove", onTouchMove, true);
-        window.removeEventListener("touchend", onTouchEnd, true);
-        window.removeEventListener("touchcancel", onTouchEnd, true);
-        window.removeEventListener("pointermove", swallowTouchPointer, true);
         const done = multi;
-        multi = null;
+        releaseTouch();
         if (done && !done.moved && event.type === "touchend" && Date.now() - done.at < MULTI_TAP_MS) options.onMultiTap?.(done.max, done.center);
       } else if (touch.mode === "pinch") {
         touch = { mode: "hold" };
@@ -377,7 +380,7 @@ export function createViewport(options) {
     };
     // 터치 이벤트는 처음 닿은 요소로만 간다. 그 캔버스가 다시 그려지며 DOM에서 빠지면 window까지 올라오지 않으므로 요소에서 직접 받아 넘긴다.
     const relayDetached = (event) => {
-      if (event.currentTarget.isConnected) return;
+      if (event.currentTarget.isConnected || isPalmEvent(event)) return;
       watchLongPress(event);
       if (touch) {
         if (event.type === "touchmove") onTouchMove(event);
@@ -401,6 +404,11 @@ export function createViewport(options) {
       watchTarget(event.target);
       clearLongPress();
       const touches = touchesOf(event);
+      // 손바닥이 펜보다 먼저 닿아 시작한 확대·그리기는 버리고 펜으로 새로 시작한다
+      if (touches[0]?.touchType === "stylus" && event.touches.length > touches.length) {
+        if (touch) releaseTouch();
+        options.onGestureStart?.();
+      }
       const pinch = touches.length >= 2;
       const handPan = touches.length === 1 && options.isPanTool?.();
       if (!pinch && !handPan) {

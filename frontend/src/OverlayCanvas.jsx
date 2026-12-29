@@ -39,7 +39,7 @@ import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
 import { placeQuickBar, rotatedBounds } from "./quickBarPlace.js";
-import { TOUCH_UI, canvasTouches, pinStageToCanvasTouches, shiftOn } from "./touch.js";
+import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
@@ -507,7 +507,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   function eventClientPoint(event) {
     const source = event?.evt || event;
-    const point = canvasTouches(source?.touches, hostRef.current)[0] || source?.changedTouches?.[0] || source;
+    const point = canvasTouches(source?.touches, hostRef.current)[0] || canvasTouches(source?.changedTouches, hostRef.current)[0] || source;
     if (point?.clientX == null || point?.clientY == null) return null;
     return { x: point.clientX, y: point.clientY };
   }
@@ -1916,6 +1916,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (rawTouch?.type === "touchstart" && rawTouch.target instanceof Node) {
         const target = rawTouch.target;
         const finish = (endEvent) => {
+          if (isPalmEvent(endEvent)) return;
           target.removeEventListener("touchend", finish);
           target.removeEventListener("touchcancel", finish);
           if (endEvent.type === "touchend" && !target.isConnected) onUp(endEvent);

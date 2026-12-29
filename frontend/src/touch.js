@@ -10,11 +10,42 @@ export function detectTouchUi(win = typeof window === "undefined" ? null : windo
 
 export const TOUCH_UI = detectTouchUi();
 
+// 펜과 함께 닿은 손바닥. 펜을 뗀 뒤에도 손바닥이 떨어질 때까지 계속 무시한다.
+// 펜이 닿아 있는 동안만 빼면, 펜을 떼는 순간 남은 터치가 손바닥뿐이라 선·박스의 끝점이 손바닥 자리로 튄다.
+const palmIds = new Set();
+
+export function trackPalms(event) {
+  if (event?.type !== "touchstart") return;
+  const touches = Array.from(event.touches || []);
+  const live = new Set(touches.map((touch) => touch.identifier));
+  palmIds.forEach((id) => { if (!live.has(id)) palmIds.delete(id); });
+  if (!touches.some((touch) => touch.touchType === "stylus")) return;
+  touches.forEach((touch) => { if (touch.touchType !== "stylus") palmIds.add(touch.identifier); });
+}
+
+// 손바닥만 움직이거나 떨어진 이벤트인지
+export function isPalmEvent(event) {
+  const changed = Array.from(event?.changedTouches || []);
+  return changed.length > 0 && changed.every((touch) => palmIds.has(touch.identifier));
+}
+
+// 손바닥 이벤트는 Konva와 캔버스 처리 어디에도 가지 않게 window 맨 앞에서 막는다.
+function guardPalms(event) {
+  trackPalms(event);
+  if (!isPalmEvent(event) || !event.target?.closest?.(".konvajs-content")) return;
+  if (event.cancelable) event.preventDefault();
+  event.stopImmediatePropagation();
+}
+if (typeof window !== "undefined" && window.addEventListener) {
+  ["touchstart", "touchmove", "touchend", "touchcancel"].forEach((type) => window.addEventListener(type, guardPalms, { capture: true, passive: false }));
+}
+
 // 캔버스에 쓸 손가락만 남긴다. 보조 키처럼 캔버스 밖 버튼을 누르고 있는 손가락은 빼고,
-// Apple Pencil이 닿아 있으면 함께 닿은 손바닥도 뺀다.
+// Apple Pencil과 함께 닿은 손바닥도 뺀다.
 // 캔버스를 다시 그리면 처음 닿은 요소가 DOM에서 빠지므로, 빠진 요소는 캔버스에서 시작한 손가락으로 본다.
 export function canvasTouches(touches, host) {
   const list = Array.from(touches || []).filter((touch) => {
+    if (palmIds.has(touch.identifier)) return false;
     const target = touch.target;
     return !target || !host || target.isConnected === false || host.contains(target);
   });
@@ -26,7 +57,7 @@ export function canvasTouches(touches, host) {
 export function pinStageToCanvasTouches(stage, host) {
   const original = stage.setPointersPositions.bind(stage);
   stage.setPointersPositions = (event) => original(event?.touches
-    ? { touches: canvasTouches(event.touches, host), changedTouches: event.changedTouches }
+    ? { touches: canvasTouches(event.touches, host), changedTouches: canvasTouches(event.changedTouches, host) }
     : event);
 }
 
