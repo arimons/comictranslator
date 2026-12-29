@@ -38,6 +38,7 @@ import {
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
+import { placeQuickBar, rotatedBounds } from "./quickBarPlace.js";
 import { TOUCH_UI, canvasTouches, pinStageToCanvasTouches, shiftOn } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
@@ -290,6 +291,8 @@ const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
 const SOURCE_PEEK_GAP = 10;
 const SOURCE_PEEK_MIN_WIDTH = 90;
+// 빠른 크기 막대의 첫 측정 전 크기 추정값(px)
+const QUICK_BAR_SIZE_GUESS = [310, 56];
 // 원문 조각 여백(원본 이미지 px): 영역 긴 변의 12%, 최소 16px. 영역 사각형이 글자에 딱 붙어 가장자리 글자가 잘려 보이지 않게 한다.
 const SOURCE_PEEK_PAD_RATIO = 0.12;
 const SOURCE_PEEK_PAD_MIN = 16;
@@ -306,7 +309,7 @@ const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null, quickStyle = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -326,6 +329,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const floatingEditorRef = useRef(null);
   // 편집 툴바는 박스 바로 위에 띄운다. 높이는 화면 폭에 따라 줄바꿈으로 달라지므로 그릴 때마다 잰다.
   const toolbarRef = useRef(null);
+  const quickBarRef = useRef(null);
+  const [quickBarSize, setQuickBarSize] = useState(QUICK_BAR_SIZE_GUESS);
   const [toolbarHeight, setToolbarHeight] = useState(TOOLBAR_HEIGHT_GUESS);
   const floatingEditorStateRef = useRef(null);
   const onFocusRectRef = useRef(null);
@@ -1481,6 +1486,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   useLayoutEffect(() => {
     const height = toolbarRef.current?.offsetHeight;
     if (height && Math.abs(height - toolbarHeight) > 1) setToolbarHeight(height);
+    const bar = quickBarRef.current;
+    if (bar?.offsetWidth && (bar.offsetWidth !== quickBarSize[0] || bar.offsetHeight !== quickBarSize[1])) setQuickBarSize([bar.offsetWidth, bar.offsetHeight]);
   });
 
   // 화면 키보드·창 크기 변화로 보이는 범위가 달라지면 툴바를 위·아래 어디에 둘지 다시 고른다.
@@ -1570,6 +1577,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     deleteSelectedEraser,
   }));
 
+  // 박스를 끄는 동안에는 빠른 크기 막대를 숨기고, 놓으면 새 자리에 다시 보인다.
+  function showQuickBar(visible) {
+    if (quickBarRef.current) quickBarRef.current.style.visibility = visible ? "" : "hidden";
+  }
+
   function setPreviewRect(preview) {
     const layer = overlayLayerRef.current;
     if (!layer || !preview) return;
@@ -1579,6 +1591,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const isMarqueePreview = !Array.isArray(preview) && preview.tool === "marquee";
     const isTextBoxPreview = !Array.isArray(preview) && preview.tool === "textbox";
     if (!previewNodeRef.current || previewNodeRef.current.isDestroyed?.()) {
+      showQuickBar(false);
       previewNodeRef.current = new Konva.Rect({ listening: false });
       layer.add(previewNodeRef.current);
     }
@@ -1595,6 +1608,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   }
 
   function clearPreviewRect() {
+    showQuickBar(true);
     if (previewNodeRef.current && !previewNodeRef.current.isDestroyed?.()) {
       previewNodeRef.current.destroy();
       previewNodeRef.current = null;
@@ -1613,6 +1627,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     stage.height(height);
     stage.destroyChildren();
     previewNodeRef.current = null;
+    showQuickBar(true);
     const layer = new Konva.Layer();
     overlayLayerRef.current = layer;
     stage.add(layer);
@@ -2315,6 +2330,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const editorRegion = floatingEditor
     ? overlayControlItems(image, overlayGuidance).find((region) => overlayItemKey(region) === String(floatingEditor.rid))
     : null;
+  let sourcePeekRect = null; // 이번 렌더에서 원문 조각이 놓인 자리. 빠른 크기 막대가 피한다.
 
   return (
     <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}${peek ? " peeking" : ""}`}>
@@ -2452,6 +2468,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const h = src[3] * k;
         const left = rightLeft + w <= wrapW - 4 ? rightLeft : Math.max(4, host.offsetLeft + box.x - SOURCE_PEEK_GAP - w);
         const top = Math.min(Math.max(4, host.offsetTop + box.y), Math.max(4, wrapH - h - 4));
+        sourcePeekRect = [left, top, w, h];
         return (
           <div
             className="source-peek"
@@ -2463,6 +2480,54 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               backgroundPosition: `${-src[0] * k}px ${-src[1] * k}px`,
             }}
           />
+        );
+      })() : null}
+      {TOUCH_UI && quickStyle && !readOnly && !floatingEditor && !eraserActive && !textBoxActive && selectedRegionId != null && hostRef.current ? (() => {
+        // 터치 화면: 확대하지 않아도 고른 박스 옆에 크기·글꼴 막대를 띄운다. 자세한 설정은 확대 툴바와 오른쪽 패널에 있다.
+        void viewTick; // 확대·이동 때마다 다시 계산한다
+        const items = overlayControlItems(image, overlayGuidance);
+        const region = items.find((item) => overlayItemKey(item) === String(selectedRegionId));
+        const rect = region ? selectedBoxRect(region, overlayRegionValue(overlayGuidance, selectedRegionId)) : null;
+        if (!rect) return null;
+        const host = hostRef.current;
+        const wrap = host.parentElement;
+        const wrapBounds = wrap.getBoundingClientRect();
+        const toWrap = (imageRect, angle) => {
+          const box = toStageRect(imageRect);
+          return rotatedBounds([box.x + host.offsetLeft, box.y + host.offsetTop, box.width, box.height], angle);
+        };
+        const angle = rotationForRegion(selectedRegionId);
+        const handleBelow = rotationHandleSide(rect, angle) === "bottom";
+        const spot = placeQuickBar({
+          box: toWrap(rect, angle),
+          size: quickBarSize,
+          area: [wrap.clientWidth, wrap.clientHeight],
+          gaps: { top: handleBelow ? 28 : TOOLBAR_GAP_ABOVE + 4, bottom: handleBelow ? TOOLBAR_GAP_ABOVE + 4 : 18, side: 18 },
+          blocks: [
+            sourcePeekRect,
+            ...[...wrap.querySelectorAll(".overlay-local-toolbar, .overlay-peek-hold, .overlay-zoom-hud, .focus-on-click")].map((node) => {
+              const bounds = node.getBoundingClientRect();
+              return [bounds.left - wrapBounds.left, bounds.top - wrapBounds.top, bounds.width, bounds.height];
+            }),
+          ].filter(Boolean),
+          others: items.filter((item) => overlayItemKey(item) !== String(selectedRegionId) && !isOverlayItemHidden(overlayRegionValue(overlayGuidance, overlayItemKey(item))))
+            .map((item) => [selectedBoxRect(item, overlayRegionValue(overlayGuidance, overlayItemKey(item))), rotationForRegion(overlayItemKey(item))])
+            .filter(([itemRect]) => itemRect)
+            .map(([itemRect, itemAngle]) => toWrap(itemRect, itemAngle)),
+        });
+        return (
+          <div ref={quickBarRef} className="quick-size-bar" role="group" aria-label={`${quickStyle.label} 글자 크기·글꼴`} style={spot}>
+            <button type="button" className="step" onClick={() => quickStyle.onStep(-1)} aria-label="글자 크기 줄이기">−</button>
+            <output>{quickStyle.pt ? <>{quickStyle.pt}<small>pt</small></> : "혼합"}</output>
+            <button type="button" className="step" onClick={() => quickStyle.onStep(1)} aria-label="글자 크기 키우기">+</button>
+            {quickStyle.basePt ? (
+              <button type="button" className="to-base" onClick={quickStyle.onBase} disabled={quickStyle.pt === quickStyle.basePt} aria-label={`프로젝트 기준 크기 ${quickStyle.basePt}pt로`}><small>기준</small>{quickStyle.basePt}</button>
+            ) : null}
+            <select value={quickStyle.fontStyle || ""} onChange={(event) => quickStyle.onFontStyle(event.target.value)} aria-label="글꼴 스타일">
+              {quickStyle.fontStyle ? null : <option value="" disabled>혼합</option>}
+              {FONT_STYLES.map(([id, _short, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </div>
         );
       })() : null}
       {floatingEditor && editorRegion ? (() => {
@@ -2614,6 +2679,15 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                       onClick={() => onMatchAllFontSize(fontImg)}
                       title={`이 페이지의 모든 박스를 ${fontPt}pt로 맞춥니다 (실행 취소 가능)`}
                     >전체 맞춤</button>
+                  ) : null}
+                  {quickStyle?.basePt ? (
+                    <button
+                      type="button"
+                      className="inplace-match-all"
+                      disabled={fontPt === quickStyle.basePt}
+                      onClick={() => patch({ font_size: ptToPx(quickStyle.basePt, image) })}
+                      title={`이 박스를 프로젝트 기준 크기 ${quickStyle.basePt}pt로 맞춥니다`}
+                    >기준 {quickStyle.basePt}</button>
                   ) : null}
                 </span>
                 <span className="inplace-sep" />

@@ -1571,6 +1571,25 @@ export default function App() {
     if (isGroupSelection) setStatus(`${groupKeys.length}개 글자 크기 ${pxToPt(size, selected)}pt로 통일`);
   }
 
+  // 고른 박스를 프로젝트 대표 크기로 맞춘다. 크기 조절과 따로 되돌릴 수 있게 기록을 묶지 않는다.
+  function applyProjectFontSize() {
+    const size = normalizedFontSize(ptToPx(bodyFontPt, selected));
+    if (!size || !selectedRegionRefValue()) return;
+    updateOverlayStyle({ font_size: size });
+    setStatus(`${isGroupSelection ? `${groupKeys.length}개 박스` : selectedRegion ? overlayItemLabel(selectedRegion) : "박스"} 글자 크기를 프로젝트 기준 ${bodyFontPt}pt로 맞췄습니다`);
+  }
+
+  function renderProjectSizeButton() {
+    if (!bodyFontPt) return null;
+    const current = pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected);
+    return (
+      <button type="button" onClick={applyProjectFontSize} disabled={current === Number(bodyFontPt)}
+        title="고른 박스의 글자 크기를 프로젝트 기준 크기로 바꿉니다. 다른 박스와 페이지는 그대로입니다">
+        기준 {bodyFontPt}pt로 맞추기
+      </button>
+    );
+  }
+
   function matchAllOverlayFontSize(sizeValue) {
     const size = normalizedFontSize(sizeValue);
     if (!size || !overlayRegions.length) return;
@@ -4911,6 +4930,15 @@ export default function App() {
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
                     onUndo={() => shortcutActions.undo()}
                     fontSet={fontSet}
+                    quickStyle={selectedRegionRefValue() ? {
+                      label: isGroupSelection ? `${groupKeys.length}개 박스` : selectedRegion ? overlayItemLabel(selectedRegion) : "",
+                      pt: pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected),
+                      basePt: Number(bodyFontPt) || 0,
+                      fontStyle: isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle,
+                      onStep: adjustOverlayStyleFontSize,
+                      onBase: applyProjectFontSize,
+                      onFontStyle: (id) => updateOverlayStyle(overlayFontStylePatch(id)),
+                    } : null}
                   />
               </div>
             </section>
@@ -5153,6 +5181,7 @@ export default function App() {
                     {groupRegions.map((region) => <span key={overlayItemKey(region)} className="overlay-group-chip">{overlayItemLabel(region)}</span>)}
                   </div>
                   {renderFontSizeControl()}
+                  {bodyFontPt ? <div className="project-size-row">{renderProjectSizeButton()}</div> : null}
                   <div className="overlay-box-actions">
                     {renderHideButton()}
                     {renderAlignButtons()}
@@ -5181,7 +5210,7 @@ export default function App() {
                         disabled={fontScaleBusy || Math.round(pxToPt(selectedFontSize, selected)) === Number(bodyFontPt)}
                         title="이 박스의 크기를 프로젝트 대표 크기로 저장합니다. 모든 페이지와 앞으로 번역할 페이지에서 비슷한 크기(±20%)의 대사를 이 크기로 맞추고, 이미 그린 페이지는 다시 그립니다"
                       >이 크기를 프로젝트 기준으로</button>
-                      <small>{bodyFontPt ? `현재 기준 ${bodyFontPt}pt` : "아직 기준 크기가 없습니다"}</small>
+                      {renderProjectSizeButton() || <small>아직 기준 크기가 없습니다</small>}
                     </div>
                   ) : null}
                   <div className="overlay-box-actions">

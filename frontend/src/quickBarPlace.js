@@ -1,0 +1,49 @@
+// 고른 박스 옆에 띄우는 빠른 크기 막대의 자리를 고른다. 사각형은 모두 [x, y, w, h]이고 같은 좌표계다.
+
+const EDGE = 6;
+
+function overlapArea(a, b) {
+  const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+  const h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+// 기울인 박스를 감싸는 사각형
+export function rotatedBounds([x, y, w, h], angleDeg = 0) {
+  const rad = (Number(angleDeg) || 0) * Math.PI / 180;
+  if (!rad) return [x, y, w, h];
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const bw = w * cos + h * sin;
+  const bh = w * sin + h * cos;
+  return [x + (w - bw) / 2, y + (h - bh) / 2, bw, bh];
+}
+
+// box: 고른 박스, size: 막대 [w, h], area: 놓을 수 있는 [w, h], gaps: 박스와 띄울 거리 {top, bottom, side}
+// blocks: 가리면 안 되는 것(원문 조각·화면 버튼), others: 되도록 피할 다른 대사 박스
+export function placeQuickBar({ box, size, area, gaps, blocks = [], others = [] }) {
+  const [bx, by, bw, bh] = box;
+  const [w, h] = size;
+  const clampX = (x) => Math.max(EDGE, Math.min(x, area[0] - w - EDGE));
+  const clampY = (y) => Math.max(EDGE, Math.min(y, area[1] - h - EDGE));
+  const ys = [by + (bh - h) / 2, by, by + bh - h];
+  const xs = [bx + (bw - w) / 2, bx, bx + bw - w];
+  const spots = [
+    ...ys.map((y) => [bx + bw + gaps.side, y]),
+    ...ys.map((y) => [bx - gaps.side - w, y]),
+    ...xs.map((x) => [x, by + bh + gaps.bottom]),
+    ...xs.map((x) => [x, by - gaps.top - h]),
+    // 박스가 화면을 거의 채우면 아래 가운데
+    [(area[0] - w) / 2, area[1] - h - EDGE],
+  ];
+  let best = null;
+  spots.forEach(([x, y], order) => {
+    const rect = [clampX(x), clampY(y), w, h];
+    const cost = overlapArea(rect, box) * 20
+      + blocks.reduce((sum, item) => sum + overlapArea(rect, item) * 8, 0)
+      + others.reduce((sum, item) => sum + overlapArea(rect, item), 0)
+      + order;
+    if (!best || cost < best.cost) best = { left: Math.round(rect[0]), top: Math.round(rect[1]), cost };
+  });
+  return { left: best.left, top: best.top };
+}
