@@ -1517,6 +1517,52 @@ def _point_to_segment_distance(pt: Tuple[float, float], p1: Tuple[int, int], p2:
     return float(np.hypot(px - (x1 + dx * t), py - (y1 + dy * t)))
 
 
+def _filled_outline(mask: np.ndarray) -> np.ndarray:
+    """글자 구멍을 메운 영역 모양(가장 큰 윤곽 하나)."""
+    binary = np.where(mask > 0, 255, 0).astype(np.uint8)
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    filled = np.zeros_like(binary)
+    if contours:
+        cv2.drawContours(filled, [max(contours, key=cv2.contourArea)], -1, 255, -1)
+    return filled
+
+
+def _min_manual_split_area(total_area: int) -> int:
+    return max(80, min(900, int(total_area * 0.06)))
+
+
+def _cut_by_segment(binary: np.ndarray, p1: Tuple[int, int], p2: Tuple[int, int]) -> List[np.ndarray] | None:
+    """두 점을 잇는 선분(늘이지 않음)으로 끊어 두 조각의 마스크로 나눈다. 충분히 큰 두 조각이 안 나오면 None."""
+    x, y, w, h = cv2.boundingRect(binary)
+    if not w or not h:
+        return None
+    local = binary[y:y + h, x:x + w]
+    cut = cv2.copyMakeBorder(_filled_outline(local), 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+    cv2.line(cut, (p1[0] - x + 2, p1[1] - y + 2), (p2[0] - x + 2, p2[1] - y + 2), 0, 3)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(cut, connectivity=4)
+    order = sorted(range(1, count), key=lambda label: int(stats[label, cv2.CC_STAT_AREA]), reverse=True)
+    if len(order) < 2:
+        return None
+    # 선이 지나간 자리와 부스러기는 가까운 조각에 붙여 원래 마스크를 빠짐없이 나눈다
+    near = [cv2.distanceTransform((labels != label).astype(np.uint8), cv2.DIST_L2, 5)[2:-2, 2:-2] for label in order[:2]]
+    first = near[0] <= near[1]
+    pieces = []
+    for keep in (first, ~first):
+        piece = np.zeros_like(binary)
+        piece[y:y + h, x:x + w][(local > 0) & keep] = 255
+        pieces.append(piece)
+    min_area = _min_manual_split_area(int(np.count_nonzero(local)))
+    if any(int(np.count_nonzero(piece)) < min_area for piece in pieces):
+        return None
+    return pieces
+
+
+def _clip_line_to_mask_rect(binary: np.ndarray, p1: Tuple[int, int], p2: Tuple[int, int], pad: int = 16) -> Tuple[Tuple[int, int], Tuple[int, int]]:
+    x, y, w, h = cv2.boundingRect(binary)
+    inside, c1, c2 = cv2.clipLine((x - pad, y - pad, w + pad * 2, h + pad * 2), p1, p2)
+    return (c1, c2) if inside and c1 != c2 else (p1, p2)
+
+
 def _snap_manual_line_to_defects(
     binary: np.ndarray,
     anchor_centers: List[Tuple[int, int]],
@@ -1524,6 +1570,7 @@ def _snap_manual_line_to_defects(
     p1: Tuple[int, int],
     p2: Tuple[int, int],
 ) -> Tuple[Tuple[int, int], Tuple[int, int], str | None]:
+    """사용자가 그은 초안을 가까운 잘록한 목(오목점 쌍)으로 옮긴다. 맞는 후보가 없으면 그은 선 그대로다."""
     candidate_info = collect_inflection_candidates(
         binary,
         anchor_centers,
@@ -1536,11 +1583,12 @@ def _snap_manual_line_to_defects(
     if not candidates:
         return p1, p2, None
 
-    manual_mid = _segment_midpoint(p1, p2)
-    manual_len = max(1.0, float(np.hypot(p2[0] - p1[0], p2[1] - p1[1])))
-    best: Dict[str, Any] | None = None
-    best_score = float("inf")
-    max_mid_distance = max(36.0, manual_len * 1.6)
+    # 영역 밖으로 길게 삐져나간 부분은 어느 목을 가리키는지와 상관없으므로 잘라 내고 비교한다
+    d1, d2 = _clip_line_to_mask_rect(binary, p1, p2)
+    manual_mid = _segment_midpoint(d1, d2)
+    manual_len = max(1.0, float(np.hypot(d2[0] - d1[0], d2[1] - d1[1])))
+    _, _, bw, bh = cv2.boundingRect(binary)
+    ranked: List[Tuple[float, Tuple[int, int], Tuple[int, int]]] = []
 
     for candidate in candidates:
         raw_p1 = candidate.get("p1")
@@ -1549,32 +1597,38 @@ def _snap_manual_line_to_defects(
             continue
         cp1 = (int(raw_p1[0]), int(raw_p1[1]))
         cp2 = (int(raw_p2[0]), int(raw_p2[1]))
-        angle_delta = _line_angle_delta(p1, p2, cp1, cp2)
-        if angle_delta > 38.0:
-            continue
+        line_length = float(candidate.get("split_line_length") or np.hypot(cp2[0] - cp1[0], cp2[1] - cp1[1]))
         candidate_mid = _segment_midpoint(cp1, cp2)
         mid_distance = float(np.hypot(candidate_mid[0] - manual_mid[0], candidate_mid[1] - manual_mid[1]))
-        if mid_distance > max_mid_distance:
+        # 초안이 후보보다 짧으면 방향이 조금만 흔들려도 각도가 크게 달라진다. 짧을수록 각도를 덜 믿는다.
+        trust = min(1.0, manual_len / max(1.0, line_length * 0.6))
+        angle_delta = _line_angle_delta(d1, d2, cp1, cp2)
+        if angle_delta > 38.0 + 52.0 * (1.0 - trust):
             continue
-        endpoint_distance = min(
-            _point_to_segment_distance(cp1, p1, p2) + _point_to_segment_distance(cp2, p1, p2),
-            _point_to_segment_distance(cp2, p1, p2) + _point_to_segment_distance(cp1, p1, p2),
+        draft_reach = _point_to_segment_distance(cp1, d1, d2) + _point_to_segment_distance(cp2, d1, d2)
+        candidate_reach = _point_to_segment_distance(d1, cp1, cp2) + _point_to_segment_distance(d2, cp1, cp2)
+        similar = mid_distance <= max(36.0, manual_len * 1.6) and draft_reach <= max(60.0, manual_len * 1.8)
+        # 목을 다 건너지 않은 짧은 초안: 초안이 후보 선 가까이 놓여 있으면 그 목을 가리킨 것으로 본다
+        partial = trust < 1.0 and candidate_reach <= max(48.0, min(bw, bh) * 0.3)
+        if not similar and not partial:
+            continue
+        score = (
+            angle_delta * 2.4 * trust
+            + mid_distance
+            + (draft_reach * trust + candidate_reach * (1.0 - trust)) * 0.35
+            - min(60.0, line_length) * 0.08
         )
-        if endpoint_distance > max(60.0, manual_len * 1.8):
-            continue
-        line_length = float(candidate.get("split_line_length") or np.hypot(cp2[0] - cp1[0], cp2[1] - cp1[1]))
-        score = angle_delta * 2.4 + mid_distance + endpoint_distance * 0.35 - min(60.0, line_length) * 0.08
         if candidate.get("component_separates"):
             score -= 18.0
         if candidate.get("bboxes_clear"):
             score -= 8.0
-        if score < best_score:
-            best = {"p1": cp1, "p2": cp2}
-            best_score = score
+        ranked.append((score, cp1, cp2))
 
-    if best is None:
-        return p1, p2, None
-    return best["p1"], best["p2"], "manual_split_defect_snap"
+    # 말꼬리 끝처럼 조각이 거의 남지 않는 후보는 건너뛴다
+    for _, cp1, cp2 in sorted(ranked):
+        if _cut_by_segment(binary, cp1, cp2) is not None:
+            return cp1, cp2, "manual_split_defect_snap"
+    return p1, p2, None
 
 
 def _split_mask_by_manual_line(
@@ -1589,24 +1643,35 @@ def _split_mask_by_manual_line(
     if not np.any(binary > 0):
         return None
     p1, p2, snap_source = _snap_manual_line_to_defects(binary, anchor_centers, anchor_rects, p1, p2)
-    h, w = binary.shape[:2]
     dx, dy = p2[0] - p1[0], p2[1] - p1[1]
     if dx == 0 and dy == 0:
         return None
 
-    ys, xs = np.mgrid[0:h, 0:w]
-    side_map = (-dy) * (xs - p1[0]) + dx * (ys - p1[1])
-    side_masks = [
-        ((binary > 0) & (side_map >= 0)).astype(np.uint8) * 255,
-        ((binary > 0) & (side_map < 0)).astype(np.uint8) * 255,
-    ]
-    total_area = int(np.count_nonzero(binary))
-    min_area = max(80, min(900, int(total_area * 0.06)))
-    if any(int(np.count_nonzero(sm)) < min_area for sm in side_masks):
-        return None
+    # 목에 붙은 선은 그 구간만 끊는다. 붙을 목이 없어 그은 그대로 쓸 때만 선을 영역 끝까지 늘여 가른다.
+    side_masks = _cut_by_segment(binary, p1, p2) if snap_source else None
+    if side_masks is None:
+        h, w = binary.shape[:2]
+        ys, xs = np.mgrid[0:h, 0:w]
+        side_map = (-dy) * (xs - p1[0]) + dx * (ys - p1[1])
+        side_masks = [
+            ((binary > 0) & (side_map >= 0)).astype(np.uint8) * 255,
+            ((binary > 0) & (side_map < 0)).astype(np.uint8) * 255,
+        ]
+        min_area = _min_manual_split_area(int(np.count_nonzero(binary)))
+        if any(int(np.count_nonzero(sm)) < min_area for sm in side_masks):
+            return None
 
     def side_for(point: Tuple[int, int]) -> int:
-        return 0 if ((-dy) * (point[0] - p1[0]) + dx * (point[1] - p1[1])) >= 0 else 1
+        px, py = int(point[0]), int(point[1])
+        window = [int(np.count_nonzero(sm[max(0, py - 2):py + 3, max(0, px - 2):px + 3])) for sm in side_masks]
+        if sum(window):
+            return 0 if window[0] >= window[1] else 1
+        # 글자 구멍 위거나 영역 밖이면 가까운 조각에 붙인다
+        gaps = []
+        for sm in side_masks:
+            ys_n, xs_n = np.nonzero(sm)
+            gaps.append(float(np.min((xs_n - px) ** 2 + (ys_n - py) ** 2)))
+        return 0 if gaps[0] <= gaps[1] else 1
 
     split: List[Dict[str, Any]] = []
     for side_idx, sub_mask in enumerate(side_masks):
@@ -1815,6 +1880,94 @@ def _split_mask_by_projection_neck(
     return result
 
 
+# 초안 끝이 영역 테두리에서 이만큼 안쪽에 있어도 영역을 끝까지 가로지른 것으로 본다.
+MANUAL_SPLIT_EDGE_TOLERANCE = 16
+
+
+def _region_shape_mask(region: Dict[str, Any], image_shape: Tuple[int, int] | None) -> np.ndarray | None:
+    if isinstance(region.get("mask"), np.ndarray):
+        return region["mask"]
+    # 자동 검출 영역은 mask 없이 polygon만 가진다. 사각형으로 가르면 말풍선 밖까지 칠해지므로 polygon으로 mask를 만든다.
+    if image_shape is not None and region.get("polygon"):
+        return _polygon_to_mask(region.get("polygon"), tuple(image_shape))
+    return None
+
+
+def _manual_split_targets(
+    regions: List[Dict[str, Any]],
+    split_guides: List[Dict[str, Any]],
+    image_shape: Tuple[int, int] | None,
+) -> List[List[Dict[str, Any]]]:
+    """영역마다 적용할 분할 초안. 선이 가로지른 영역에만 쓰고, 끝만 걸친 옆 영역은 가르지 않는다.
+
+    가로지른 영역이 하나도 없으면(말풍선 안에 짧게 그은 초안) 선이 가장 많이 들어간 영역을 고른다.
+    같은 영역에 여러 번 그었으면 나중에 그은 초안을 앞에 둔다.
+    """
+    targets: List[List[Dict[str, Any]]] = [[] for _ in regions]
+    shapes: Dict[int, np.ndarray] = {}
+    pad = MANUAL_SPLIT_EDGE_TOLERANCE
+    for guide in reversed(split_guides or []):
+        points = _line_points(guide)
+        if not points:
+            continue
+        p1, p2 = points
+        steps = max(2, int(np.hypot(p2[0] - p1[0], p2[1] - p1[1])) + 1)
+        xs = np.linspace(p1[0], p2[0], steps)
+        ys = np.linspace(p1[1], p2[1], steps)
+        hits: List[Tuple[int, float, bool]] = []
+        for index, region in enumerate(regions):
+            if not region.get("is_valid"):
+                continue
+            mask = _region_shape_mask(region, image_shape)
+            rect = region.get("bubble_rect") or region.get("source_rect") or region.get("ocr_rect")
+            if not rect and mask is not None:
+                rect = _mask_bounding_rect(mask)
+            if not rect or not _line_touches_rect(p1, p2, [int(v) for v in _as_rect(rect)]):
+                continue
+            rx, ry, rw, rh = [int(v) for v in _as_rect(rect)]
+            if index not in shapes:
+                # 영역 사각형만 pad 두 배 여백으로 오려 비교한다
+                shape = np.zeros((max(1, rh) + pad * 4, max(1, rw) + pad * 4), dtype=np.uint8)
+                if mask is None:
+                    shape[pad * 2:pad * 2 + rh, pad * 2:pad * 2 + rw] = 255
+                else:
+                    x1, y1 = max(0, rx - pad * 2), max(0, ry - pad * 2)
+                    part = mask[y1:ry + rh + pad * 2, x1:rx + rw + pad * 2]
+                    top, left = y1 - (ry - pad * 2), x1 - (rx - pad * 2)
+                    shape[top:top + part.shape[0], left:left + part.shape[1]] = np.where(part > 0, 255, 0)
+                    shape = _filled_outline(shape)
+                shapes[index] = shape
+            shape = shapes[index]
+            lx = np.round(xs - (rx - pad * 2)).astype(int)
+            ly = np.round(ys - (ry - pad * 2)).astype(int)
+            valid = (lx >= 0) & (ly >= 0) & (lx < shape.shape[1]) & (ly < shape.shape[0])
+            inside = np.zeros(steps, dtype=bool)
+            inside[valid] = shape[ly[valid], lx[valid]] > 0
+
+            def near_outside(at: int) -> bool:
+                if not inside[at]:
+                    return True
+                window = shape[max(0, ly[at] - pad):ly[at] + pad + 1, max(0, lx[at] - pad):lx[at] + pad + 1]
+                return bool(np.any(window == 0))
+
+            length = float(np.count_nonzero(inside))
+            if not length:
+                # 테두리 바로 바깥에 그은 초안. 다른 영역에 들어가지 않았을 때만 쓴다.
+                close = cv2.dilate(shape, np.ones((pad * 2 + 1, pad * 2 + 1), np.uint8))
+                if not np.any(close[ly[valid], lx[valid]] > 0):
+                    continue
+            hits.append((index, length, bool(length) and near_outside(0) and near_outside(steps - 1)))
+        crossed = [hit for hit in hits if hit[2]]
+        pool = crossed or hits
+        longest = max((length for _, length, _ in pool), default=0.0)
+        # 가로지른 선이 옆 영역 귀퉁이를 스친 것은 빼고, 끝만 걸친 경우에는 가장 많이 들어간 곳만 남긴다
+        floor = longest * (0.35 if crossed else 0.8)
+        for index, length, _ in pool:
+            if length >= floor:
+                targets[index].append(guide)
+    return targets
+
+
 def _is_split_sliver(sub: Dict[str, Any], child_rect: List[int], parent_rect: List[int]) -> bool:
     """분할 조각이 실수로 생긴 자투리인지. 짧은 변 6px 미만이거나 부모 넓이의 1.5% 미만이면 자투리로 본다."""
     _, _, cw, ch = _as_rect(child_rect)
@@ -1833,10 +1986,7 @@ def _split_region_variants(
 ) -> List[Dict[str, Any]]:
     if not region.get("is_valid"):
         return [region]
-    mask = region.get("mask") if isinstance(region.get("mask"), np.ndarray) else None
-    if mask is None and image_shape is not None and region.get("polygon"):
-        # 자동 검출 영역은 mask 없이 polygon만 가진다. 사각형으로 가르면 말풍선 밖까지 칠해지므로 polygon으로 mask를 만든다.
-        mask = _polygon_to_mask(region.get("polygon"), tuple(image_shape))
+    mask = _region_shape_mask(region, image_shape)
     anchor_ids: List[int] = []
     for raw_aid in region.get("anchor_ids", []):
         try:
@@ -1861,9 +2011,10 @@ def _split_region_variants(
     split_result = None
     split_source = None
     applied_split_guide_id = None
-    # 사용자가 그은 분할선은 TG와 상관없이 그대로 가르고 모든 조각을 남긴다. TG는 놓인 쪽 조각에 붙는다.
+    # 사용자가 그은 분할선은 초안이다. 가까운 목이 있으면 그 자리로 옮겨 가르고(없으면 그은 그대로), TG와 상관없이 모든 조각을 남긴다. TG는 놓인 쪽 조각에 붙는다.
     # (예전에는 TG가 있으면 TG가 있는 조각만 남겨, TG가 하나면 선 너머 조각이 사라졌다. 필요 없는 조각은 사용자가 지운다.)
     follow_line_only = False
+    region_guide_ids = [str(guide["id"]) for guide in split_guides or [] if guide.get("id")]
     for guide in split_guides or []:
         points = _line_points(guide)
         if not points:
@@ -1941,6 +2092,8 @@ def _split_region_variants(
             "split_parent_mask": mask if mask is not None else None,
             "split_line": sub.get("split_line"),
             **({"split_guide_id": applied_split_guide_id} if applied_split_guide_id else {}),
+            # 같은 말풍선에 겹쳐 그은 초안까지 모두 남겨, 분할을 지울 때 함께 지우게 한다
+            **({"split_guide_ids": region_guide_ids} if applied_split_guide_id and len(region_guide_ids) > 1 else {}),
             "split_parent_rect": parent_rect,
             "split_parent_anchor_ids": sorted(anchor_ids),
             "split_order": index,
@@ -2034,9 +2187,9 @@ def _split_manual_seed_regions(
 ) -> List[Dict[str, Any]]:
     groups_by_id = {_tg_id(group, idx): group for idx, group in enumerate(groups, start=1)}
     output: List[Dict[str, Any]] = []
-    for region in regions:
-        should_try = region.get("method") == "manual_bubble_seed_rescue" or split_guides
-        output.extend(_split_region_variants(region, groups_by_id, split_guides, image_shape=image_shape, split_merges=split_merges) if should_try else [region])
+    for region, guides in zip(regions, _manual_split_targets(regions, split_guides, image_shape)):
+        should_try = region.get("method") == "manual_bubble_seed_rescue" or guides
+        output.extend(_split_region_variants(region, groups_by_id, guides, image_shape=image_shape, split_merges=split_merges) if should_try else [region])
     return output
 
 
@@ -3918,6 +4071,7 @@ def _build_bubble_crops(
             "split_order": region.get("split_order", 0),
             "split_line": region.get("split_line"),
             "split_guide_id": region.get("split_guide_id"),
+            "split_guide_ids": region.get("split_guide_ids"),
             "source_order": region.get("region_id"),
             "source_method": region.get("method"),
             "source_region_type": region.get("region_type_guess"),
@@ -4286,6 +4440,8 @@ def _build_output_regions(
             region_data["split_line"] = item["split_line"]
         if item.get("split_guide_id"):
             region_data["split_guide_id"] = str(item["split_guide_id"])
+        if item.get("split_guide_ids"):
+            region_data["split_guide_ids"] = [str(v) for v in item["split_guide_ids"]]
         if item.get("guide_id"):
             region_data["region_origin"] = str(item["guide_id"])
         if item.get("split_parent_anchor_ids"):

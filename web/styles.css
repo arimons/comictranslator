@@ -5219,6 +5219,25 @@ button:disabled .paid-tag { opacity: .55; }
   opacity: 1;
 }
 
+/* 영역 분석: 고른 요소(분할선·초안·seed·R·TG) 옆에 따라다니는 삭제 버튼 */
+.canvas-delete-pop {
+  position: absolute;
+  z-index: var(--z-canvas-banner);
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid #b91c1c;
+  border-radius: 9px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+  touch-action: manipulation;
+}
+.canvas-delete-pop:hover:not(:disabled) { background: #991b1b; border-color: #991b1b; color: #fff; }
+html.touch-ui .canvas-delete-pop { min-height: 46px; padding: 0 18px; border-radius: 12px; font-size: 15px; }
+
 .guidance-hold-flip {
   position: absolute;
   right: 12px;

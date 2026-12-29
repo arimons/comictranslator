@@ -1250,6 +1250,61 @@ def test_manual_split_line_snaps_to_nearby_defect_pair():
     assert p2[1] > 95
 
 
+def _two_joined_bubbles():
+    """큰 말풍선 오른쪽 위에 작은 말풍선이 붙은 모양. 목은 위 (175, 65), 아래 (199, 145) 근처다."""
+    mask = np.zeros((900, 520), dtype=np.uint8)
+    cv2.ellipse(mask, (110, 220), (90, 190), 0, 0, 360, 255, -1)
+    cv2.ellipse(mask, (215, 95), (45, 75), 0, 0, 360, 255, -1)
+    return mask
+
+
+def _seed_region(mask):
+    x, y, w, h = cv2.boundingRect(mask)
+    return {"is_valid": True, "method": "manual_bubble_seed_rescue", "anchor_ids": [1], "bubble_rect": [x, y, w, h], "mask": mask, "quality_flags": []}
+
+
+@pytest.mark.parametrize("line", [
+    [[186, 98], [188, 115]],  # 목 안에 짧게
+    [[180, 80], [191, 118]],  # 절반쯤
+    [[165, 30], [212, 190]],  # 목을 지나 길게
+])
+def test_manual_split_draft_snaps_to_neck_whatever_its_length(line):
+    mask = _two_joined_bubbles()
+    groups = [{"text_group_id": 1, "fallback_rect": [70, 120, 60, 180]}]
+
+    split = _split_manual_seed_regions([_seed_region(mask)], groups, [{"id": "s1", "line": line}], image_shape=mask.shape)
+
+    assert len(split) == 2
+    assert all("manual_split_defect_snap" in item["quality_flags"] for item in split)
+    big, small = sorted(split, key=lambda item: -np.count_nonzero(item["mask"]))
+    assert big["anchor_ids"] == [1] and small["anchor_ids"] == []
+    # 선을 끝까지 늘여 큰 말풍선을 세로로 자르지 않는다: 아래쪽 몸통은 온전히 큰 조각에 남는다
+    assert np.array_equal(big["mask"][220:], mask[220:])
+    assert np.count_nonzero(big["mask"]) + np.count_nonzero(small["mask"]) == np.count_nonzero(mask)
+
+
+def test_manual_split_line_ending_inside_neighbour_leaves_it_whole():
+    joined = _two_joined_bubbles()
+    neighbour = np.zeros_like(joined)
+    cv2.ellipse(neighbour, (400, 700), (90, 150), 0, 0, 360, 255, -1)
+    regions = [_seed_region(joined), {**_seed_region(neighbour), "method": "flood", "anchor_ids": []}]
+
+    split = _split_manual_seed_regions(regions, [], [{"id": "s1", "line": [[172, 55], [390, 690]]}], image_shape=joined.shape)
+
+    assert sum(1 for item in split if item.get("split_guide_id") == "s1") == 2
+    assert [item for item in split if item["method"] == "flood"] == [regions[1]]
+
+
+def test_manual_split_redrawn_draft_wins_and_all_drafts_are_recorded():
+    mask = _two_joined_bubbles()
+    guides = [{"id": "old", "line": [[165, 30], [212, 190]]}, {"id": "new", "line": [[186, 98], [188, 115]]}]
+
+    split = _split_manual_seed_regions([_seed_region(mask)], [], guides, image_shape=mask.shape)
+
+    assert len(split) == 2
+    assert all(item["split_guide_id"] == "new" and set(item["split_guide_ids"]) == {"old", "new"} for item in split)
+
+
 def test_manual_seed_projection_neck_split_recovers_orphan_lobe():
     mask = np.zeros((120, 150), dtype=np.uint8)
     cv2.ellipse(mask, (45, 62), (32, 45), 0, 0, 360, 255, -1)

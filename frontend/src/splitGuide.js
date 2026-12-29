@@ -44,6 +44,8 @@ function guideLinePoints(guide) {
 export function splitGuideMatchesRegion(guide, region) {
   const splitLine = region?.split_line;
   if (!Array.isArray(splitLine) || splitLine.length < 2) return false;
+  // 같은 말풍선에 겹쳐 그은 초안: 실제로 쓰인 선은 하나지만 모두 이 분할에 속한다(지울 때 함께 지운다).
+  if (guide?.id && (region?.split_guide_ids || []).some((id) => String(id) === String(guide.id))) return true;
   if (guide?.id && region?.split_guide_id) {
     return String(region.split_guide_id) === String(guide.id);
   }
@@ -75,6 +77,7 @@ export function matchingSplitGuideIds(splitGuides, regions) {
   const ids = new Set();
   (regions || []).forEach((region) => {
     if (region?.split_guide_id) ids.add(String(region.split_guide_id));
+    (region?.split_guide_ids || []).forEach((id) => ids.add(String(id)));
   });
   (splitGuides || []).forEach((guide) => {
     if (!guide?.id) return;

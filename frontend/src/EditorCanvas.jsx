@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import Konva from "konva";
 import { createPortal } from "react-dom";
 import { rectOf, tgId, imageGroups, defaultGuidance, regionId, imageRegions, regionDisplayRect, overlayRegionColor } from "./lib.js";
@@ -9,6 +9,7 @@ import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGu
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
 import { edgeWallRect, rectsOverlap, removeOverlappingEdgeBoxes } from "./edgeBox.js";
 import { isSplitGuideApplied, matchingSplitGuideIds } from "./splitGuide.js";
+import { placeQuickBar } from "./quickBarPlace.js";
 
 // 선택한 영역 표시: TG가 빨간 점선이라 겹치지 않게 검정 굵은 선으로 그린다.
 const SELECTED_REGION_COLOR = "#111827";
@@ -40,6 +41,9 @@ export function rectUnionOutline(rects) {
   }
   return segments;
 }
+
+// 고른 요소 옆 삭제 버튼이 가리지 말아야 할 화면 요소
+const DELETE_POP_AVOID = ".guidance-mask-peek, .guidance-zoom-hud, .guidance-quick-layers, .guidance-hold-flip, .floating-toolbox, .guidance-inspector, .guidance-canvas-banners > *";
 
 // 겹치거나 이 거리(px) 안으로 맞닿은 수동 텍스트 박스는 한 영역으로 이어 붙인다.
 const UBOX_JOIN_GAP = 4;
@@ -157,6 +161,23 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   function selectSplit(next) {
     selectedSplitRef.current = next;
     setSelectedSplit(next);
+    if (next) selectGuide(null);
+  }
+  const splitLinesRef = useRef([]); // 화면에 그린 적용된 분할선 목록(고르기 판정용)
+  // 고른 가이드(아직 적용하지 않은 분할 초안·TG 분할선·seed·Edge 벽·수동 박스). { kind, item }
+  const [selectedGuide, setSelectedGuide] = useState(null);
+  const selectedGuideRef = useRef(null);
+  selectedGuideRef.current = selectedGuide;
+  function selectGuide(next) {
+    selectedGuideRef.current = next;
+    setSelectedGuide(next);
+  }
+  // 실행 취소 등으로 이미 사라진 가이드는 고른 것으로 치지 않는다.
+  function activeGuide() {
+    const hit = selectedGuideRef.current;
+    if (!hit) return null;
+    const item = (guidanceRef.current?.[hit.kind] || []).find((entry) => entry === hit.item || (entry.id && entry.id === hit.item?.id));
+    return item ? { kind: hit.kind, item } : null;
   }
   // 주변 채우기 도장 모드(maskSink가 있을 때만): Alt+클릭으로 지정한 원본 자리(source)와, 지정 뒤 첫 칠에서 정한
   // 칠한 자리 → 원본 자리 거리(offset). 포토샵 도장의 "정렬" 방식처럼 offset은 다시 지정할 때까지 유지한다.
@@ -246,7 +267,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }, [image?.id, guidance]);
 
   // 페이지가 바뀌면 찍던 다각형과 도장 원본을 버린다.
-  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); updateCloneSource(null); selectSplit(null); }, [image?.id]);
+  useEffect(() => { maskPolygonRef.current = null; setMaskPolygon(null); updateCloneSource(null); selectSplit(null); selectGuide(null); }, [image?.id]);
   // 주변 채우기 모드를 끄면 도장 원본도 푼다.
   useEffect(() => { if (!maskSink) updateCloneSource(null); }, [Boolean(maskSink)]);
 
@@ -347,7 +368,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     if (hit.kind === "manual_regions") return `${regionTypeLabel(hit.item)} 가이드`;
     if (hit.kind === "suppressed_regions") return "Auto region suppress";
     if (hit.kind === "virtual_walls") return "Edge barrier";
-    if (hit.kind === "split_guides") return "Split guide";
+    if (hit.kind === "split_guides") return "분할 초안";
     if (hit.kind === "tg_splits") return `TG${hit.item?.text_group_id || ""} split`;
     return "Guidance";
   }
@@ -385,8 +406,41 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     return null;
   }
 
+  function chooseSplit({ key, line, parent_rect, siblings }) {
+    chooseTg(null);
+    const regionIds = siblings.map((item) => regionId(item)).sort((x, y) => x - y);
+    selectSplit({ key, line, parent_rect, region_ids: regionIds,
+      split_guide_ids: matchingSplitGuideIds(guidanceRef.current?.split_guides || [], siblings),
+      anchor_ids: [...new Set(siblings.flatMap((item) => (item.anchor_ids || []).map(Number)))].sort((x, y) => x - y) });
+    setStatus(`${regionIds.map((id) => `R${id}`).join("·")} 분할선 선택 · 옆의 삭제 버튼이나 D·Delete로 분할을 지우고 한 영역으로 합칩니다`);
+  }
+
+  // 누른 자리에 가까운 선(적용된 분할선, 아직 적용하지 않은 초안·TG 분할선)을 가까운 순서로 돌려준다.
+  function lineHitsAt(point) {
+    const current = guidanceRef.current || defaultGuidance(null);
+    const radius = (touchInputRef.current ? 20 : 12) / (transformRef.current?.scale || 1);
+    const hits = splitLinesRef.current.map((split) => ({ kind: "split", split, line: split.line }));
+    if (layersRef.current?.guidance !== false) {
+      const visibleRegions = imageRegions(imageRef.current).filter((region) => !regionIsExcluded(region, current));
+      (current.split_guides || []).filter((item) => !isSplitGuideApplied(item, visibleRegions)).forEach((item) => hits.push({ kind: "guide", guide: { kind: "split_guides", item }, line: item.line || item.polyline }));
+      (current.tg_splits || []).forEach((item) => hits.push({ kind: "guide", guide: { kind: "tg_splits", item }, line: item.line || item.polyline }));
+    }
+    return hits
+      .filter((hit) => Array.isArray(hit.line) && hit.line.length >= 2)
+      .map((hit) => ({ ...hit, distance: distanceToSegment(point, hit.line[0], hit.line[hit.line.length - 1]) }))
+      .filter((hit) => hit.distance <= radius)
+      .sort((x, y) => x.distance - y.distance);
+  }
+
+  function chooseGuide(hit) {
+    chooseTg(null);
+    selectGuide(hit);
+    setStatus(`${guideLabel(hit)} 선택 · 옆의 삭제 버튼이나 D·Delete로 지웁니다`);
+  }
+
   function chooseTg(id) {
     if (selectedSplitRef.current) selectSplit(null);
+    if (selectedGuideRef.current) selectGuide(null);
     selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
     selectedTgRef.current = id; setSelectedTg(id);
     if (id != null) setStatus(`TG${id} 선택`);
@@ -405,6 +459,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
   function chooseRegion(region) {
     if (selectedSplitRef.current) selectSplit(null);
+    if (selectedGuideRef.current) selectGuide(null);
     selectedTgRef.current = null; setSelectedTg(null);
     selectedRegionRef.current = region ? regionId(region) : null;
     selectRegionCallbackRef.current(selectedRegionRef.current);
@@ -641,6 +696,12 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   function excludeSelection() {
     if (imageRef.current?.processing_excluded) return false;
     if (selectedSplitRef.current) return mergeSelectedSplit();
+    const guide = activeGuide();
+    if (guide) {
+      selectGuide(null);
+      setGuidanceWithRightClickUndo(removeGuide(guide), `${guideLabel(guide)} 삭제`);
+      return true;
+    }
     if (selectedRegionRef.current != null) {
       const region = imageRegions(imageRef.current).find(r => regionId(r) === Number(selectedRegionRef.current));
       return region ? suppressRegion(region) : false;
@@ -653,7 +714,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   // Delete/Backspace: 선택한 TG/R을 제외하고, 없으면 포인터 아래 항목을 지운다.
   function deleteSelection() {
     if (imageRef.current?.processing_excluded) return false;
-    if (selectedRegionRef.current != null || selectedTgRef.current != null || selectedSplitRef.current) return excludeSelection();
+    if (selectedRegionRef.current != null || selectedTgRef.current != null || selectedSplitRef.current || activeGuide()) return excludeSelection();
     const stage = stageRef.current;
     if (!stage || !pointerInsideRef.current || !stage.getPointerPosition()) {
       setStatus("삭제할 선택 없음 (TG를 선택하거나 지울 항목 위에 포인터를 두세요)");
@@ -697,7 +758,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     closeMaskPolygon,
     cancelMaskPolygon,
     hasMaskPolygon: () => Boolean(maskPolygonRef.current),
-    clearSplitSelection: () => { if (!selectedSplitRef.current) return false; selectSplit(null); setStatus("분할선 선택 해제"); return true; },
+    clearSplitSelection: () => { if (activeGuide()) { selectGuide(null); setStatus("가이드 선택 해제"); return true; } if (!selectedSplitRef.current) return false; selectSplit(null); setStatus("분할선 선택 해제"); return true; },
     clearCloneSource: () => { if (!cloneSourceRef.current) return false; updateCloneSource(null); return true; },
     regionScreenRect: region => {
       const rect = regionDisplayRect(region);
@@ -739,7 +800,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     };
     guidanceRef.current = next;
     setGuidance(next);
-    setStatus(kind === "wall" ? "Edge barrier 추가" : "Split guide 추가");
+    setStatus(kind === "wall" ? "Edge barrier 추가" : "분할 초안 추가 · 적용하면 가까운 잘록한 목에 맞춰 나눕니다");
   }
 
   function addEdgeBarrierBox(start, end) {
@@ -982,6 +1043,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     stage.width(width);
     stage.height(height);
     stage.destroyChildren();
+    splitLinesRef.current = [];
 
     const base = new Konva.Layer();
     const overlay = new Konva.Layer();
@@ -1100,7 +1162,8 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         }
       });
       // 분할선: 나뉜 형제 영역이 같은 선을 가지므로 한 번만 그린다. 윤곽 위에 올라오도록 영역을 다 그린 뒤 긋는다.
-      // 선을 누르면 고르고, D·Delete로 그 분할을 지운다(조각을 다시 합침).
+      // 고른 선은 D·Delete나 옆의 삭제 버튼으로 지운다(조각을 다시 합침).
+      // 고르기는 stage 클릭 처리에서 선까지의 거리로 판정한다. 도형 이벤트로 받으면 위에 겹친 seed 글자·안내선이 누름을 가로챈다.
       const drawnSplits = new Set();
       visibleRegions.forEach((region) => {
         const line = region.split_line;
@@ -1120,19 +1183,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         const hit = new Konva.Line({ points, stroke: chosen ? "#111827" : SPLIT_LINE_COLOR, strokeWidth: chosen ? 4.5 : 3, dash: chosen ? [8, 4] : undefined,
           opacity: staleRef.current ? .6 : 1, lineCap: "round", listening: Boolean(parentRect), hitStrokeWidth: 14 });
         if (parentRect) {
-          hit.on("click tap", (evt) => {
-            if (toolRef.current !== "select") return;
-            evt.cancelBubble = true;
-            skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0);
-            selectedTgRef.current = null; setSelectedTg(null);
-            selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
-            const regionIds = siblings.map((item) => regionId(item)).sort((x, y) => x - y);
-            const splitGuideIds = matchingSplitGuideIds(guidanceRef.current?.split_guides || [], siblings);
-            selectSplit({ key, parent_rect: parentRect, region_ids: regionIds,
-              split_guide_ids: splitGuideIds,
-              anchor_ids: [...new Set(siblings.flatMap((item) => (item.anchor_ids || []).map(Number)))].sort((x, y) => x - y) });
-            setStatus(`${regionIds.map((id) => `R${id}`).join("·")} 분할선 선택 · D 또는 Delete로 분할을 지우고 한 영역으로 합칩니다`);
-          });
+          splitLinesRef.current.push({ key, line: [a, b], parent_rect: parentRect, siblings });
           hit.on("mouseenter", () => { stage.container().style.cursor = "pointer"; });
           hit.on("mouseleave", () => { vpRef.current.refreshCursor(); });
         }
@@ -1146,6 +1197,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         line: item.line,
         color: "#7c2d12",
         label: `TG${item.text_group_id}`,
+        chosen: activeGuide()?.item === item,
       }));
       const labeledEdgeBoxes = new Set();
       (currentGuidance.virtual_walls || []).forEach((item) => {
@@ -1161,7 +1213,9 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         splitGuidesToDraw.push({
           line: item.line,
           color: "#f59e0b",
-          label: "split",
+          label: "초안",
+          dash: [10, 7],
+          chosen: activeGuide()?.item === item,
         });
       });
       (currentGuidance.manual_regions || []).forEach((item) => {
@@ -1251,7 +1305,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       }
     }
 
-    splitGuidesToDraw.forEach((item) => drawGuideLine(overlay, item.line, item.color, item.label, { prominent: true }));
+    splitGuidesToDraw.forEach((item) => drawGuideLine(overlay, item.line, item.chosen ? "#111827" : item.color, item.label, { prominent: true, dash: item.dash }));
 
     if (staleRef.current && currentLayers.regions) {
       const badge = new Konva.Label({ x: imageBounds.x + 6, y: imageBounds.y + 6, listening: false });
@@ -1625,17 +1679,23 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
         return;
       }
       if (currentTool !== "select") return;
-      const wallRegion = edgeRegionAtWall(point);
+      const lineHits = lineHitsAt(point);
+      const wallRegion = lineHits.length ? null : edgeRegionAtWall(point);
       if (wallRegion) { chooseRegion(wallRegion); lastSelectionClick.current = null; return; }
       const groups = layersRef.current?.tg === false ? [] : [...imageGroups(imageRef.current)].reverse().filter(g => !tgIsExcluded(g,guidanceRef.current) && rectContains(rectOf(g),point));
       const regions = layersRef.current?.regions === false ? [] : [...imageRegions(imageRef.current)].reverse().filter(r => !regionIsExcluded(r,guidanceRef.current) && rectContains(regionDisplayRect(r),point));
       const hits = [...groups.map(group=>({kind:"tg",id:tgId(group),group})),...regions.map(region=>({kind:"region",id:regionId(region),region}))];
+      // 분할선·초안은 맨 먼저, 넓은 가이드(seed·박스·벽)는 TG·R 다음 차례로 고른다.
+      hits.unshift(...lineHits);
+      const guideHit = findGuideAt(point);
+      if (guideHit && !["split_guides","tg_splits"].includes(guideHit.kind)) hits.push({kind:"guide",guide:guideHit});
       if (!hits.length) { chooseTg(null); lastSelectionClick.current = null; return; }
       const last = lastSelectionClick.current;
       const repeat = last && Math.hypot(point.x-last.x,point.y-last.y)*(transformRef.current?.scale||1)<5 && Date.now()-last.time<1800;
-      const current = hits.findIndex(hit => hit.kind === "tg" ? selectedTgRef.current != null && hit.id===Number(selectedTgRef.current) : selectedRegionRef.current != null && hit.id===Number(selectedRegionRef.current));
+      const chosenGuide = activeGuide();
+      const current = hits.findIndex(hit => hit.kind === "split" ? selectedSplitRef.current?.key === hit.split.key : hit.kind === "guide" ? chosenGuide?.item === hit.guide.item : hit.kind === "tg" ? selectedTgRef.current != null && hit.id===Number(selectedTgRef.current) : selectedRegionRef.current != null && hit.id===Number(selectedRegionRef.current));
       const hit = altOn(evt.evt) && regions.length ? {kind:"region",region:regions[0]} : hits[repeat ? (current+1)%hits.length : 0];
-      if (hit.kind === "tg") chooseTg(hit.id); else chooseRegion(hit.region);
+      if (hit.kind === "split") chooseSplit(hit.split); else if (hit.kind === "guide") chooseGuide(hit.guide); else if (hit.kind === "tg") chooseTg(hit.id); else chooseRegion(hit.region);
       lastSelectionClick.current = {...point,time:Date.now()};
     });
 
@@ -1707,7 +1767,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
   useEffect(() => {
     redraw();
-  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit, cleaningOpacity]);
+  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit, selectedGuide, cleaningOpacity]);
 
   const menuAction = action => { setContextMenu(null); action(); };
   const automaticRegion = contextMenu?.region;
@@ -1783,8 +1843,63 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     );
   })();
 
+  // 고른 요소 옆에 따라다니는 삭제 버튼. TG·R은 오른쪽 패널에 버튼이 있으므로 터치 화면에서만 띄운다.
+  const deleteTarget = (() => {
+    if (tool !== "select" || !image || image.processing_excluded || dragPreview || contextMenu) return null;
+    const boundsOf = (points) => {
+      const xs = points.map((pt) => Number(pt[0])), ys = points.map((pt) => Number(pt[1]));
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    };
+    if (selectedSplit) return { label: "분할 삭제", rect: boundsOf(selectedSplit.line) };
+    const guide = activeGuide();
+    if (guide) {
+      const { kind, item } = guide;
+      const box = kind === "virtual_walls" && item.box_id ? edgeWallRect((guidance?.virtual_walls || []).filter((wall) => wall.box_id === item.box_id)) : null;
+      const rect = box || item.unboxed_rect || item.bubble_rect || item.rect;
+      const points = item.line || item.polyline || [item.point || item.seed || item];
+      return { label: `${guideLabel(guide)} 삭제`, rect: rect || boundsOf(points) };
+    }
+    if (!TOUCH_UI) return null;
+    const rect = selectedBounds();
+    if (!rect) return null;
+    return { label: selectedRegionId != null ? `R${selectedRegionId} 삭제` : `TG${selectedTg} 제외`, rect };
+  })();
+  const deletePopRef = useRef(null);
+  const [deletePopSize, setDeletePopSize] = useState([120, 48]);
+  useLayoutEffect(() => {
+    const node = deletePopRef.current;
+    if (node && (node.offsetWidth !== deletePopSize[0] || node.offsetHeight !== deletePopSize[1])) setDeletePopSize([node.offsetWidth, node.offsetHeight]);
+  });
+  const deletePopNode = (() => {
+    void viewTick;
+    const host = hostRef.current;
+    const wrap = host?.parentElement;
+    if (!deleteTarget || !wrap || !imageObjRef.current) return null;
+    const box = toStageRect(deleteTarget.rect);
+    const placed = [box.x + host.offsetLeft, box.y + host.offsetTop, box.width, box.height];
+    // 고른 요소가 화면 밖이면 띄우지 않는다
+    if (placed[0] > host.offsetLeft + host.clientWidth || placed[1] > host.offsetTop + host.clientHeight || placed[0] + placed[2] < host.offsetLeft || placed[1] + placed[3] < host.offsetTop) return null;
+    const wrapBounds = wrap.getBoundingClientRect();
+    const spot = placeQuickBar({
+      box: placed,
+      size: deletePopSize,
+      area: [wrap.clientWidth, wrap.clientHeight],
+      gaps: { top: 16, bottom: 16, side: 16 },
+      blocks: [...document.querySelectorAll(DELETE_POP_AVOID)].map((node) => {
+        const bounds = node.getBoundingClientRect();
+        return [bounds.left - wrapBounds.left, bounds.top - wrapBounds.top, bounds.width, bounds.height];
+      }),
+      others: imageRegions(image).filter((item) => !regionIsExcluded(item, guidance)).map(regionDisplayRect).filter(Boolean).map((rect) => {
+        const other = toStageRect(rect);
+        return [other.x + host.offsetLeft, other.y + host.offsetTop, other.width, other.height];
+      }),
+    });
+    return <button ref={deletePopRef} type="button" className="canvas-delete-pop" style={spot} onClick={() => excludeSelection()} title={`${deleteTarget.label} (D 또는 Delete)`}>{deleteTarget.label}</button>;
+  })();
+
   return <><div id="stageHost" tabIndex="0" className={["tg-split", "wall", "region-split", "ubox", "bubble", "mask"].includes(tool) ? "drawing" : ""} ref={hostRef} />
     {maskPeekNode}
+    {deletePopNode}
     {zoomHud.ready ? (
       <div className="canvas-zoom-hud guidance-zoom-hud" role="group" aria-label="캔버스 배율 조작">
         <button type="button" onClick={() => vpRef.current?.zoomBy(1 / 1.25)} title="축소 (⌘-)">−</button>

@@ -79,7 +79,7 @@ NEW_COMIC_TRANSLATOR/
 │       ├── viewportControls.js   # 두 캔버스 공용 확대/이동/맞춤, 터치 제스처 판정
 │       ├── touch.js              # 터치 화면 판별, 캔버스 손가락 거르기, Shift·Alt 화면 보조 키
 │       ├── redrawFailures.js     # 전체 다시 그리기에서 실패한 쪽 모으기·안내 문장
-│       ├── quickBarPlace.js      # 터치용 빠른 크기 막대의 자리 고르기
+│       ├── quickBarPlace.js      # 고른 박스 옆 빠른 크기 막대·삭제 버튼의 자리 고르기
 │       ├── TouchBar.jsx          # 터치 화면 아래 조작 막대(실행 취소·보조 키·붓·쪽 이동·적용)
 │       ├── OcrBatchPrompt.jsx    # 수동 작업 60%·80% 진행 시 백그라운드 번역을 묻는 알림·진행 표시
 │       ├── OcrJobsDrawer.jsx     # 상단 '번역·작업' 드로어: OCR·번역 대기열, 추가 프롬프트, 넓게 보기(4단 보드)
@@ -285,7 +285,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/lib.js` | `api()`/`apiStream()` fetch 헬퍼, TG·region·guidance·overlay 관련 순수 함수와 상수, 세션별 OCR 설정(추가 프롬프트·모델) localStorage 저장 |
 | `frontend/src/regionTypes.js` | `regionProcessingBasis()`로 과거 타입을 경계 기반/텍스트 기반으로 해석. `regionTypeLabel()`은 배지 이름, `usesEdgeBarrier()`는 검출 방법에 따른 색상 구분 |
 | `frontend/src/RegionTypeBadge.jsx` | 공통 R 번호 옆에 표시하는 처리 기준 배지. 미확인 값은 미분류로 표시 |
-| `frontend/src/EditorCanvas.jsx` | Step 3 캔버스 — TG on/off, edge barrier, 경계 기반 seed·텍스트 기반 영역 등 guidance 편집. 지우기 보정 도구(`mask`)는 붓 획·Shift 사각형·클릭 다각형(`addMaskPolygonPoint`·`closeMaskPolygon`)을 `guidance.custom_masks`에 쌓는다(`addCustomMaskShape`). 선택한 R이 있으면 그 R의 기록(자홍), 없으면 자동 배정 기록(주황)이며, 분석 뒤 넓어진 OCR crop(`ocr_crop_rect`)을 자홍 점선으로 그린다 |
+| `frontend/src/EditorCanvas.jsx` | Step 3 캔버스 — TG on/off, edge barrier, 경계 기반 seed·텍스트 기반 영역 등 guidance 편집. 분할선·초안은 누른 자리와의 거리로 고르고(`lineHitsAt`), 고른 요소 옆에 삭제 버튼(`.canvas-delete-pop`)을 띄운다. 지우기 보정 도구(`mask`)는 붓 획·Shift 사각형·클릭 다각형(`addMaskPolygonPoint`·`closeMaskPolygon`)을 `guidance.custom_masks`에 쌓는다(`addCustomMaskShape`). 선택한 R이 있으면 그 R의 기록(자홍), 없으면 자동 배정 기록(주황)이며, 분석 뒤 넓어진 OCR crop(`ocr_crop_rect`)을 자홍 점선으로 그린다 |
 | `frontend/src/OverlayCanvas.jsx` | Step 5 캔버스 — 오버레이 안전 영역 이동/리사이즈/회전, eraser rect 편집. 화면 기준 3px 이상 끌었을 때만 수동 위치로 저장 |
 | `frontend/src/keymap.js` | 단축키 단일 정의(키 조합, 탭 범위, 조건, 동작 id, 설명). App 디스패처·툴바 tooltip·도움말이 읽고, `tests/test_docs_sync.py`가 `docs/editor_manual.html` 단축키 표와 대조 |
 | `frontend/src/viewportControls.js` | 두 Konva 캔버스 공용 보기 조작 — 휠=이동, 핀치·Ctrl/Cmd+휠=확대, Space·휠버튼·Hand 도구 드래그 이동, 맞춤/100%/선택 확대, 터치 핀치·여러 손가락 탭·길게 누르기 |
@@ -452,7 +452,7 @@ Step 3 진입점이다. `pipeline_runner`가 `python -m pipeline.dialogue_extrac
 - `build_dialogue_sheet()`: ① `bubble_detector.build_ocr_region_sheet()`로 경계 기반 검출·마스킹 → ② 텍스트 기반 영역의 글자를 LaMa(`simple_lama_inpainting`)로 지움 → ③ 두 종류 crop을 읽기 순서(`reading_order.reading_sequence`, 칸 여백 기반)로 모아 indexed OCR sheet + `regions.json` 저장
 - 편집기 guidance(`manual_regions`, `manual_seed_points`, `virtual_walls`, `split_guides`, suppressed region)를 인자로 받아 반영한다.
 - 단계 함수(2026-11-11 분할, 동작 변경 없음): 검출·가이드 반영 `_detect_and_apply_guides` → 마스킹 준비 `_init_masking_state` → 경계 기반 crop `_build_bubble_crops` → 수동 텍스트 박스 `_add_manual_unboxed_crops` → 텍스트 기반 후보 `_eligible_unboxed_groups` → 글자 지우기 `_erase_unboxed_clusters` → 마스크 마무리·저장 `_finalize_masked_image` → 출력 region `_build_output_regions` → indexed sheet `_write_dialogue_indexed_sheet`. `build_dialogue_sheet()`는 이 순서로 부르고 읽기 순서 정렬·지우기 보정 OCR 반영·`regions.json` 저장만 직접 한다.
-- 수동 분할선(`split_guides`, `_split_region_variants`): 사용자가 그은 선은 TG와 상관없이 그대로 가르고 모든 조각을 남긴다. TG는 놓인 쪽 조각에 붙고, TG 없는 조각도 영역으로 남는다(필요 없으면 사용자가 지운다). 선을 가장자리에 걸쳐 그어 생긴 자투리(짧은 변 6px 미만 또는 부모 넓이 1.5% 미만, TG 없음)만 버린다(`_is_split_sliver`).
+- 수동 분할선(`split_guides`, `_split_region_variants`): 사용자가 그은 선은 초안이다. `_manual_split_targets`가 선이 가로지른 영역을 고르고, `_snap_manual_line_to_defects`가 가까운 잘록한 목(오목점 쌍)으로 옮겨 그 구간만 끊는다(`_cut_by_segment`). 후보가 없으면 그은 선 그대로 가른다. 같은 영역의 초안은 나중 것이 우선이고 모두 `split_guide_ids`에 남는다. TG와 상관없이 모든 조각을 남긴다. TG는 놓인 쪽 조각에 붙고, TG 없는 조각도 영역으로 남는다(필요 없으면 사용자가 지운다). 선을 가장자리에 걸쳐 그어 생긴 자투리(짧은 변 6px 미만 또는 부모 넓이 1.5% 미만, TG 없음)만 버린다(`_is_split_sliver`).
 - region별 `safe_text_rect`(`_compute_safe_text_rect`)와 `mask_centroid`(`_compute_mask_centroid`)를 계산해 `regions.json`에 기록한다. Step 5 배치의 기준값이다.
 - LaMa 실행 장치(`_lama_device`): `LAMA_DEVICE`(cpu|mps|cuda)가 없으면 cuda → mps → cpu 순으로 고른다. M3 Pro에서 MPS는 첫 호출(GPU 준비)이 CPU보다 조금 느리고 이후 호출은 약 3배 빠르며, 결과 차이는 최대 수 단계(0〜255)다. MPS 초기화가 실패하면 CPU로 돈다. 상주 서버는 모델을 프로세스 안에 올리지 않는다. `app.create_app()`이 `set_lama_provider`로 작업 프로세스 대리 객체(`pipeline/lama_worker.py`)를 등록하고, Step 3 재적용과 `background_restore`가 그 작업 프로세스 하나를 같이 쓴다. Step 3 서브프로세스·CLI는 등록하지 않으므로 `_load_lama_in_process`로 직접 올린다.
 - LaMa 동시 실행 제한(`_acquire_lama_process_slot`): 분석은 페이지마다 Step 3 프로세스를 따로 띄우고, LaMa를 올린 프로세스는 2〜3.7GB를 쓴다. 그래서 LaMa를 올리기 전에 임시 폴더의 슬롯 파일(`comic_translator_lama_slots/slotN.lock`)에 배타 잠금을 걸어, LaMa를 쓰는 프로세스를 머신 전체에서 `LAMA_MAX_PROCESSES`개(기본 2)로 묶는다. 자리가 없으면 기다리고, 슬롯은 프로세스가 끝날 때 풀린다. 상주 서버의 LaMa 작업 프로세스가 살아 있는 동안 슬롯 하나를 쓰므로 1로 줄이지 않는다. fcntl이 없는 Windows에서는 제한하지 않는다.
