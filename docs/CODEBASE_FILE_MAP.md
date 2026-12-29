@@ -553,6 +553,8 @@ indexed sheet crop의 획두께·ink density를 재서 OpenAI가 준 `render_hin
 
 ### `pipeline/pipeline_runner.py`
 
+기본 폰트(`DEFAULT_FONT`)는 기본 폰트 세트의 Normal인 `KpDotumT-Light.ttf`이고, 파일이 없으면 Medium, 에스코어, Freesentation 순서로 찾는다.
+
 5단계 파이프라인 실행 엔진이다.
 
 - `run_single_image()`: 1장 처리. 각 단계를 `python -m pipeline.*` subprocess로 순차 실행하며 중간 파일 캐시를 활용한다. `stop_after="extract"`/`"pre_ocr"`면 Step 3에서 멈추고, 이때는 final 이미지가 있어도 Step 1-3 산출물을 다시 확인한다. `"text_groups"`면 Step 2(글자 묶음)에서 멈춘다. 영역을 가이던스로 확정하는 일괄 처리(`scripts/series_batch.py`)가 분석의 Step 3(LaMa 지우기) 중복을 피하려고 쓰며, `/api/guidance`가 영역 확정 뒤에 Step 3를 돌린다.

@@ -15,7 +15,7 @@ export const FONT_SET_PRESETS = [
   { id: "editorial_light", label: "정발 얇은 톤", note: "에스코어 3 Light → 4 Regular → 5 Medium · 공식 정발 만화 굵기" },
   { id: "editorial_regular", label: "진한 고딕 톤", note: "에스코어 4 Regular → 5 Medium → 6 Bold · 액션·굵은 대사 톤" },
   { id: "legacy_freesentation", label: "기존 Freesentation", note: "Freesentation 5 Medium → 7 Bold → Pretendard Black · 이전 기본 세트" },
-  { id: "editorial_kopub", label: "정발 KoPub 톤 (기본)", note: "KoPub돋움 Medium → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤" },
+  { id: "editorial_kopub", label: "정발 KoPub 톤 (기본)", note: "KoPub돋움 Light(B는 Medium) → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤" },
 ];
 export const DEFAULT_FONT_SET = "editorial_kopub";
 

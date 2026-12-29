@@ -222,6 +222,8 @@ def test_font_set_api_and_fonts_metadata(tmp_path, monkeypatch):
         "legacy_freesentation",
         "editorial_kopub",
     ]
+    kopub = payload["font_sets"][-1]
+    assert (kopub["styles"]["normal"], kopub["bold_styles"]["normal"]) == ("KpDotumT-Light.ttf", "KpDotumT-Medium.ttf")
     assert payload["styles"]["gungseo"] == "ChosunGs.ttf"
     assert "SCoreDreamCond-3Light.otf" in payload["scales"]
     assert 0.85 <= payload["scales"]["SCoreDreamCond-3Light.otf"] <= 0.96

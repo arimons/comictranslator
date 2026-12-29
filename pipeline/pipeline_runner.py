@@ -17,6 +17,7 @@ import numpy as np
 
 PIPELINE_DIR = Path(__file__).parent
 _DEFAULT_FONT_CANDIDATES = (
+    PIPELINE_DIR.parent / "Fonts" / "KpDotumT-Light.ttf",
     PIPELINE_DIR.parent / "Fonts" / "KpDotumT-Medium.ttf",
     PIPELINE_DIR.parent / "Fonts" / "SCoreDreamCond-3Light.otf",
     PIPELINE_DIR.parent / "Fonts" / "SCoreDreamCond-4Regular.otf",

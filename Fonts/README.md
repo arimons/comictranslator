@@ -28,7 +28,7 @@
    - `6 Serif` (`serif_bold`): `SqRoundCondB.ttf`
 
 4. **`editorial_kopub` — 정발 KoPub 톤 (기본, 2026-12-28 추가)**: 에스코어 장체는 낱글자 폭에 비해 자간이 넓어 글자가 길쭉해 보인다는 사용자 의견에 따라, 정발본 스크린샷에 폭과 자간을 맞춘 KoPub 계열 세트입니다.
-   - `1 Normal`과 내부 `semibold`: `KpDotumT-Medium.ttf`, `2 Bold`: `KpDotumT-Bold.ttf`, `light`: `KpDotumT-Light.ttf` (KoPub돋움 폭 95%, 자간 -4%. 원본은 `Fonts/source/KoPubDotum*.ttf`, 이전 90%본은 `Fonts/source/kopub_dotum_90/`)
+   - `1 Normal`과 내부 `semibold`·`light`: `KpDotumT-Light.ttf`(B를 켜면 `KpDotumT-Medium.ttf`), `2 Bold`: `KpDotumT-Bold.ttf` (KoPub돋움 폭 95%, 자간 -4%. 원본은 `Fonts/source/KoPubDotum*.ttf`, 이전 90%본은 `Fonts/source/kopub_dotum_90/`)
    - `3 Shout`: `MobilePopCond.otf` (ONE 모바일 POP 폭 85%)
    - `5 Round`: 다른 세트와 같은 나눔스퀘어라운드 장체
    - `6 Serif`: `KpBatangT-Medium.ttf`, `B` 켬 시 `KpBatangT-Bold.ttf` (KoPub바탕 폭 92%, 자간 -6%)

@@ -70,12 +70,13 @@ FONT_SETS: dict[str, dict[str, Any]] = {
     "editorial_kopub": {
         "id": "editorial_kopub",
         "label": "정발 KoPub 톤 (기본)",
-        "note": "KoPub돋움 Medium → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤",
+        "note": "KoPub돋움 Light(B는 Medium) → Bold, Shout 모바일 POP, 내레이션·Serif KoPub바탕 · 자간이 좁은 정발 톤",
         # 자동 분류된 내레이션만 Serif로 그린다. 사용자가 고른 Round는 나눔스퀘어라운드 그대로다.
         "auto_styles": {"memory_serif": "serif_bold"},
         "styles": {
-            "normal": ("KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
-            "semibold": ("KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
+            "normal": ("KpDotumT-Light.ttf", "KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
+            # 약간 굵은 대사는 Normal과 같은 굵기로 그려 평범한 대사끼리 굵기가 섞이지 않게 한다.
+            "semibold": ("KpDotumT-Light.ttf", "KpDotumT-Medium.ttf", "SCoreDreamCond-4Regular.otf", "Freesentation-5Medium.ttf"),
             "bold": ("KpDotumT-Bold.ttf", "SCoreDreamCond-5Medium.otf", "Freesentation-7Bold.ttf"),
             "impact": ("MobilePopCond.otf", "SCoreDreamCond-6Bold.otf", "Pretendard-Black.otf"),
             "light": ("KpDotumT-Light.ttf", "SCoreDreamCond-3Light.otf", "Freesentation-3Light.ttf"),
