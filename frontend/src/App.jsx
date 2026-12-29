@@ -932,6 +932,36 @@ export default function App() {
     await selectImageRef.current(image);
   }
 
+  // 설정은 그대로 두고 이 프로젝트의 그려 둔 페이지를 모두 다시 그린다. 폰트 기준이 바뀐 뒤 페이지마다 적용하지 않아도 되게 한다.
+  async function redrawAllPages() {
+    const sid = sessionIdRef.current;
+    if (!sid || fontScaleBusy) return;
+    setFontScaleBusy(true);
+    try {
+      flushOverlayDraft();
+      saveOverlayEdits();
+      // 방금 고친 글이 빠지지 않게, 저장 중인 편집이 끝난 뒤 그린다.
+      const saved = await Promise.all([...pendingOverlaySavesRef.current.values()]);
+      if (saved.includes(false)) throw new Error("저장하지 못한 글자 편집이 있습니다. 편집을 저장한 뒤 다시 누르세요.");
+      let result = null;
+      const failures = [];
+      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, redraw: true, font_path: fontPath || null }) }, (event) => {
+        collectRedrawFailure(failures, event);
+        if (event.type === "complete") result = event;
+        if (event.type === "progress" && sessionIdRef.current === sid) setStatus(`전체 다시 그리는 중 ${event.done}/${event.total}`);
+      });
+      if (!result) throw new Error("서버 연결이 끊겨 끝까지 그리지 못했습니다. 다시 누르세요.");
+      if (sessionIdRef.current !== sid) return;
+      await refresh(sid);
+      setStatus(`${result.rendered}장을 지금 폰트 기준으로 다시 그렸습니다${result.failed ? ` (실패 ${result.failed}장)` : ""}.`);
+      if (failures.length) showRedrawFailures(sid, failures);
+    } catch (err) {
+      setStatus(`전체 다시 그리기 실패: ${String(err.message || err)}`);
+    } finally {
+      setFontScaleBusy(false);
+    }
+  }
+
   async function redrawWithFontSettings(sid, settings, label, subject = "글자 크기") {
     setFontScaleBusy(true);
     try {
@@ -5189,6 +5219,10 @@ export default function App() {
                   </div>
                 </div>
               ) : null}
+              <button type="button" className="redraw-all-button" onClick={redrawAllPages} disabled={fontScaleBusy}
+                title="이 프로젝트에서 이미 그린 페이지를 지금 폰트 세트·글자 크기 기준으로 모두 다시 그립니다. 직접 고친 글과 크기·위치는 그대로이고 AI 비용은 들지 않습니다">
+                {fontScaleBusy ? "다시 그리는 중…" : "프로젝트 전체 다시 그리기"}
+              </button>
               <div className="side-section-head overlay-style-head">
                 <button type="button" className="overlay-style-toggle" onClick={toggleOverlayStyleOpen} aria-expanded={overlayStyleOpen}
                   title={overlayStyleOpen ? "색·외곽선·프로젝트 글자 크기·글꼴 접기" : "색·외곽선·프로젝트 글자 크기·글꼴 펼치기"}>
