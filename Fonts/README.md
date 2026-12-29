@@ -98,6 +98,10 @@
 - 추적하지 않는 폰트와 이유: KoPub Dotum Pro, Griun_PolSensibility, a트랙터는 재배포 허용 문구가 없거나 상용이다. RIDIBatang, Nanum-Rose는 공식 문구를 확인하지 못했다. NanumBarunpen, KCC-Ahnjunggeun, 본명조의 나머지 굵기는 재배포는 가능하지만 테스트에 필요하지 않아 올리지 않았다.
 - 추적하지 않는 폰트가 없으면 해당 스타일은 대체 폰트로 그려진다(기본 세트가 아닌 세트의 EFX는 Pretendard Black, Serif는 나눔스퀘어라운드가 없으면 본명조).
 
+## 글꼴 후보용 글꼴 받기
+
+편집기의 글꼴 후보 창은 `Fonts/`에 있는 글꼴만 보여 줍니다. 새 기기에서는 `python3 scripts/fetch_candidate_fonts.py`를 실행해 Google Fonts 저장소의 고정된 판에서 SIL OFL 글꼴 33개(약 120MB)를 받습니다. 용량이 커서 Git에는 올리지 않으며, 받지 않아도 편집기는 있는 글꼴만으로 동작합니다.
+
 ## Git / Syncthing 주의
 
 - 2026-11-10부터 재배포가 허용된 폰트 18개만 Git으로 추적한다(아래 "Git으로 추적하는 폰트"). 그 밖의 폰트는 여전히 `.gitignore`로 제외되며, pull만으로는 다른 기기에 설치되지 않는다.

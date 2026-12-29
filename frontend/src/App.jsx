@@ -9,6 +9,7 @@ import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
+import FontCandidateDialog from "./FontCandidateDialog.jsx";
 import SourceLinks from "./SourceLinks.jsx";
 import PageJump from "./PageJump.jsx";
 import PageFilmstrip from "./PageFilmstrip.jsx";
@@ -88,6 +89,7 @@ import {
   fontInputPx,
   strokeInputPx,
   isFreeBoxKey,
+  overlayEraserRects,
 } from "./lib.js";
 import { recordTargetsRegion, regionIsExcluded } from "./regionExclusion.js";
 import { readStored, writeStored } from "./storage.js";
@@ -525,6 +527,7 @@ export default function App() {
   // 글자 입히기 캔버스 도구: select | hand | eraser
   const [overlayTool, setOverlayTool] = useState("select");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [fontCandidateKey, setFontCandidateKey] = useState(null); // "글꼴 후보" 창을 연 박스 키
   // 영역 분석 상단 바의 펼침 메뉴("history" | "more" | null). 바깥을 누르면 닫는다.
   const { guidanceMenu, setGuidanceMenu, guidanceMenuRef } = useTopbarMenu();
   const { shortcutToast, showShortcutToast, hideShortcutToast } = useShortcutToast(setStatus);
@@ -1517,6 +1520,43 @@ export default function App() {
     const nextStyle = FONT_STYLE_IDS[(currentIndex + 1) % FONT_STYLE_IDS.length];
     updateOverlayRegion(rid, overlayFontStylePatch(nextStyle));
     setStatus(`${overlayKeyLabel(rid)} 글꼴 스타일 ${fontStyleName(nextStyle)}`);
+  }
+
+  // "글꼴 후보" 창: 마지막 렌더의 글자 자리에 지금 편집 중인 글과 스타일을 얹어 여러 글꼴로 그려 달라고 한다.
+  function loadFontCandidates(rid, options) {
+    const region = overlayRegions.find((item) => overlayItemKey(item) === String(rid));
+    const override = overlayRegionValue(overlayGuidance, rid);
+    const entry = region ? overlayLayoutEntry(selected, region) : null;
+    const drawn = entry?.draw || null;
+    const text = String(override.text_override ?? entry?.text_layout ?? "").trim();
+    const inner = [...(drawn?.inner_rect || entry?.inner_rect || [])];
+    if (!text || inner.length !== 4) return Promise.reject(new Error("이 박스에 그려진 글이 없습니다. 글을 입력하고 한 번 그린 뒤 다시 열어 주세요."));
+    const vertical = overlayWritingModeChoice(override, entry) === "vertical";
+    // 텍스트 기반 박스는 inner가 아니라 박스 가운데에 그리므로 실제로 그린 세로 가운데를 쓴다.
+    if (!vertical && Number.isFinite(drawn?.block_y) && Number.isFinite(drawn?.visual_top)) {
+      inner[1] = Math.round(drawn.block_y + (drawn.visual_top + drawn.visual_bottom) / 2 - inner[3] / 2);
+    }
+    return api("/api/overlay/font-candidates", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: sessionId,
+        image_id: selected.id,
+        text,
+        font_size: Math.round(Number(override.font_size) || Number(entry.font_size) || 24),
+        inner_rect: inner,
+        override,
+        eraser_rects: overlayEraserRects(overlayGuidance),
+        stroke_width: Math.round(Number(override.stroke_width ?? drawn?.stroke_width) || 0),
+        vertical,
+        ...options,
+      }),
+    });
+  }
+
+  function pickFontCandidate(item) {
+    setFontCandidateKey(null);
+    updateOverlayStyle({ font_style: "etc", font_path: item.path, custom_font_path: "", font_weight: "" });
+    setStatus(`${isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(fontCandidateKey)} 글꼴 ${item.label}`);
   }
 
   function overlayFontStylePatch(style) {
@@ -4926,6 +4966,7 @@ export default function App() {
                     onSelectRegions={selectRegionsInGroup}
                     onFocusRect={setOverlayFocusRect}
                     onMatchAllFontSize={matchAllOverlayFontSize}
+                    onOpenFontCandidates={() => setFontCandidateKey(selectedRegionRefValue())}
                     setStatus={setStatus}
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
                     onUndo={() => shortcutActions.undo()}
@@ -5239,6 +5280,8 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              <button type="button" className="font-candidates-button" disabled={!selectedRegionRefValue()} onClick={() => setFontCandidateKey(selectedRegionRefValue())}
+                title="이 박스의 대사를 기본 세트에 없는 여러 글꼴로 그려 비교합니다">글꼴 후보 보기</button>
               {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === "etc" ? (
                 <div className="overlay-etc-inline-row">
                   <div className="field compact-field">
@@ -5696,6 +5739,16 @@ export default function App() {
           onClear={genQueue.clearFinished}
         />
       </div>
+      {fontCandidateKey && activeTab === "overlay" && selected ? (
+        <FontCandidateDialog
+          key={`${selected.id}:${fontCandidateKey}`}
+          title={isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(fontCandidateKey)}
+          currentPath={overlayRegionValue(overlayGuidance, fontCandidateKey).font_style === "etc" ? overlayRegionValue(overlayGuidance, fontCandidateKey).font_path : ""}
+          load={(options) => loadFontCandidates(fontCandidateKey, options)}
+          onPick={pickFontCandidate}
+          onClose={() => setFontCandidateKey(null)}
+        />
+      ) : null}
       <ShortcutHelp open={helpOpen} activeTab={activeTab} onClose={() => setHelpOpen(false)} />
       {guidanceNotice ? (
         <div className="notice-backdrop" role="presentation" onClick={() => setGuidanceNotice(null)}>

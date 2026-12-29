@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pipeline.image_store import find_image
 
@@ -24,6 +24,23 @@ class GenerationResultRequest(BaseModel):
 class ExportPrepareRequest(BaseModel):
     kind: Literal["images", "psd", "page_psd"] = "images"
     image_id: str = ""
+
+
+class FontCandidateRequest(BaseModel):
+    session_id: str
+    image_id: str
+    text: str = Field(min_length=1, max_length=2000)
+    font_size: int = Field(ge=8, le=400)
+    inner_rect: list[int] = Field(min_length=4, max_length=4)
+    override: dict[str, Any] = {}
+    eraser_rects: list[list[float]] = []
+    stroke_width: int = Field(default=0, ge=0, le=30)
+    vertical: bool = False
+    # 이미 보여 준 글꼴과 자주 고른 글꼴(파일 이름)
+    exclude: list[str] = []
+    favorites: list[str] = []
+    count: int = Field(default=12, ge=1, le=24)
+    shuffle: bool = False
 
 
 class CancelRunRequest(BaseModel):
@@ -183,6 +200,32 @@ def build_router(app_module) -> APIRouter:
         app_module.store_overlay_guidance(record, req.overlay_guidance, req.replace)
         app_module.render_overlay_for_record(record, req.font_path, req.tracking_offset)
         return {"ok": True, "image": app_module.page_record(req.session_id, req.image_id)}
+
+    @router.post("/api/overlay/font-candidates")
+    def font_candidates(req: FontCandidateRequest) -> dict[str, Any]:
+        """고른 박스의 대사를 여러 글꼴로 그린 비교 그림을 돌려준다. 파일을 저장하지 않고 AI도 부르지 않는다."""
+        from pipeline.font_candidates import candidate_pool, pick_candidates, render_tiles
+        from pipeline.font_sets import effective_font_set
+        from pipeline.render_text_overlay import apply_overlay_eraser_rects, overlay_eraser_rects
+
+        if req.inner_rect[2] < 1 or req.inner_rect[3] < 1 or not req.text.strip():
+            raise HTTPException(status_code=400, detail="글자를 그릴 박스가 없습니다.")
+        record = app_module._restore_record(req.session_id, req.image_id)
+        # 지운 배경은 jpg라 webp·png만 찾는 find_image로는 못 찾는다.
+        background = app_module.ensure_restore_preview(record) or Path(record["masked_jpg"])
+        if not background.is_file():
+            raise HTTPException(status_code=409, detail="글자를 지운 배경이 아직 없습니다. 영역 분석을 먼저 적용하세요.")
+        font_set = effective_font_set(app_module.load_session(req.session_id))
+        fonts, remaining = pick_candidates(
+            candidate_pool(req.text, font_set), req.count, req.exclude, req.favorites, shuffle=req.shuffle,
+        )
+        image = app_module._read_bgr(str(background))
+        apply_overlay_eraser_rects(image, overlay_eraser_rects({"eraser_rects": req.eraser_rects}))
+        tiles = render_tiles(
+            image, fonts, text=req.text, font_size=req.font_size, inner_rect=req.inner_rect, override=req.override,
+            stroke_width=req.stroke_width, vertical=req.vertical, font_set=font_set,
+        )
+        return {"candidates": tiles, "remaining": remaining}
 
     # 같은 프로젝트의 내보내기 파일을 두 요청이 겹쳐 쓰지 않게 한다.
     export_locks: dict[str, threading.Lock] = {}

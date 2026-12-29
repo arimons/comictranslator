@@ -149,6 +149,7 @@ NEW_COMIC_TRANSLATOR/
     ├── font_style_analyzer.py  # Step 4 직후 render_hint CV 보정
     ├── render_text_overlay.py  # Step 5
     ├── text_spans.py        # Step 5 보조: 한 박스 안 부분 스타일(text_spans) 해석과 줄 간격 계산(순수 함수)
+    ├── font_candidates.py   # 편집기 글꼴 후보 창: 후보 글꼴 목록·고르기·비교 그림 렌더(파일 저장·AI 없음)
     ├── source_font_size.py  # Step 5 보조: 원본 글자 크기 → 번역문 글자 크기 상한
     ├── overlay_anchor.py       # 영역 사각형 겹침(IoU) 계산과 구형 위치 재매칭(서버는 단계 6부터 region_refs.py를 쓴다)
     ├── region_refs.py          # 영역 참조(region_ref) 해석기: 번역·수동값·화자·메모를 R 번호 대신 TG 집합으로 연결 (순수 함수)
@@ -308,6 +309,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/SfxReferencePanel.jsx` | 효과음 다시 그리기 창의 효과음 대응표(목록 아래에 접어 둠, 참조용, 자동 적용 없음). 상시 노출하지 않는다. 원문(모델 제안의 읽기가 있으면 그것)과 맞는 읽기를 위로 올리고(`frontend/src/sfxReference.js`의 `matchScore`), 검색은 읽기·한국어·뜻으로 한다. 한국어 칩을 누르면 고른 번호의 한국어 칸에 채운다 |
 | `frontend/src/ProjectSettingsDialog.jsx`, `OcrModelSelect.jsx` | 편집기 상단 "AI 설정" 창. 글자인식·번역 모델과 이미지 AI 경로(`ImageRouteSettings`)를 한곳에서 보고 프로젝트에 저장한다. 모델 선택 상자는 번역·작업 드로어와 함께 쓴다 |
 | `frontend/src/ProjectRedrawDialog.jsx` | 홈 프로젝트 메뉴의 "전체 다시 그리기" 창. 폰트 세트·글자 크기를 골라 `/api/session/overlay-font-scale`(`redraw: true`)로 그려 둔 쪽을 모두 다시 그린다. 진행 상태는 `App.jsx`가 들고 있다 |
+| `frontend/src/FontCandidateDialog.jsx` | 글자 입히기의 "글꼴 후보" 창. 고른 박스의 대사를 여러 글꼴로 그려 보여 주고, 누르면 Etc 글꼴로 적용한다. |
 | `frontend/src/EraseRegionPicker.jsx`, `eraseRegionView.js` | AI 지우개 영역 모드 확인 창의 본문 그림. 선택 영역 둘레만 잘라 보여 주고(쪽 전체 보기 전환) 영역을 눌러 함께 지울 영역을 고른다. 자를 범위 계산은 `eraseRegionView.js`(`proof/src/test_erase_region_view.mjs`) |
 | `frontend/src/AiErasePanel.jsx` | 영역 분석 탭의 AI 글자 지우기. 텍스트 기반 영역의 "지우기" 줄 `AI` 칸(`App.jsx`)이 여는 확인 창(경로·시간·비용 안내, 취소 포커스, Esc 닫기)에서 시작한다. 쪽 전체는 상단 `⋯` 메뉴의 `AI로 쪽 전체 지우기`가 같은 확인 창을 쪽 모드로 연다(`App.jsx`의 `aiEraseTarget`). 오른쪽 패널에는 적용됨·오류 상태일 때만 카드가 뜬다. 보낸 작업은 `App.jsx`의 `useAiEraseJobs`가 지켜보고, 서버가 끝나는 즉시 적용한다. 영역 모드 결과는 같은 영역 패치만, 쪽 전체 결과는 이전 쪽 전체 패치만 교체한다. 적용된 패치 목록은 `onPatches`로 `App.jsx`에 알려 `AI` 칸의 선택 표시에 쓴다. 카드의 `×`는 카드를 `AI 지움 N건` 칩으로 접고 그 상태를 `localStorage`(`ai-erase-card-collapsed`)에 저장해 쪽을 옮겨도 유지한다(칩을 누르면 펼침). 오류일 때는 접어 두었어도 카드가 보인다. 영역 모드 확인 창에서 `글자 지우기`/`효과음 다시 그리기`를 고른다. 다시 그리기 본문은 `SfxRedrawEditor.jsx`이고, 위치는 모두 직접 지정한다(자동 찾기와 영역 자동 채움은 신뢰도 문제로 뺌, 사용자 결정 2026-12-28). `areas`(`[{rect, korean, original, layout}]`)로 보내 이미지 요청은 한 번만 하고, 결과는 효과음마다 `scope=area` 패치(`area_rects` 하나, `job_id` 공유) 하나씩 남아 따로 되돌리거나 다시 그릴 수 있다. 겹치는(0.5 이상) 이전 지정 패치만 교체한다. 진입점은 `AI 도구 ▾` 메뉴와 선택 정보의 `효과음 다시 그리기`이며 둘 다 빈 목록으로 연다. 이미지 경로(기본·OpenAI API·Vertex NB3·Codex)는 `localStorage`(`ai-erase-engine`)에 기억한다 |
 | `frontend/src/FloatingPanel.jsx` | 캔버스 위 드래그·접기 플로팅 패널(`guidance-inspector` 등). 창 오른쪽 끝 기준 위치를 기억하고 선택 영역과 겹치면 자동으로 비킨다 |

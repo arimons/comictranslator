@@ -319,7 +319,7 @@ const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null, quickStyle = null }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, onOpenFontCandidates, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null, quickStyle = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -2787,6 +2787,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                     </button>
                   );
                 })}
+                {onOpenFontCandidates ? (
+                  <button type="button" className="style-sample" title="이 박스의 대사를 다른 글꼴로 그려 비교합니다 (박스 전체에 적용)" onClick={() => { commitEditorText(); onOpenFontCandidates(); }}>
+                    <span aria-hidden="true">가…</span>
+                    <small>후보</small>
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>, toolbarContainer())}
