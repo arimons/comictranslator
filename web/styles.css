@@ -5921,7 +5921,8 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 /* 글꼴 후보: 박스의 대사를 여러 글꼴로 그린 그림을 나란히 보여 준다 */
 /* 글자 툴바보다 위에 뜨게 한다 */
 .font-candidates-backdrop { z-index: var(--z-modal); }
-.font-candidate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.font-candidate-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+@media (max-width: 900px) { .font-candidate-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .font-candidate { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line, #dbe2eb); border-radius: 8px; background: var(--panel); cursor: pointer; text-align: left; }
 .font-candidate:hover, .font-candidate.active { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
 .font-candidate img { display: block; width: 100%; height: 170px; object-fit: contain; background: var(--panel-soft); border-radius: 4px; }

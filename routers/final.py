@@ -39,7 +39,7 @@ class FontCandidateRequest(BaseModel):
     # 이미 보여 준 글꼴과 자주 고른 글꼴(파일 이름)
     exclude: list[str] = []
     favorites: list[str] = []
-    count: int = Field(default=12, ge=1, le=24)
+    count: int = Field(default=15, ge=1, le=24)
     shuffle: bool = False
 
 
