@@ -229,6 +229,15 @@ def test_migration_skips_a_project_the_app_is_working_on(monkeypatch, field, val
     assert "예전 코드" in convert.busy_reason("http://test", "s1")
 
 
+def test_include_recent_still_skips_a_busy_project(tmp_path, monkeypatch):
+    (tmp_path / "p1").mkdir()
+    (tmp_path / "p1/project.json").write_text("{}")
+    assert convert.select(tmp_path, [], "")[0] == []
+    assert convert.select(tmp_path, [], "", True)[0] == [tmp_path / "p1"]
+    monkeypatch.setattr(convert, "busy_reason", lambda *_a: "앱이 처리 중")
+    assert convert.select(tmp_path, [], "http://test", True)[0] == []
+
+
 def test_preview_removed_by_finish_is_rebuilt_for_a_page_without_text(tmp_path, monkeypatch):
     from scripts.series_batch import ensure_final
 

@@ -218,7 +218,7 @@ def sample_ratio(path: str) -> tuple[int, int]:
     return size, min(size, len(buffer.getvalue())) if ok else size
 
 
-def select(root: Path, only: list[str], server: str) -> tuple[list[Path], list[tuple[str, str]]]:
+def select(root: Path, only: list[str], server: str, include_recent: bool = False) -> tuple[list[Path], list[tuple[str, str]]]:
     chosen, skipped = [], []
     for project in sorted(root.iterdir()):
         if only and project.name not in only:
@@ -227,7 +227,7 @@ def select(root: Path, only: list[str], server: str) -> tuple[list[Path], list[t
             skipped.append((project.name, "심볼릭 링크"))
         elif not project.is_dir() or not any((project / name).is_file() for name in ("project.json", "session.json")):
             continue
-        elif (age := time.time() - last_change(project)) < RECENT_SEC:
+        elif not include_recent and (age := time.time() - last_change(project)) < RECENT_SEC:
             skipped.append((project.name, f"최근 24시간 안에 바뀜({age / 3600:.1f}시간 전)"))
         elif reason := busy_reason(server, project.name):
             skipped.append((project.name, reason))
@@ -279,12 +279,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apply", action="store_true", help="실제로 바꾼다")
     parser.add_argument("--project", nargs="*", default=[], help="이 프로젝트 ID만")
+    parser.add_argument("--include-recent", action="store_true", help="최근 24시간 안에 바뀐 프로젝트도 넣는다. 작업 중이 아닐 때만 쓴다")
     parser.add_argument("--root", type=Path, default=PROJECTS_DIR, help="프로젝트 폴더들이 있는 곳")
     parser.add_argument("--server", default="http://127.0.0.1:7873", help="처리 중인지 물어볼 앱 주소. 앱과 무관한 복사본이면 빈 문자열")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     args = parser.parse_args()
 
-    projects, skipped = select(args.root, args.project, args.server)
+    projects, skipped = select(args.root, args.project, args.server, args.include_recent)
     print(f"{'변환' if args.apply else 'dry-run(바꾸지 않음)'}: 대상 프로젝트 {len(projects)}개, 건너뜀 {len(skipped)}개")
     for name, reason in skipped:
         print(f"  건너뜀 {name}: {reason}")

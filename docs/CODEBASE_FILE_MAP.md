@@ -376,7 +376,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/cover_title_redraw.py` | 표지 작품명 영역만 크롭해 이미지 모델로 한국어화 후 원본에 합성 |
 | `scripts/prepare_workspace.py` | 데이터 홈(`~/ComicTranslator`) 기본 폴더와 안내 생성 |
 | `scripts/migrate_workspace.py` | 로컬 작업 데이터를 APFS clone 백업과 함께 데이터 홈으로 이전·롤백 |
-| `scripts/migrate_images_to_webp.py` | 예전 프로젝트의 AI 결과 조각·jobs 이미지·미리보기를 무손실 WebP로 변환. 픽셀 비교 뒤에만 PNG를 지우고, 최근 24시간 안에 바뀌었거나 앱이 처리 중인 프로젝트는 건너뛴다. 기본은 dry-run |
+| `scripts/migrate_images_to_webp.py` | 예전 프로젝트의 AI 결과 조각·jobs 이미지·미리보기를 무손실 WebP로 변환. 픽셀 비교 뒤에만 PNG를 지우고, 최근 24시간 안에 바뀌었거나 앱이 처리 중인 프로젝트는 건너뛴다(`--include-recent`는 24시간 조건만 끈다). 기본은 dry-run |
 | `scripts/migrate_input_sources.py` | 일반 페이지를 해시 일치 원본 폴더에 재연결하고 분할 조각을 프로젝트 소유로 보존 |
 | `scripts/probe_lama_shape_memory.py`, `scripts/probe_step3_memory.py` | LaMa(MPS) 입력 크기 변화·Step 3 반복 호출 메모리 footprint 진단 ([조사 메모](BATCH_MEMORY_GROWTH_NOTES.md)) |
 
