@@ -40,6 +40,30 @@ if (typeof window !== "undefined" && window.addEventListener) {
   ["touchstart", "touchmove", "touchend", "touchcancel"].forEach((type) => window.addEventListener(type, guardPalms, { capture: true, passive: false }));
 }
 
+// 터치로 시작한 끌기가 떼는 신호(touchend)를 못 받았을 때 끝내 준다. 그대로 두면 끌기가 계속 켜져 있다가
+// 다음에 누른 버튼(적용 등)의 자리를 끝점으로 받아 선·박스가 화면 구석까지 늘어난다.
+// active(): 터치로 시작해 진행 중인 끌기(없으면 null), finish(): 마지막으로 그린 자리에서 끝내기
+export function watchLostTouchEnd(host, { active, finish }) {
+  let pointer = null;
+  const inHost = (event) => host.contains(event.target);
+  const onDown = (event) => {
+    if (event.pointerType === "mouse" || !inHost(event)) return;
+    if (pointer?.type === "pen" && event.pointerType === "touch") return; // 손바닥
+    pointer = { id: event.pointerId, type: event.pointerType };
+  };
+  const onUp = (event) => {
+    if (!pointer || event.pointerId !== pointer.id) return;
+    pointer = null;
+    // touchend는 pointerup 바로 뒤에 온다. 잠시 기다려도 같은 끌기가 남아 있으면 신호가 빠진 것이다.
+    const drag = active();
+    if (drag) setTimeout(() => { if (active() === drag) finish(); }, 80);
+  };
+  const onOutside = (event) => { if (!inHost(event) && active()) finish(); };
+  const listeners = [["pointerdown", onDown], ["pointerup", onUp], ["pointercancel", onUp], ["touchstart", onOutside], ["mousedown", onOutside]];
+  listeners.forEach(([type, handler]) => window.addEventListener(type, handler, { capture: true, passive: true }));
+  return () => listeners.forEach(([type, handler]) => window.removeEventListener(type, handler, { capture: true }));
+}
+
 // 캔버스에 쓸 손가락만 남긴다. 보조 키처럼 캔버스 밖 버튼을 누르고 있는 손가락은 빼고,
 // Apple Pencil과 함께 닿은 손바닥도 뺀다.
 // 캔버스를 다시 그리면 처음 닿은 요소가 DOM에서 빠지므로, 빠진 요소는 캔버스에서 시작한 손가락으로 본다.

@@ -40,7 +40,7 @@ import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
 import { placeQuickBar, rotatedBounds } from "./quickBarPlace.js";
-import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn } from "./touch.js";
+import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
@@ -1914,7 +1914,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       dragRef.current = null;
       clearPreviewRect();
     };
+    let touchAt = null; // 터치로 끄는 중이면 마지막으로 반영한 터치 이벤트(떼는 신호가 빠졌을 때 이 자리에서 끝낸다)
     const onDown = (event) => {
+      touchAt = event?.evt?.type === "touchstart" ? event : null;
       // 경계선을 숨긴 동안에는 보이지 않는 박스가 눌려 움직이지 않게 한다.
       if (isFloatingEditorEvent(event) || peekRef.current) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
@@ -2057,10 +2059,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       return rect;
     };
     const onMove = (event) => {
+      if (event?.evt?.type === "touchmove") touchAt = event;
       // 끌고 있는 동안에는 입력창이나 툴바 위를 지나가도 계속 따라간다.
       if (isFloatingEditorEvent(event) && !dragRef.current?.active) return;
       if (Date.now() < suppressStagePointerUntilRef.current) return;
       if (dragRef.current && (event?.evt || event)?.buttons === 0) {
+        // 터치로 그리다 떼는 신호가 빠졌으면 마지막으로 그린 자리에서 끝낸다.
+        if (touchAt) { onUp(touchAt); return; }
         // 창 밖에서 버튼을 놓아 mouseup을 받지 못했다. 버튼 없이 따라다니지 않게 끝낸다.
         dragRef.current = null;
         clearPreviewRect();
@@ -2169,7 +2174,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     };
     const onWindowUp = (event) => {
       if (!dragRef.current?.active) return;
-      onUp(event);
+      onUp(touchAt || event);
     };
     // 첫 클릭이 화면을 확대하고 캔버스를 새로 만들어, 캔버스의 dblclick은 첫 더블클릭에 오지 않는다. 같은 자리를 잇달아 누른 것을 직접 센다.
     let lastTap = null;
@@ -2199,7 +2204,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     observer?.observe(host);
     window.addEventListener("mousemove", onWindowMove, true);
     window.addEventListener("mouseup", onWindowUp, true);
+    const stopLostTouchWatch = watchLostTouchEnd(host, { active: () => (touchAt && dragRef.current?.active ? dragRef.current : null), finish: () => onUp(touchAt) });
     return () => {
+      stopLostTouchWatch();
       vp.detach();
       observer?.disconnect();
       host.removeEventListener("pointerdown", onTapDown);

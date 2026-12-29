@@ -3,7 +3,7 @@ import Konva from "konva";
 import { createPortal } from "react-dom";
 import { rectOf, tgId, imageGroups, defaultGuidance, regionId, imageRegions, regionDisplayRect, overlayRegionColor } from "./lib.js";
 import { createViewport } from "./viewportControls.js";
-import { TOUCH_UI, altOn, pinStageToCanvasTouches, shiftOn } from "./touch.js";
+import { TOUCH_UI, altOn, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { placeCanvasLabels, promotedTgIds } from "./canvasLabels.js";
 import { instanceRefIsWeak, pruneDeletedManualGuides, pruneDeletedSeedAndSplitGuides, pruneSupersededResizeGuides, recordTargetsRegion, regionIsExcluded, tgIsExcluded } from "./regionExclusion.js";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionTypeLabel, regionBindingKey, usesEdgeBarrier } from "./regionTypes.js";
@@ -1597,12 +1597,13 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       setDragPreview({ tool: currentTool, start: point, end: point });
     });
     const onDrawMove = (evt) => {
-      // 손가락·펜으로 시작한 그리기가 끝 신호를 못 받았는데 띄운 펜(hover)이 마우스 움직임으로 들어오면 따라가지 않고 버린다.
-      if (evt?.evt?.type === "mousemove" && dragRef.current && touchInputRef.current) { cancelTouchDrag(); return; }
+      // 손가락·펜으로 시작한 그리기가 떼는 신호를 못 받았는데 띄운 펜(hover)이 마우스 움직임으로 들어오면, 따라가지 않고 마지막 자리에서 끝낸다.
+      if (evt?.evt?.type === "mousemove" && dragRef.current && touchInputRef.current) { onDrawEnd(); return; }
       if (toolRef.current === "mask" && imageObjRef.current && stage.getPointerPosition()) {
         const point = pointerToImage(stage);
         const drag = dragRef.current;
         if (drag?.mode !== "mask") { setDragPreview({ tool: "mask-cursor", end: point }); return; }
+        drag.last = point; drag.lastStage = stage.getPointerPosition();
         const last = drag.points[drag.points.length - 1];
         // 획이 너무 촘촘해지지 않게 붓 굵기의 1/4 이상 움직였을 때만 점을 더한다
         if (drag.polygonOnly) { setDragPreview({ tool: "mask-cursor", end: point }); return; }
@@ -1613,26 +1614,28 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       if (!dragRef.current) return;
       const currentTool = toolRef.current;
       if (imageRef.current?.processing_excluded || !["tg-split", "wall", "region-split", "ubox"].includes(currentTool)) return;
-      setDragPreview({ tool: currentTool, start: dragRef.current.start, end: drawPoint() });
+      dragRef.current.last = drawPoint();
+      setDragPreview({ tool: currentTool, start: dragRef.current.start, end: dragRef.current.last });
     };
     const onDrawEnd = () => {
       if (!dragRef.current) return;
       if (dragRef.current.mode === "mask") {
         const drag = dragRef.current;
-        const end = pointerToImage(stage);
+        const end = touchInputRef.current ? drag.last || drag.start : pointerToImage(stage);
         dragRef.current = null;
         setDragPreview(touchInputRef.current ? null : { tool: "mask-cursor", end });
         skipClickRef.current = true; setTimeout(() => { skipClickRef.current = false; }, 0);
         // 클릭은 붓 굵기의 점, Shift+클릭은 다각형 꼭짓점(찍는 중에는 클릭마다 꼭짓점), 드래그는 붓 획, Shift+드래그는 사각형.
         // 칠한 뒤에도 도구를 유지한다(변경사항 적용 때 선택 도구로 돌아간다).
-        const now = stage.getPointerPosition();
+        const now = touchInputRef.current ? drag.lastStage || drag.startStage : stage.getPointerPosition();
         const moved = now && drag.startStage ? Math.hypot(now.x - drag.startStage.x, now.y - drag.startStage.y) : 0;
         if (drag.polygonOnly || (drag.rect && moved < MASK_CLICK_PX)) addMaskPolygonPoint(drag.start);
         else if (moved < MASK_CLICK_PX) addCustomMaskShape({ ...drag, rect: false, points: [[drag.start.x, drag.start.y]] }, end);
         else addCustomMaskShape(drag, end);
         return;
       }
-      const end = drawPoint();
+      // 터치는 마지막으로 화면에 보인 자리가 끝점이다. 떼는 신호의 좌표는 쓰지 않는다(신호가 빠지면 다른 버튼을 누른 자리가 들어온다).
+      const end = touchInputRef.current ? dragRef.current.last || dragRef.current.start : drawPoint();
       const { start, tg } = dragRef.current;
       dragRef.current = null;
       setDragPreview(null);
@@ -1647,12 +1650,12 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     stage.on("mousemove touchmove", onDrawMove);
     stage.on("mouseup touchend", onDrawEnd);
     const onWindowMove = (event) => {
-      if (!dragRef.current || host.contains(event.target)) return;
+      if (!dragRef.current || touchInputRef.current || host.contains(event.target)) return;
       stage.setPointersPositions(event);
       onDrawMove();
     };
     const onWindowUp = (event) => {
-      if (!dragRef.current || host.contains(event.target)) return;
+      if (!dragRef.current || touchInputRef.current || host.contains(event.target)) return;
       stage.setPointersPositions(event);
       onDrawEnd();
     };
@@ -1667,6 +1670,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     };
     window.addEventListener("mousemove", onWindowMove);
     window.addEventListener("mouseup", onWindowUp);
+    const stopLostTouchWatch = watchLostTouchEnd(host, { active: () => (touchInputRef.current ? dragRef.current : null), finish: () => onDrawEnd() });
     stage.on("click tap", (evt) => {
       if (evt.evt?.button === 2) {
         evt.evt.preventDefault();
@@ -1708,6 +1712,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       host.removeEventListener("mouseenter", onEnter);
       host.removeEventListener("mouseleave", onLeave);
       host.removeEventListener("contextmenu", preventContextMenu);
+      stopLostTouchWatch();
       window.removeEventListener("mousemove", onWindowMove);
       window.removeEventListener("mouseup", onWindowUp);
       observer.disconnect();

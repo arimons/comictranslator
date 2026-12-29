@@ -4224,6 +4224,9 @@ button:disabled .paid-tag { opacity: .55; }
 
 /* 캔버스 위 터치는 브라우저 확대·스크롤 대신 viewportControls의 핀치·이동으로 받는다 */
 #stageHost, #overlayStageHost { touch-action: none; }
+/* 캔버스는 긋는 동안에도 다시 만들어진다. 손가락·펜이 누른 요소가 도중에 사라지면 Safari에서 떼는 신호가 끊길 수 있어,
+   사라지지 않는 바깥 상자가 누름을 받게 한다(Konva는 바깥 상자에서 이벤트를 듣고 좌표로 도형을 찾는다). */
+:is(#stageHost, #overlayStageHost) .konvajs-content canvas { pointer-events: none; }
 
 /* ── 휴대폰 세로 화면(아이폰 Pro Max 440px 기준) ──
    눈으로 훑어보는 용도다. 위에서부터 상단바(브랜드·작업 칩 / 탭 / 쪽 이동) → 캔버스 → 도구 순으로 쌓는다.

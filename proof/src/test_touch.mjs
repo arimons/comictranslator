@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  altOn, canvasTouches, detectTouchUi, isPalmEvent, modifiersFor, pinStageToCanvasTouches, releaseHeldModifiers, setHeldModifier, shiftOn, trackPalms,
+  altOn, canvasTouches, detectTouchUi, isPalmEvent, modifiersFor, pinStageToCanvasTouches, releaseHeldModifiers, setHeldModifier, shiftOn, trackPalms, watchLostTouchEnd,
 } from "../../frontend/src/touch.js";
 
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15";
@@ -79,4 +79,43 @@ test("하는 일이 있는 도구에서만 보조 키가 나온다", () => {
   assert.deepEqual(modifiersFor("guidance", "wall"), []);
   assert.deepEqual(modifiersFor("overlay", "select").map(([name]) => name), ["shift"]);
   assert.deepEqual(modifiersFor("export", "select"), []);
+});
+
+test("떼는 신호가 빠진 터치 끌기는 마지막 자리에서 끝내고, 제때 끝난 끌기는 건드리지 않는다", async () => {
+  const handlers = {};
+  const before = globalThis.window;
+  globalThis.window = {
+    addEventListener: (type, handler) => { handlers[type] = handler; },
+    removeEventListener: (type) => { delete handlers[type]; },
+  };
+  try {
+    let drag = null;
+    let finished = 0;
+    const stop = watchLostTouchEnd(host, { active: () => drag, finish: () => { finished += 1; drag = null; } });
+    const press = (target, pointerId = 1, pointerType = "pen") => handlers.pointerdown({ target, pointerId, pointerType });
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
+    // 정상: pointerup 바로 뒤에 touchend가 와서 끌기가 끝났다
+    press(inside); drag = {};
+    handlers.pointerup({ target: inside, pointerId: 1 }); drag = null;
+    await wait();
+    assert.equal(finished, 0);
+    // touchend가 오지 않았다
+    press(inside); drag = {};
+    handlers.pointerup({ target: inside, pointerId: 9 }); // 다른 손가락
+    await wait();
+    assert.equal(finished, 0);
+    handlers.pointerup({ target: inside, pointerId: 1 });
+    await wait();
+    assert.equal(finished, 1);
+    // pointerup도 오지 않았으면 캔버스 밖 버튼을 누르는 순간 끝낸다
+    press(inside); drag = {};
+    handlers.touchstart({ target: inside });
+    assert.equal(finished, 1);
+    handlers.touchstart({ target: button });
+    assert.equal(finished, 2);
+    stop();
+    assert.deepEqual(Object.keys(handlers), []);
+  } finally {
+    globalThis.window = before;
+  }
 });
