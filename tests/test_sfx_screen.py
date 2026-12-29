@@ -55,3 +55,23 @@ def test_lexicon_comes_before_presets_without_duplicates():
     presets = {"ド": [("쿵", "낙하"), ("쾅", "폭발")]}
     sfx_suggest.merge_lexicon(presets, [{"reading": "ドッ", "korean": "쿵", "scene": "부딪침", "seen": ["a"]}, {"reading": "ドッ", "korean": "쿠웅", "scene": "쏠림", "seen": ["a", "b"]}])
     assert presets["ド"] == [("쿠웅", "쏠림"), ("쿵", "부딪침"), ("쾅", "폭발")]
+
+
+def test_tiles_cover_page_and_map_back_without_duplicates():
+    from scripts.sfx_screen import tile_items, tile_rects
+
+    tiles = tile_rects(1000, 1500)
+    covered = np.zeros((1500, 1000), bool)
+    for x, y, w, h in tiles:
+        covered[y:y + h, x:x + w] = True
+    assert covered.all() and len(tiles) == 6
+    x, _y, w, h = tiles[1]
+    # 쪽 좌표 (480, 100, 50, 30)의 같은 글이 왼쪽·오른쪽 조각에서 모두 나온 경우
+    def box(tile):
+        tx, ty, tw, th = tile
+        return [(100 - ty) * 1000 / th, (480 - tx) * 1000 / tw, (130 - ty) * 1000 / th, (530 - tx) * 1000 / tw]
+    found = tile_items({"items": [{"image": 1, "reading": "父", "korean": "아빠", "box_2d": box(tiles[0])},
+                                  {"image": 2, "reading": "父", "korean": "아빠", "box_2d": box(tiles[1])},
+                                  {"image": 9, "reading": "x", "box_2d": [0, 0, 9, 9]}]}, tiles)
+    assert len(found) == 1
+    assert all(abs(a - b) <= 1 for a, b in zip(found[0]["rect"], [480, 100, 50, 30]))

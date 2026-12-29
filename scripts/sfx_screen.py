@@ -4,6 +4,9 @@
 단계(--stage, 기본 all):
   screen  쪽마다 비전 모델이 1차로 찾고, 찾은 상자를 그린 그림으로 빠진 조각·틀린 항목을 다시 확인한다.
           work/json/<id>_sfx.json에 저장한다. 파일이 있으면 건너뛰므로 중단 뒤 이어서 실행할 수 있다.
+          마지막으로 쪽을 겹치는 6조각으로 확대하고 대비를 올려, 옅은 글·칠판 글씨·구석의 작은 글을 한 번 더 찾는다.
+  left    지금 완성본에 남은 일본어만 6조각으로 다시 찾아 work/json/<id>_sfx_left.json에 따로 저장한다(그린 뒤 점검용).
+          확인을 마친 _sfx.json은 바꾸지 않는다. 직접 실행할 때만 돈다.
   sheet   work/sfx_screen/index.html에 쪽 그림과 목록을 모은다(모델 호출 없음).
   learn   확인을 마친 목록(json의 reviewed_by가 채워진 쪽)의 효과음을 작품 공통 어휘집 pipeline/sfx_lexicon.json에 더한다.
           직접 실행할 때만 돈다(all에는 들어가지 않는다).
@@ -43,7 +46,8 @@ FORMAT = """Return JSON only:
 box_2d is normalized to 0-1000 on image 1 and must enclose every stroke, dot and tail of the piece."""
 RULES = """Rules
 - kind "sfx": hand-drawn onomatopoeia or mimetic lettering. kind "text": other Japanese that was missed (dialogue, narration, handwritten asides).
-- Ignore small print such as copyright, credits, page numbers, leftover furigana or erasing residue, and Korean text that is already there.
+- Do list faint or small lettering that belongs to the scene: white letters on gray, chalk on a blackboard, signs, notes, tiny asides in corners.
+- Ignore copyright lines, credits, page numbers, watermarks, leftover furigana, erasing residue, and Korean text that is already there.
 - A sound effect is often broken into pieces far apart, e.g. 「ギィ」 at the top left and 「ン」 at the lower right. List every separated piece
   as its own item with the same group number. A large ン is just a short slab plus one long diagonal stroke and easily passes for artwork: look for it
   whenever a sound effect seems unfinished.
@@ -64,6 +68,60 @@ Current list: {items}
 Check it strictly and return the full corrected list: add pieces that were missed (especially a detached ン, ッ or long mark), remove boxes that
 hold no Japanese lettering, fix boxes that cut off strokes, and fix wrong readings or unnatural Korean.
 """ + RULES + "\n" + FORMAT
+
+TILES = """Images 1 to 6 are overlapping enlarged parts of ONE manga page (left and right of the top, middle and bottom), with contrast raised so
+that faint lettering shows. Image 7 is the untouched Japanese original of the whole page. The dialogue has already been replaced with Korean.
+List every piece of Japanese lettering still visible on images 1 to 6. Look especially for what is easily overlooked: white letters on gray,
+gray or chalk writing on a blackboard, small handwriting in corners or beside a character, writing on signs, screens and paper, chapter titles.
+Text that is one phrase is one item, even if it runs over several lines. Do not report drawing strokes, hatching or motion lines as letters:
+report a piece only if you can read it, and check it against image 7.
+""" + RULES + """
+Return JSON only:
+{"items": [{"image": 1, "kind": "sfx|text", "reading": "<Japanese exactly as written>", "korean": "<natural Korean>", "place": "<where, in Korean, short>",
+ "scene": "<in Korean, max 15 characters>", "big": false, "box_2d": [ymin, xmin, ymax, xmax]}]}
+box_2d is normalized to 0-1000 on the image named in "image"."""
+
+
+def tile_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """쪽 전체를 덮는 겹치는 조각 6개(세로 3 × 가로 2)."""
+    w, h = round(width * 0.55), round(height * 0.4)
+    return [(x, y, w, h) for y in (0, (height - h) // 2, height - h) for x in (0, width - w)]
+
+
+def raise_contrast(image: np.ndarray) -> np.ndarray:
+    """회색 바탕의 흰 글씨처럼 옅은 글이 드러나게 구역별로 대비를 올린다."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    return cv2.cvtColor(cv2.createCLAHE(2.5, (6, 6)).apply(gray), cv2.COLOR_GRAY2BGR)
+
+
+def overlap_share(a: list[int], b: list[int]) -> float:
+    """겹친 넓이를 작은 쪽 넓이로 나눈 값."""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return max(0, w) * max(0, h) / max(1, min(a[2] * a[3], b[2] * b[3]))
+
+
+def tile_items(data: object, tiles: list[tuple[int, int, int, int]]) -> list[dict]:
+    """조각 좌표를 쪽 좌표로 옮기고, 겹치는 조각에서 두 번 나온 글은 넓은 상자 하나만 남긴다."""
+    raw = data.get("items") if isinstance(data, dict) else data
+    found = []
+    for item in raw if isinstance(raw, list) else []:
+        try:
+            number = int(item["image"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 1 <= number <= len(tiles):
+            continue
+        x, y, w, h = tiles[number - 1]
+        for cleaned in clean_items([item], w, h):
+            rect = cleaned["rect"]
+            found.append({**cleaned, "rect": [rect[0] + x, rect[1] + y, *rect[2:]]})
+    found.sort(key=lambda item: -item["rect"][2] * item["rect"][3])
+    kept: list[dict] = []
+    for item in found:
+        if all(overlap_share(item["rect"], other["rect"]) < 0.4 for other in kept):
+            kept.append(item)
+    return kept
 
 
 def known_renderings(reading: str) -> list[dict]:
@@ -152,6 +210,34 @@ def draw_boxes(page: np.ndarray, items: list[dict]) -> np.ndarray:
     return out
 
 
+def ask_model(paths: list[str], prompt: str, model: str, retries: list[str]) -> object:
+    for turn, wait in enumerate(RETRY_WAITS):
+        time.sleep(wait)
+        try:
+            return _run_model_json(paths, prompt, 0.0, model)[0]
+        except Exception as exc:  # noqa: BLE001 - 사유를 남기고 정해 둔 횟수만 다시 보낸다
+            retries.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+            if turn == len(RETRY_WAITS) - 1:
+                raise
+    return None
+
+
+def find_left(page: np.ndarray, original: np.ndarray, model: str, retries: list[str]) -> list[dict]:
+    """쪽을 6조각으로 확대해 아직 남은 일본어를 찾는다."""
+    height, width = page.shape[:2]
+    tiles = tile_rects(width, height)
+    zoom = max(1.0, min(2.0, 1300 / tiles[0][2]))
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = []
+        for number, (x, y, w, h) in enumerate(tiles, 1):
+            paths.append(str(Path(tmp) / f"{number}.jpg"))
+            crop = raise_contrast(page[y:y + h, x:x + w])
+            cv2.imwrite(paths[-1], cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC), [cv2.IMWRITE_JPEG_QUALITY, 90])
+        paths.append(str(Path(tmp) / "original.jpg"))
+        cv2.imwrite(paths[-1], original, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        return tile_items(ask_model(paths, TILES, model, retries), tiles)
+
+
 def screen_page(final_path: Path, original_path: Path, model: str, retries: list[str]) -> dict:
     page, original = cv2.imread(str(final_path)), cv2.imread(str(original_path))
     if page is None or original is None:
@@ -165,16 +251,7 @@ def screen_page(final_path: Path, original_path: Path, model: str, retries: list
             return path
 
         def ask(paths: list[str], prompt: str) -> list[dict]:
-            for turn, wait in enumerate(RETRY_WAITS):
-                time.sleep(wait)
-                try:
-                    data, _elapsed = _run_model_json(paths, prompt, 0.0, model)
-                    return clean_items(data, width, height)
-                except Exception as exc:  # noqa: BLE001 - 사유를 남기고 정해 둔 횟수만 다시 보낸다
-                    retries.append(f"{type(exc).__name__}: {str(exc)[:120]}")
-                    if turn == len(RETRY_WAITS) - 1:
-                        raise
-            return []
+            return clean_items(ask_model(paths, prompt, model, retries), width, height)
 
         overlap = height // 12
         zoom = max(1.0, min(2.0, 1600 / width))
@@ -183,6 +260,11 @@ def screen_page(final_path: Path, original_path: Path, model: str, retries: list
         first = ask([whole, save("original", original), *halves], FIND)
         listed = [{"n": n, **{k: item[k] for k in ("group", "kind", "reading", "full", "korean", "place")}, "presets": [f"{p['text']}({p['note']})" for p in known_renderings(item["full"])] if item["kind"] == "sfx" else []} for n, item in enumerate(first, 1)]
         items = ask([whole, save("boxes", draw_boxes(page, first)), *halves], CHECK.replace("{items}", json.dumps(listed, ensure_ascii=False)))
+    top_group = max((int(item["group"]) for item in items if str(item["group"]).isdigit()), default=0)
+    for item in find_left(page, original, model, retries):
+        if all(overlap_share(item["rect"], other["rect"]) < 0.3 for other in items):
+            top_group += 1
+            items.append({**item, "group": top_group, "found_by": "tiles"})
     for item in items:
         if item["kind"] == "sfx":
             item["presets"] = [preset["text"] for preset in known_renderings(item["full"])]
@@ -230,7 +312,7 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path, help="프로젝트 폴더")
-    parser.add_argument("--stage", choices=("all", "screen", "sheet", "learn"), default="all")
+    parser.add_argument("--stage", choices=("all", "screen", "left", "sheet", "learn"), default="all")
     parser.add_argument("--ids", nargs="*", help="쪽 ID. 비우면 모든 쪽")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--workers", type=int, default=6)
@@ -252,6 +334,10 @@ def main() -> None:
         started = time.time()
 
         def run(image_id: str) -> str:
+            if args.stage == "left":
+                items = find_left(cv2.imread(str(page_path(project, image_id))), cv2.imread(str(original_path(project, image_id))), args.model, retries)
+                (project / f"work/json/{image_id}_sfx_left.json").write_text(json.dumps({"model": args.model, "items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
+                return " / ".join(f"{i['reading']}→{i['korean']}" for i in items) or "없음"
             target = project / f"work/json/{image_id}_sfx.json"
             if target.exists() and not args.force:
                 return "이미 있음"
@@ -270,7 +356,7 @@ def main() -> None:
                     print(jobs[job], "실패", type(exc).__name__, str(exc)[:200], flush=True)
         limited = sum("429" in line or "RESOURCE_EXHAUSTED" in line for line in retries)
         print(f"{len(ids)}쪽, {time.time() - started:.0f}초, 다시 보낸 요청 {len(retries)}번(429는 {limited}번), 실패 {failed}쪽")
-    if args.stage != "screen":
+    if args.stage not in ("screen", "left"):
         print("확인 화면:", write_sheet(project, ids))
     if failed:
         raise SystemExit(1)
