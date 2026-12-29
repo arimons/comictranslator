@@ -685,6 +685,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return override.safe_text_rect || region?.safe_text_rect || region?.bubble_rect || region?.unboxed_rect || region?.source_rect || null;
   }
 
+  const labelSpotsRef = useRef([]); // 화면에 그린 번호표 자리(스테이지 좌표, 뒤쪽이 위)
   function findRegionAt(point) {
     const selectedKey = selectedRegionRef.current ? String(selectedRegionRef.current) : null;
     if (selectedKey) {
@@ -703,6 +704,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         return selectedRegion;
       }
     }
+    // 번호표(R 번호·글자 크기)는 박스 밖에 있고 다른 박스 위에 놓일 수도 있으므로, 위에 그린 것부터 박스보다 먼저 본다.
+    const { x: offsetX, y: offsetY, scale } = transformRef.current;
+    const stageX = point.x * scale + offsetX;
+    const stageY = point.y * scale + offsetY;
+    const spot = labelSpotsRef.current.findLast((item) => stageX >= item.x && stageX <= item.x + item.w && stageY >= item.y && stageY <= item.y + item.h);
+    const labeled = spot && overlayControlItems(imageRef.current, overlayRef.current).find((region) => overlayItemKey(region) === spot.key);
+    if (labeled) return labeled;
     return [...overlayControlItems(imageRef.current, overlayRef.current)].reverse().find((region) => {
       const rect = regionDisplayRect(region);
       if (!rect) return false;
@@ -1648,11 +1656,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           ? `${labelText} · 삭제됨`
           : (shownFontSize ? `${labelText} · ${pxToPt(shownFontSize, imageRef.current)}pt` : labelText);
         // 오버레이에는 R 번호와 현재 글자 크기만 간결히 둔다. 처리 기준 배지는 다른 박스 선택을 가려서 뺀다.
-        const label = new Konva.Label({ x: lx, y: Math.max(0, ly - 18), listening: false });
+        const label = new Konva.Label({ x: lx, y: Math.max(0, ly - 18) });
+        label.on("mouseenter", () => setStageCursor("pointer"));
+        label.on("mouseleave", () => setStageCursor("crosshair"));
         label.opacity(selected ? 0.96 : 0.78);
         label.add(new Konva.Tag({ fill: selected ? "#ef4444" : hidden ? HIDDEN_BOX_COLOR : regionColor, cornerRadius: 3 }));
         label.add(new Konva.Text({ text: tagText, fill: "white", padding: 3, fontSize: 11, fontStyle: "bold" }));
-        labels.push({ label, box: labelStageRect, rank: drawRank(region), selected });
+        labels.push({ key: rid, label, box: labelStageRect, rank: drawRank(region), selected });
       }
     });
 
@@ -1661,6 +1671,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     // 고른 박스는 다른 박스의 라벨보다도 위에 둔다.
     selectedNodes.forEach((node) => node.moveToTop());
     labels.filter((item) => item.selected).forEach((item) => layer.add(item.label));
+    labelSpotsRef.current = [...labels].sort((a, b) => Number(a.selected) - Number(b.selected))
+      .map(({ key, label }) => ({ key, x: label.x(), y: label.y(), w: label.width(), h: label.height() }));
     // 렌더된 글자는 상자·라벨보다 위에 보이게 한 겹 더 올린다. 제자리 편집 중에는 덮개가 글자를 가려야 하므로 올리지 않는다.
     const ink = editing?.editing ? null : textInkCanvas(img);
     if (ink) layer.add(new Konva.Image({ image: ink, ...toStageRect([0, 0, img.width, img.height]), listening: false }));
