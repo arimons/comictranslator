@@ -289,6 +289,7 @@ const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 // 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
 const SOURCE_PEEK_GAP = 10;
+const SOURCE_PEEK_MIN_WIDTH = 90;
 // 원문 조각 여백(원본 이미지 px): 영역 긴 변의 12%, 최소 16px. 영역 사각형이 글자에 딱 붙어 가장자리 글자가 잘려 보이지 않게 한다.
 const SOURCE_PEEK_PAD_RATIO = 0.12;
 const SOURCE_PEEK_PAD_MIN = 16;
@@ -1273,7 +1274,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return Math.max(0, toolbarHeight + TOOLBAR_GAP_ABOVE + TOOLBAR_VIEWPORT_MARGIN - hostTop);
   }
 
-  // 툴바 자리(화면 좌표): 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
+  // 툴바는 캔버스와 같은 .app 안에 절대 위치로 놓는다. 화면 고정(fixed)으로 두면 iPad Safari가 화면 키보드 때문에
+  // 페이지를 밀어 올릴 때 툴바만 남아 글을 가린다. 같은 상자 안에 있으면 어떻게 밀려도 박스와 함께 움직인다.
+  function toolbarContainer() {
+    return hostRef.current?.closest(".app") || document.body;
+  }
+
+  // 툴바 자리(컨테이너 기준): 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
   // 화면 키보드가 떠 있으면 실제로 보이는 범위(visualViewport) 안에서 고른다.
   function toolbarPlacement(box, handleBelow = false) {
     const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
@@ -1300,7 +1307,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     }
     // 휴대폰 폭에서는 왼쪽 도구 칸이 없으므로 화면 폭을 다 쓴다
     const across = window.innerWidth <= 600 ? { left: 6, width: window.innerWidth - 12 } : { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64) };
-    return { ...across, top: Math.round(top), typingHidden: Boolean(keyboard && covers) };
+    const container = toolbarContainer();
+    const origin = container.getBoundingClientRect();
+    return {
+      width: across.width,
+      left: Math.round(across.left - origin.left + container.scrollLeft),
+      top: Math.round(top - origin.top + container.scrollTop),
+      typingHidden: TOUCH_UI && covers,
+    };
   }
 
   // 박스를 눌렀을 때: 그 박스로 확대하고, 같은 자리·같은 글자 크기의 편집 박스를 겹쳐 띄운다.
@@ -1469,7 +1483,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (height && Math.abs(height - toolbarHeight) > 1) setToolbarHeight(height);
   });
 
-  // 툴바는 화면 좌표로 놓이므로, 화면 키보드·창 크기 변화로 캔버스가 밀리면 자리를 다시 잡는다.
+  // 화면 키보드·창 크기 변화로 보이는 범위가 달라지면 툴바를 위·아래 어디에 둘지 다시 고른다.
   const toolbarOpen = Boolean(floatingEditor);
   useEffect(() => {
     if (!toolbarOpen) return undefined;
@@ -1478,13 +1492,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; setViewTick((tick) => tick + 1); });
     };
     const visual = window.visualViewport;
-    window.addEventListener("scroll", replace);
+    window.addEventListener("scroll", replace, true);
     window.addEventListener("resize", replace);
     visual?.addEventListener("scroll", replace);
     visual?.addEventListener("resize", replace);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", replace);
+      window.removeEventListener("scroll", replace, true);
       window.removeEventListener("resize", replace);
       visual?.removeEventListener("scroll", replace);
       visual?.removeEventListener("resize", replace);
@@ -2430,9 +2444,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         let k = (transformRef.current.scale || 1) * pagePx;
         // 화면에 비해 너무 크면 줄인다(가로 40%, 세로 85%까지).
         k = Math.min(k, (wrapW * 0.4) / src[2], (wrapH * 0.85) / src[3]);
+        const rightLeft = host.offsetLeft + box.x + box.width + SOURCE_PEEK_GAP;
+        // 박스 양옆 중 넓은 쪽에도 안 들어가면 그 폭에 맞춰 줄여 글을 덮지 않게 한다(너무 좁으면 읽을 수 있는 폭까지만).
+        const sideRoom = Math.max(wrapW - 4 - rightLeft, host.offsetLeft + box.x - SOURCE_PEEK_GAP - 4);
+        k = Math.min(k, Math.max(SOURCE_PEEK_MIN_WIDTH, sideRoom) / src[2]);
         const w = src[2] * k;
         const h = src[3] * k;
-        const rightLeft = host.offsetLeft + box.x + box.width + SOURCE_PEEK_GAP;
         const left = rightLeft + w <= wrapW - 4 ? rightLeft : Math.max(4, host.offsetLeft + box.x - SOURCE_PEEK_GAP - w);
         const top = Math.min(Math.max(4, host.offsetTop + box.y), Math.max(4, wrapH - h - 4));
         return (
@@ -2571,7 +2588,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         return (
           <>
           {createPortal(<div
-            className={`inplace-toolbar-dock${peek ? " peeking" : ""}${placement?.typingHidden && editorCaret.focused ? " typing" : ""}`}
+            className={`inplace-toolbar-dock${peek ? " peeking" : ""}${placement?.typingHidden && editorCaret.focused && editorCaret.start === editorCaret.end ? " typing" : ""}`}
             style={placement ? { left: placement.left, width: placement.width, top: placement.top } : undefined}
             {...guard}
             onMouseDownCapture={(event) => {
@@ -2687,7 +2704,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 })}
               </div>
             </div>
-          </div>, document.body)}
+          </div>, toolbarContainer())}
           {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} {...guard} onMouseDownCapture={(event) => { guard.onMouseDownCapture(event); startRichPointer(event); }}>
             {selected && (geo.rich || !editorCaret.focused) ? selectionRects(floatingDraft, selected.start, selected.end, geo.caretAt).map((rect, index) => (
               <div key={index} className="inplace-selection" style={rect} />
