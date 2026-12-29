@@ -209,7 +209,7 @@ def test_sfx_suggest_returns_presets_when_the_model_fails(tmp_path, monkeypatch)
 
     monkeypatch.setattr(ocr, "_run_model_json", broken)
     body = client.post("/api/restore/ai-erase/sfx-suggest", json={"session_id": "s1", "image_id": "p1", "region_id": 1}).json()
-    assert body["candidates"] == [] and "quota" in body["error"] and body["presets"][0]["text"] == "쾅"
+    assert body["candidates"] == [] and "quota" in body["error"] and "쾅" in [c["text"] for c in body["presets"]]
 
 
 def test_redraw_defaults_to_vertex_and_falls_back_to_codex(tmp_path, monkeypatch):
@@ -234,7 +234,7 @@ def test_sfx_presets_api_lists_the_reference_table(tmp_path, monkeypatch):
     _session_with_image(tmp_path, monkeypatch)
     body = TestClient(app.create_app()).get("/api/sfx/presets").json()
     gin = next(e for e in body["entries"] if e["reading"] == "ギン")
-    assert gin["items"][0] == {"text": "챙", "note": "칼끼리 맞부딪힘"}
+    assert {"text": "챙", "note": "칼끼리 맞부딪힘"} in gin["items"]  # 어휘집이 자라면 앞자리는 바뀐다
 
 
 def _area_patches(record):
