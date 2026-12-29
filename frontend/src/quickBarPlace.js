@@ -33,17 +33,17 @@ export function placeQuickBar({ box, size, area, gaps, blocks = [], others = [] 
     ...ys.map((y) => [bx - gaps.side - w, y]),
     ...xs.map((x) => [x, by + bh + gaps.bottom]),
     ...xs.map((x) => [x, by - gaps.top - h]),
-    // 박스가 화면을 거의 채우면 아래 가운데
-    [(area[0] - w) / 2, area[1] - h - EDGE],
   ];
   let best = null;
   spots.forEach(([x, y], order) => {
     const rect = [clampX(x), clampY(y), w, h];
-    const cost = overlapArea(rect, box) * 20
+    const cost = overlapArea(rect, box) * 1000
       + blocks.reduce((sum, item) => sum + overlapArea(rect, item) * 8, 0)
       + others.reduce((sum, item) => sum + overlapArea(rect, item), 0)
       + order;
     if (!best || cost < best.cost) best = { left: Math.round(rect[0]), top: Math.round(rect[1]), cost };
   });
+  // 박스 곁 어디에 놓아도 박스를 가릴 때(박스가 화면을 거의 채울 때)만 화면 아래 가운데로 보낸다.
+  if (overlapArea([best.left, best.top, w, h], box) > 0) return { left: Math.round(clampX((area[0] - w) / 2)), top: Math.round(clampY(area[1])) };
   return { left: best.left, top: best.top };
 }

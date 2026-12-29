@@ -35,3 +35,24 @@ test("기울인 박스는 감싸는 사각형으로 넓어진다", () => {
   assert.deepEqual(rotatedBounds([0, 0, 100, 40], 90).map(Math.round), [30, -30, 40, 100]);
   assert.deepEqual(rotatedBounds([1, 2, 3, 4]), [1, 2, 3, 4]);
 });
+
+test("주변이 다른 대사로 둘러싸여도 화면 맨 아래로 떨어지지 않고 박스 곁에 붙는다", () => {
+  const box = [350, 300, 120, 100];
+  const others = [[480, 280, 400, 140], [10, 280, 330, 140], [250, 410, 400, 90], [250, 190, 400, 90]];
+  const spot = placeQuickBar({ ...base, box, others });
+  assert.equal(hit(spot, box), false);
+  assert.ok(Math.max(spot.top - 400, 300 - (spot.top + 52), spot.left - 470, 350 - (spot.left + 300)) <= 48, JSON.stringify(spot));
+});
+
+test("임의 배치에서도 곁에 자리가 있으면 늘 박스에 붙고 박스를 가리지 않는다", () => {
+  let seed = 7;
+  const rand = (lo, hi) => { seed = (seed * 16807) % 2147483647; return lo + (seed % 10000) / 10000 * (hi - lo); };
+  for (let i = 0; i < 3000; i += 1) {
+    const make = () => { const w = rand(40, 260); const h = rand(40, 260); return [rand(0, 900 - w), rand(0, 900 - h), w, h]; };
+    const box = make();
+    const spot = placeQuickBar({ ...base, box, others: Array.from({ length: 12 }, make), blocks: [[0, 0, 60, 230], [690, 840, 200, 50]] });
+    assert.equal(hit(spot, box), false);
+    const gap = Math.max(spot.top - (box[1] + box[3]), box[1] - (spot.top + 52), spot.left - (box[0] + box[2]), box[0] - (spot.left + 300));
+    assert.ok(gap <= 49, `${i}: ${gap} ${JSON.stringify({ box, spot })}`);
+  }
+});
