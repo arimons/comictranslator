@@ -294,6 +294,7 @@ const SOURCE_PEEK_PAD_RATIO = 0.12;
 const SOURCE_PEEK_PAD_MIN = 16;
 // 박스 위 회전 손잡이까지의 거리(화면 px)
 const ROTATION_HANDLE_OFFSET = 30;
+const ROTATION_HANDLE_RADIUS = TOUCH_UI ? 11 : 7;
 // 편집 툴바 배치: 박스 위 간격(회전 손잡이를 가리지 않는 값), 박스 아래 간격, 화면 가장자리 여백, 첫 측정 전 높이 추정값(px)
 const TOOLBAR_GAP_ABOVE = ROTATION_HANDLE_OFFSET + 14;
 const TOOLBAR_GAP_BELOW = 10;
@@ -624,10 +625,30 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return Number.isFinite(value) ? Math.max(-45, Math.min(45, value)) : 0;
   }
 
-  function rotationHandlePoint(rect, angleDeg = 0) {
-    const [x, y, w] = rect;
+  function rotationHandlePointOn(side, rect, angleDeg) {
+    const [x, y, w, h] = rect;
     const offset = ROTATION_HANDLE_OFFSET / Math.max(0.1, transformRef.current.scale || 1);
-    return rotatedPoint([x + w / 2, y - offset], rect, angleDeg);
+    const handleY = side === "bottom" ? y + h + offset : side === "inside" ? y + offset : y - offset;
+    return rotatedPoint([x + w / 2, handleY], rect, angleDeg);
+  }
+
+  // 회전 손잡이 자리: 박스 위가 기본이고, 캔버스 밖으로 잘리면 박스 아래, 아래도 잘리면 박스 안쪽 위에 둔다.
+  // 끄는 동안에는 손잡이가 반대편으로 튀지 않게 잡은 쪽을 지킨다.
+  function rotationHandleSide(rect, angleDeg = 0) {
+    const drag = dragRef.current;
+    if (drag?.mode === "rotate" && drag.active && drag.handleSide) return drag.handleSide;
+    const host = hostRef.current;
+    if (!host) return "top";
+    const margin = ROTATION_HANDLE_RADIUS + 2;
+    return ["top", "bottom", "inside"].find((side) => {
+      const [hx, hy] = rotationHandlePointOn(side, rect, angleDeg);
+      const spot = toStageRect([hx, hy, 0, 0]);
+      return spot.x >= margin && spot.y >= margin && spot.x <= host.clientWidth - margin && spot.y <= host.clientHeight - margin;
+    }) || "top";
+  }
+
+  function rotationHandlePoint(rect, angleDeg = 0) {
+    return rotationHandlePointOn(rotationHandleSide(rect, angleDeg), rect, angleDeg);
   }
 
   function rotationHandleAt(point, rect, angleDeg = 0) {
@@ -637,11 +658,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return Math.hypot(point.x - hx, point.y - hy) <= threshold;
   }
 
-  function rotationAngleForPoint(point, rect, snap = false) {
+  function rotationAngleForPoint(point, rect, snap = false, side = "top") {
     const [x, y, w, h] = rect;
     const cx = x + w / 2;
     const cy = y + h / 2;
-    let deg = Math.atan2(point.y - cy, point.x - cx) * 180 / Math.PI + 90;
+    let deg = Math.atan2(point.y - cy, point.x - cx) * 180 / Math.PI + (side === "bottom" ? -90 : 90);
+    // -180〜180으로 맞춰야 45도를 넘겨 끌 때 반대쪽 끝으로 튀지 않는다.
+    deg = ((deg + 540) % 360) - 180;
     if (snap) deg = Math.round(deg / ROTATION_SNAP_DEG) * ROTATION_SNAP_DEG;
     return Math.max(-45, Math.min(45, Math.round(deg)));
   }
@@ -1252,7 +1275,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   // 툴바 자리(화면 좌표): 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
   // 화면 키보드가 떠 있으면 실제로 보이는 범위(visualViewport) 안에서 고른다.
-  function toolbarPlacement(box) {
+  function toolbarPlacement(box, handleBelow = false) {
     const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
     if (!wrapBounds) return null;
     const visual = window.visualViewport;
@@ -1265,7 +1288,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const first = viewTop + TOOLBAR_VIEWPORT_MARGIN;
     const last = viewBottom - TOOLBAR_VIEWPORT_MARGIN - toolbarHeight;
     const above = boxTop - TOOLBAR_GAP_ABOVE - toolbarHeight;
-    const below = boxBottom + TOOLBAR_GAP_BELOW;
+    const below = boxBottom + (handleBelow ? TOOLBAR_GAP_ABOVE : TOOLBAR_GAP_BELOW);
     let top;
     let covers = false;
     if (above >= first) top = Math.min(above, Math.max(first, last));
@@ -1760,7 +1783,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             handleNode.on("mouseleave", () => setStageCursor("crosshair"));
             put(handleNode);
           });
-          const [topX, topY] = rotatedPoint([editableSafeRect[0] + editableSafeRect[2] / 2, editableSafeRect[1]], editableSafeRect, rotationDeg);
+          const handleBase = handlePoints(editableSafeRect)[rotationHandleSide(editableSafeRect, rotationDeg) === "bottom" ? "s" : "n"];
+          const [topX, topY] = rotatedPoint(handleBase, editableSafeRect, rotationDeg);
           const [rhx, rhy] = rotationHandlePoint(editableSafeRect, rotationDeg);
           const topStage = toStageRect([topX, topY, 0, 0]);
           const rotateStage = toStageRect([rhx, rhy, 0, 0]);
@@ -1774,7 +1798,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const rotateNode = new Konva.Circle({
             x: rotateStage.x,
             y: rotateStage.y,
-            radius: TOUCH_UI ? 11 : 7,
+            radius: ROTATION_HANDLE_RADIUS,
             fill: "white",
             stroke: "#ef4444",
             strokeWidth: 1.8,
@@ -1962,6 +1986,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         hitKey,
         startRect: safeRect,
         startRotation: rotationDeg,
+        handleSide: rotateHit ? rotationHandleSide(safeRect, rotationDeg) : null,
         lastAngle: rotationDeg,
         imageSize: img ? { width: img.width, height: img.height } : null,
       };
@@ -2017,7 +2042,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       if (rect && rect[2] >= 4 && rect[3] >= 4) {
         setPreviewRect(drag?.mode === "eraser" || drag?.mode === "marquee" || drag?.mode === "textbox" ? { tool: drag.mode, rect } : rect);
       } else if (drag?.mode === "rotate" && drag.startRect && selectedRegionRef.current) {
-        const angle = rotationAngleForPoint(point, drag.startRect, shiftOn(event?.evt || event));
+        const angle = rotationAngleForPoint(point, drag.startRect, shiftOn(event?.evt || event), drag.handleSide);
         // window/stage mousemove가 같은 이벤트로 두 번 들어오므로 같은 각도는 다시 커밋하지 않는다.
         if (angle === drag.lastAngle) return;
         drag.lastAngle = angle;
@@ -2073,7 +2098,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         toggleFocusEditorFromClick(String(drag.hitKey));
       } else if (drag?.mode === "rotate") {
         if (moved && drag.startRect && selectedRegionRef.current) {
-          const angle = rotationAngleForPoint(end, drag.startRect, shiftOn(event?.evt || event));
+          const angle = rotationAngleForPoint(end, drag.startRect, shiftOn(event?.evt || event), drag.handleSide);
           if (angle !== drag.lastAngle) {
             updateRegionOverride(selectedRegionRef.current, { rotation_deg: angle }, `rotate:${drag.id}`);
             setStatus(`${selectedBoxLabel()} 회전 ${angle}°`);
@@ -2542,7 +2567,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           onClick: stop,
           onDoubleClick: stop,
         };
-        const placement = toolbarPlacement(box);
+        const placement = toolbarPlacement(box, Boolean(liveRect) && rotationHandleSide(liveRect, rotationForRegion(floatingEditor.rid)) === "bottom");
         return (
           <>
           {createPortal(<div
