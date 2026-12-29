@@ -4938,6 +4938,7 @@ export default function App() {
                       onStep: adjustOverlayStyleFontSize,
                       onBase: applyProjectFontSize,
                       onFontStyle: (id) => updateOverlayStyle(overlayFontStylePatch(id)),
+                      emphasis: renderEmphasisButtons(),
                     } : null}
                   />
               </div>

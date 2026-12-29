@@ -5852,13 +5852,14 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 }
 
 /* 고른 박스 옆을 따라다니는 빠른 크기·글꼴 막대(터치 화면) */
-.quick-size-bar { position: absolute; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22); white-space: nowrap; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.quick-size-bar { position: absolute; z-index: 6; display: flex; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 12px); align-items: center; gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22); white-space: nowrap; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .quick-size-bar button, .quick-size-bar select { height: 44px; min-height: 44px; border-radius: 8px; font-size: 16px; font-weight: 700; }
 .quick-size-bar .step { width: 48px; padding: 0; font-size: 22px; }
 .quick-size-bar output { min-width: 50px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .quick-size-bar small { margin-left: 1px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .quick-size-bar .to-base { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; }
 .quick-size-bar .to-base small { margin: 0; }
+.quick-size-bar .overlay-emphasis-buttons button { width: 44px; padding: 0; justify-content: center; border-radius: 0; font-size: 18px; }
 .quick-size-bar select { width: 92px; padding: 0 4px 0 8px; }
 .overlay-canvas-wrap.peeking .quick-size-bar { display: none; }
 

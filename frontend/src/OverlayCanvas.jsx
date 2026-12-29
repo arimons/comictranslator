@@ -292,7 +292,7 @@ const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
 const SOURCE_PEEK_GAP = 10;
 const SOURCE_PEEK_MIN_WIDTH = 90;
 // 빠른 크기 막대의 첫 측정 전 크기 추정값(px)
-const QUICK_BAR_SIZE_GUESS = [310, 56];
+const QUICK_BAR_SIZE_GUESS = [430, 56];
 // 원문 조각 여백(원본 이미지 px): 영역 긴 변의 12%, 최소 16px. 영역 사각형이 글자에 딱 붙어 가장자리 글자가 잘려 보이지 않게 한다.
 const SOURCE_PEEK_PAD_RATIO = 0.12;
 const SOURCE_PEEK_PAD_MIN = 16;
@@ -2527,6 +2527,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               {quickStyle.fontStyle ? null : <option value="" disabled>혼합</option>}
               {FONT_STYLES.map(([id, _short, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
+            {quickStyle.emphasis}
           </div>
         );
       })() : null}
