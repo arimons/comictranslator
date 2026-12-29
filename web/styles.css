@@ -1341,11 +1341,20 @@ button.wide {
   cursor: cell;
 }
 
-.overlay-local-toolbar {
+/* 왼쪽 도구와 누르고 보기 버튼을 위에서부터 차례로 쌓는다 */
+.overlay-tool-column {
   position: absolute;
-  left: 8px;
+  left: 6px;
   top: 10px;
-  z-index: 5;
+  z-index: var(--z-canvas-hud);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  pointer-events: none;
+}
+.overlay-tool-column > * { pointer-events: auto; }
+
+.overlay-local-toolbar {
   width: 36px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1390,6 +1399,9 @@ button.wide {
   place-items: center;
   font-weight: 900;
 }
+
+/* 이름은 버튼이 큰 터치 배치(601px 이상)에서만 보인다 */
+.overlay-local-toolbar button em { display: none; }
 
 .overlay-local-toolbar button.active {
   border-color: var(--blue);
@@ -5741,7 +5753,7 @@ html.touch-ui .canvas-delete-pop { min-height: 46px; padding: 0 18px; border-rad
 .overlay-grid.secondary-collapsed > .overlay-final-card { display: none; }
 
 /* 누르는 동안 경계선 숨기기·원본 보기. 편집 중인 입력창은 포커스를 잃지 않게 투명하게만 한다. */
-.overlay-peek-hold { position: absolute; left: 6px; top: 88px; z-index: var(--z-canvas-hud); display: grid; gap: 4px; width: 40px; }
+.overlay-peek-hold { display: grid; gap: 4px; width: 40px; }
 .overlay-peek-hold button { min-height: 32px; padding: 3px 2px; border-radius: 8px; background: var(--panel-float); border-color: var(--line); color: var(--text); font-size: 11px; line-height: 1.2; font-weight: 600; word-break: keep-all; box-shadow: var(--shadow); user-select: none; -webkit-user-select: none; touch-action: none; }
 .overlay-peek-hold button.holding { background: #f59e0b; border-color: #d97706; color: #111827; }
 .overlay-canvas-wrap.peeking .inplace-editor,
@@ -5809,9 +5821,12 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
   html.touch-ui .floating-toolbox button svg { width: 24px; height: 24px; }
   html.touch-ui .floating-toolbox button em { font-family: inherit; font-size: 10px; line-height: 13px; letter-spacing: -0.03em; white-space: nowrap; }
   html.touch-ui .overlay-canvas-wrap { padding-left: 60px; }
-  html.touch-ui .overlay-local-toolbar { width: 56px; left: 2px; }
-  html.touch-ui .overlay-local-toolbar button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; font-size: 18px; }
-  html.touch-ui .overlay-peek-hold { top: 124px; left: 2px; width: 56px; }
+  html.touch-ui .overlay-tool-column { left: 2px; }
+  html.touch-ui .overlay-local-toolbar { width: 56px; }
+  html.touch-ui .overlay-local-toolbar button { width: 44px; min-width: 44px; height: auto; min-height: 48px; padding: 3px 0 4px; display: grid; justify-items: center; align-content: center; gap: 1px; }
+  html.touch-ui .overlay-local-toolbar button svg { width: 24px; height: 24px; }
+  html.touch-ui .overlay-local-toolbar button em { display: block; font-style: normal; font-size: 10px; line-height: 13px; letter-spacing: -0.03em; white-space: nowrap; }
+  html.touch-ui .overlay-peek-hold { width: 56px; }
   html.touch-ui .overlay-peek-hold button { min-height: 44px; font-size: 12px; }
   html.touch-ui .canvas-zoom-hud button { min-width: 44px; min-height: 40px; font-size: 14px; }
   html.touch-ui .guidance-quick-layers button { min-width: 44px; min-height: 40px; font-size: 13px; }

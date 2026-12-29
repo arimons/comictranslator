@@ -35,6 +35,7 @@ import {
   nextFreeBoxKey,
   FREE_BOX_COLOR,
 } from "./lib.js";
+import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
@@ -43,6 +44,15 @@ import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn 
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
+
+// 캔버스 왼쪽 도구. 텍스트 박스와 지우개는 한 번 더 누르면 선택으로 돌아간다.
+const OVERLAY_TOOLS = [
+  ["select", "선택", "박스를 눌러 고르고, 끌어서 옮깁니다 (Esc)"],
+  ["hand", "화면 이동", "끌어서 화면을 옮깁니다. 박스는 움직이지 않습니다 (Space를 누른 채 끌어도 됩니다)"],
+  ["textbox", "텍스트 박스 추가", `번역문이 없는 자리에 드래그해 박스를 그리고 글을 입력합니다. 선택 후 Delete로 삭제 (${shortcutFor("overlay", "tool", "textbox")})`],
+  ["eraser", "지우개", `드래그해 영역 추가, 클릭으로 영역 선택 후 Delete (${shortcutFor("overlay", "tool", "eraser")})`],
+];
+const OVERLAY_TOOL_SHORT = { select: "선택", hand: "이동", textbox: "텍스트", eraser: "지우개" };
 
 // 툴바 아이콘: 정렬 줄 모양 / 가로·세로쓰기 / 글자·외곽선 "A"
 const ALIGN_LINES = {
@@ -2210,7 +2220,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   useEffect(() => {
     // 도구가 바뀌면 커서와 지우개 선택을 정리한다.
-    setStageCursor(tool === "eraser" ? "cell" : "crosshair");
+    setStageCursor(tool === "eraser" ? "cell" : tool === "hand" ? "" : "crosshair");
     if (tool !== "eraser") selectEraserIndex(null);
     vpRef.current.refreshCursor();
   }, [tool]);
@@ -2335,41 +2345,21 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   return (
     <div className={`overlay-canvas-wrap${eraserActive ? " eraser-active" : ""}${peek ? " peeking" : ""}`}>
-      {readOnly ? null : <div className="overlay-local-toolbar" aria-label="글자 입히기 도구">
-        <button
-          type="button"
-          className={textBoxActive ? "active" : ""}
-          onClick={(event) => {
-            event.preventDefault();
-            toggleTextBoxTool();
-          }}
-          title={`텍스트 박스 추가 (${shortcutFor("overlay", "tool", "textbox")}). 번역문이 없는 자리에 드래그해 박스를 그리고 글을 입력합니다. 선택 후 Delete로 삭제`}
-        >
-          T
-        </button>
-        <button
-          type="button"
-          className={eraserActive ? "active" : ""}
-          onClick={(event) => {
-            event.preventDefault();
-            toggleEraserTool();
-          }}
-          title={`지우개 (${shortcutFor("overlay", "tool", "eraser")}). 드래그해 영역 추가, 클릭으로 영역 선택 후 Delete`}
-        >
-          ⌫
-        </button>
-      </div>}
-      <div id="overlayStageHost" ref={hostRef} />
-      {zoomHud.ready ? (
-        <div className="canvas-zoom-hud overlay-zoom-hud" role="group" aria-label="캔버스 배율 조작">
-          <button type="button" onClick={() => vpRef.current?.zoomBy(1 / 1.25)} title="축소 (⌘-)">−</button>
-          <button type="button" className="zoom-readout" onClick={() => (zoomHud.isFit ? vpRef.current?.zoom100() : vpRef.current?.fit())} title={zoomHud.isFit ? "100% 실제 크기로 보기 (Shift+0)" : "화면 맞춤 (Shift+1 / ⌘0)"}>
-            {zoomHud.percent}%
+      <div className="overlay-tool-column">
+      {readOnly ? null : <div className="overlay-local-toolbar" role="group" aria-label="글자 입히기 도구">
+        {OVERLAY_TOOLS.map(([id, name, hint]) => (
+          <button key={id} type="button" className={tool === id ? "active" : ""} aria-pressed={tool === id} aria-label={name} title={`${name}. ${hint}`}
+            onClick={(event) => {
+              event.preventDefault();
+              if (id === "eraser") toggleEraserTool();
+              else if (id === "textbox") toggleTextBoxTool();
+              else setTool?.(id);
+            }}>
+            <GuidanceToolIcon tool={id === "textbox" ? "ubox" : id} />
+            {TOUCH_UI ? <em>{OVERLAY_TOOL_SHORT[id]}</em> : null}
           </button>
-          <button type="button" onClick={() => vpRef.current?.zoomBy(1.25)} title="확대 (⌘+)">+</button>
-          {!zoomHud.isFit ? <button type="button" className="zoom-fit-btn" onClick={() => vpRef.current?.fit()} title="화면 맞춤 (Shift+1 / ⌘0)">맞춤</button> : null}
-        </div>
-      ) : null}
+        ))}
+      </div>}
       {originalUrl ? (
         <div className="overlay-peek-hold" role="group" aria-label="누르는 동안 보기">
           {[["clean", "선 숨김", "경계선 숨기기", "누르고 있는 동안 경계선·번호표·조절 점을 숨기고 완성된 모습만 봅니다 (\\ 키)"], ["original", "원본", "원본 보기", "누르고 있는 동안 같은 자리에 원본 이미지를 봅니다 (Shift+\\ 키)"]]
@@ -2388,6 +2378,18 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 onPointerCancel={() => setPeek(null)}
               >{label}</button>
             ))}
+        </div>
+      ) : null}
+      </div>
+      <div id="overlayStageHost" ref={hostRef} />
+      {zoomHud.ready ? (
+        <div className="canvas-zoom-hud overlay-zoom-hud" role="group" aria-label="캔버스 배율 조작">
+          <button type="button" onClick={() => vpRef.current?.zoomBy(1 / 1.25)} title="축소 (⌘-)">−</button>
+          <button type="button" className="zoom-readout" onClick={() => (zoomHud.isFit ? vpRef.current?.zoom100() : vpRef.current?.fit())} title={zoomHud.isFit ? "100% 실제 크기로 보기 (Shift+0)" : "화면 맞춤 (Shift+1 / ⌘0)"}>
+            {zoomHud.percent}%
+          </button>
+          <button type="button" onClick={() => vpRef.current?.zoomBy(1.25)} title="확대 (⌘+)">+</button>
+          {!zoomHud.isFit ? <button type="button" className="zoom-fit-btn" onClick={() => vpRef.current?.fit()} title="화면 맞춤 (Shift+1 / ⌘0)">맞춤</button> : null}
         </div>
       ) : null}
       <label className="focus-on-click" title="켜면 박스를 한 번 눌렀을 때 그 박스로 확대합니다. 끄면 선택만 합니다. 글 편집은 더블클릭이나 Enter입니다.">

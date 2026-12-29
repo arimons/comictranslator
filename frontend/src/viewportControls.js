@@ -277,9 +277,11 @@ export function createViewport(options) {
       const isMiddle = event.button === 1;
       const isPanLeft = event.button === 0 && (spaceState.held || options.isPanTool?.());
       if (!isMiddle && !isPanLeft) return;
-      event.preventDefault();
       event.stopPropagation();
-      if (event.type !== "mousedown" || pan) return;
+      // pointerdown의 기본 동작을 막으면 뒤따르는 mousedown이 오지 않아 이동이 시작되지 않는다. mousedown에서만 막는다.
+      if (event.type !== "mousedown") return;
+      event.preventDefault();
+      if (pan) return;
       pan = { lastX: event.clientX, lastY: event.clientY };
       window.addEventListener("mousemove", onWindowMove, true);
       window.addEventListener("mouseup", endPan, true);
