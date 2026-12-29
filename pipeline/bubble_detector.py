@@ -58,6 +58,7 @@ import cv2
 import numpy as np
 
 try:
+    from pipeline.white_bubble_rescue import find_white_bubble
     from pipeline.flood_split import (
         all_anchor_rects_are_disjoint,
         collect_inflection_candidates,
@@ -3546,6 +3547,67 @@ def _merge_same_rect_regions(
     return merged_grouped
 
 
+def _rescue_white_bubbles(
+    grouped: Dict[Tuple[Any, ...], Dict[str, Any]],
+    gray: np.ndarray,
+    clusters_by_id: Dict[int, Dict[str, Any]],
+) -> None:
+    """텍스트 기반으로 넘어가기 직전의 영역을 흰 바탕의 모양으로 다시 확인해, 말풍선이면 되살린다(제자리 수정). 나누기는 뒤의 모양 split이 맡는다.
+
+    여러 글자 묶음이 한 영역으로 합쳐져 있으면 통째로 먼저 보고, 안 되면 묶음마다 따로 본다."""
+    def revive(region: Dict[str, Any], anchor_ids: List[int], found: Dict[str, Any]) -> bool:
+        mask = found["mask"]
+        area = int(np.count_nonzero(mask))
+        # 이미 말풍선으로 잡힌 자리와 겹치면 같은 풍선을 두 번 만들게 되므로 그대로 둔다.
+        if any(
+            np.count_nonzero(mask & other["mask"]) > 0.1 * area
+            for other in grouped.values()
+            if other is not region and other.get("is_valid") and other.get("mask") is not None
+        ):
+            region["quality_flags"].append("white_bubble_rescue_failed=overlap")
+            return False
+        rect = [int(v) for v in cv2.boundingRect(mask)]
+        lines = [line["bbox"] for aid in anchor_ids for line in clusters_by_id[aid].get("lines") or []]
+        text_area = sum(int(b[2]) * int(b[3]) for b in lines)
+        region.update({
+            "anchor_ids": list(anchor_ids),
+            "is_valid": True,
+            "method": "white_bubble_rescue",
+            "region_type": "bubble",
+            "bubble_rect": rect,
+            "mask": mask,
+            "seed_points": [],
+            "bubble_page_ratio": area / float(mask.size),
+            "bubble_tg_ratio": rect[2] * rect[3] / float(max(1, text_area)),
+            "touches_image_border": _touches_image_border(mask),
+        })
+        region["quality_flags"].append(f"white_bubble_rescue=gap{found['gap']},solidity{found['solidity']}")
+        return True
+
+    for key, region in list(grouped.items()):
+        if region.get("is_valid") or region.get("region_type") != "bbox_fallback":
+            continue
+        anchor_ids = [aid for aid in region.get("anchor_ids", []) if aid in clusters_by_id]
+        flags = region.setdefault("quality_flags", [])
+        found = find_white_bubble(gray, [clusters_by_id[aid] for aid in anchor_ids])
+        if found["mask"] is not None:
+            revive(region, anchor_ids, found)
+            continue
+        flags.append(f"white_bubble_rescue_failed={found['reason']}")
+        if len(anchor_ids) < 2:
+            continue
+        for aid in anchor_ids:
+            found = find_white_bubble(gray, [clusters_by_id[aid]])
+            if found["mask"] is None:
+                continue
+            piece = {**region, "quality_flags": list(flags)}
+            if revive(piece, [aid], found):
+                grouped[(*key, "white_bubble", aid)] = piece
+                region["anchor_ids"] = [other for other in region["anchor_ids"] if other != aid]
+        if not region["anchor_ids"]:
+            del grouped[key]
+
+
 def _finalize_region_validity(
     grouped: Dict[Tuple[Any, ...], Dict[str, Any]],
     gray: np.ndarray,
@@ -4006,6 +4068,7 @@ def build_ocr_region_sheet(
     _merge_nearby_rescue_regions(grouped, clusters_by_id)
     grouped = _merge_same_rect_regions(grouped)
     _finalize_region_validity(grouped, gray, _page_black_contour)
+    _rescue_white_bubbles(grouped, gray, clusters_by_id)
 
     # Cross-split and rescue merging is omitted or simplified for valid bubbles.
     # We just group overlapping valid bubbles directly by their identical bounding rects.

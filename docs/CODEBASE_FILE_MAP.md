@@ -121,6 +121,7 @@ NEW_COMIC_TRANSLATOR/
     ├── reading_order.py        # R 번호 읽기 순서: y 분포 층 → 층 안 칸 여백 XY-cut(나란한 세로 칸은 층 합침) → 칸 안은 오른쪽→왼쪽
     ├── bubble_detector.py      # 말풍선 FloodFill 검출 코어 (구 floodfill_anchor_probe.py)
     ├── flood_split.py          # shared flood region split 후보 평가
+    ├── white_bubble_rescue.py  # 텍스트 기반으로 넘어가기 직전, 흰 말풍선인지 모양으로 재확인
     ├── edge_barrier_flood_rescue.py  # 열린 말풍선 edge barrier 구제
     ├── bubble_text_filters.py  # 말풍선 후보 텍스트 필터 정책
     ├── unboxed_text_detector.py  # 텍스트 기반 후보 local mask 검증
@@ -360,7 +361,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/run_page_flow.py` | 한 페이지를 편집기와 같은 흐름(`bind → analyze → regions → erase → final`)으로 처리해 프로젝트에 R·배경 패치·오버레이 기록 |
 | `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
 | `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
-| `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고, 바뀐 곳만 효과음별 배경 복원 패치로 남긴다. 대사가 없는 쪽도 패치가 있으면 완성본을 만든다(`app.py`의 `wordless_page_has_output`) |
+| `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고(속 빈 글자·외곽선 같은 글자 외형은 원본에서 읽어 지시문에 적음), 같은 요청으로 그림 위의 글(텍스트 기반)도 지워 배경을 잇는다. 한글 대사는 앱이 얹는다. 바뀐 곳만 효과음별 배경 복원 패치로 남긴다. 대사가 없는 쪽도 패치가 있으면 완성본을 만든다(`app.py`의 `wordless_page_has_output`) |
 | `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
 | `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
@@ -503,6 +504,10 @@ region_type 분류 (`_classify_anchor_region`): `bubble`, `narration_like`, `noi
 | `pipeline/run_masked_vis.py` | 경계 기반 + 텍스트 기반 통합 마스킹 시각화. `dialogue_extractor`가 텍스트 기반 추출 헬퍼(`_extract_with_lane_retry` 등)를 import한다 |
 | `pipeline/bubble_candidate_visualizer.py` | 말풍선 후보 검토 시각화 `*_bubble_vis.jpg` 생성 (`render_candidate_review_vis()`) |
 | `pipeline/geometry.py` | `as_rect()`, `union_rect()` 사각형 좌표 유틸 |
+
+### `pipeline/white_bubble_rescue.py`
+
+말풍선으로 잡히지 않아 텍스트 기반으로 넘어가려는 영역에서 글자 획만 걷어 내고, 흰 바탕이 테두리로 막혀 있는지 모양으로 다시 확인한다(`find_white_bubble`). 모델은 쓰지 않는다. `bubble_detector._rescue_white_bubbles`가 유효성 확정 뒤에 부르고, 되살린 영역은 이어지는 모양 split이 말풍선별로 나눈다. 톤 바탕, 글자를 두른 흰 테두리, 그림 사이의 빈 곳은 텍스트 기반으로 남긴다.
 
 ### `pipeline/flood_split.py`
 

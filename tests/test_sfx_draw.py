@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+
+import cv2
 import numpy as np
 
-from scripts.sfx_draw import build_prompt, change_masks
+from scripts.sfx_draw import art_texts, blend_erased, build_prompt, change_masks, erase_zones
 
 
 def test_changes_go_to_nearest_box_and_far_changes_are_dropped():
@@ -35,3 +38,57 @@ def test_small_change_beside_box_is_kept_but_ignored_elsewhere():
     mask, = change_masks(before, after, [[95, 110, 36, 67]])
     assert mask[110, 105]
     assert not mask[110, 505]
+
+
+def test_prompt_tells_hollow_letters_apart_from_solid_ones():
+    base = {"group": 1, "reading": "ニコッ", "korean": "방긋", "rect": [0, 0, 80, 120]}
+    hollow = build_prompt([{**base, "style": {"fill": "white", "outline": "thick black", "look": "hollow"}}], 800, 1200)
+    solid = build_prompt([{**base, "style": {"fill": "black", "outline": "none", "look": "solid brush"}}], 800, 1200)
+    assert "HOLLOW letters" in hollow and "HOLLOW letters" not in solid
+
+
+def art_page(tmp_path):
+    """그림 위의 글, 흰 바탕의 글, 효과음 목록과 겹치는 글, 옆 말풍선이 하나씩 있는 쪽."""
+    original = np.full((1200, 800, 3), 255, np.uint8)
+    original[600:1200] = 120
+    rects = {1: [300, 800, 60, 200], 2: [300, 200, 60, 200], 3: [600, 800, 60, 200]}
+    for x, y, w, h in rects.values():
+        cv2.rectangle(original, (x + 10, y + 10), (x + w - 10, y + h - 10), (0, 0, 0), 4)
+    regions = [{"type": "unboxed", "region_ref": f"tg:{n}", "anchor_ids": [n], "unboxed_rect": rect} for n, rect in rects.items()]
+    regions.append({"type": "bubble", "region_ref": "tg:4", "anchor_ids": [4], "polygon": [[362, 780], [480, 780], [480, 1000], [362, 1000]]})
+    files = {
+        "regions_json": {"regions": regions},
+        "text_groups_json": [{"cluster_id": str(n), "lines": [{"bbox": rect}]} for n, rect in rects.items()],
+        "integrated_json": {"clusters": [{"source_region_ref": "tg:1", "text": "いや\n確かに"}]},
+    }
+    record = {"restore_state_json": str(tmp_path / "none.json")}
+    for name, data in files.items():
+        record[name] = str(tmp_path / f"{name}.json")
+        (tmp_path / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    return record, original
+
+
+def test_only_text_on_artwork_is_sent_for_erasing(tmp_path):
+    record, original = art_page(tmp_path)
+    texts = art_texts(record, original, [{"rect": [595, 790, 70, 220]}])
+    assert [(text["reading"], text["rect"]) for text in texts] == [("いや確かに", [300, 800, 60, 200])]
+    prompt = build_prompt([], 800, 1200, texts)
+    assert "ERASE ONLY" in prompt and "「いや確かに」" in prompt and "Only replace" not in prompt
+
+
+def test_erase_zone_leaves_the_next_balloon_alone(tmp_path):
+    record, original = art_page(tmp_path)
+    zone, = erase_zones(record, art_texts(record, original, [{"rect": [600, 800, 60, 200]}]), original.shape[:2])
+    assert zone[900, 330] and zone[900, 292]
+    assert not zone[900, 366]
+
+
+def test_unchanged_pixels_of_an_erased_area_come_from_the_original():
+    before = np.full((100, 100, 3), 90, np.uint8)
+    after = np.full((100, 100, 3), 110, np.uint8)
+    changed, zone = np.zeros((100, 100), np.uint8), np.zeros((100, 100), np.uint8)
+    changed[40:60, 40:60] = 255
+    zone[20:80, 20:80] = 255
+    blend_erased(before, after, [changed], [zone])
+    assert after[50, 50, 0] == 110 and after[25, 25, 0] == 90
+    assert after[5, 5, 0] == 110

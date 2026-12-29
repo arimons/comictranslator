@@ -2,6 +2,8 @@
 """확인을 마친 효과음 목록(scripts/sfx_screen.py)대로 효과음만 다시 그려 대사 아래층에 얹는다(유료 이미지 호출, 쪽당 1회).
 
 대사까지 렌더한 쪽을 통째로 이미지 모델에 보내고, 돌아온 그림에서 목록의 자리 근처에서 실제로 바뀐 곳만 배경 복원 패치로 남긴다.
+같은 요청으로 그림 위의 글(텍스트 기반 영역)도 지우게 한다. 그 자리는 원본으로 되돌려 보내고, 한글은 앱이 글자로 얹는다.
+말풍선 안의 글은 앱이 지우므로 보내지 않는다.
 효과음마다 패치가 따로라 편집기에서 하나씩 되돌릴 수 있고, 대사를 나중에 고치거나 영역을 나눠도 다시 그릴 필요가 없다.
 work/json/<id>_sfx.json의 reviewed_by가 비어 있는 쪽은 그리지 않는다. 이미 그린 쪽은 건너뛰므로 중단 뒤 이어서 실행할 수 있다.
 """
@@ -10,6 +12,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -29,26 +32,136 @@ DIFF_LEVEL = 40        # 흐린 밝기 차이가 이보다 크면 바뀐 곳으�
 MIN_AREA_RATIO = 0.0002  # 쪽 넓이 대비 이보다 작은 변화는 버린다
 WEAK_LEVEL, WEAK_AREA_RATIO = 18, 0.00005  # 상자 바로 곁(SLACK_RATIO)에서는 숨소리 같은 작은 글자도 잡도록 기준을 낮춘다
 SLACK_RATIO = 0.03
+ART_RATIO = 0.06       # 글자 둘레가 이보다 많이 어두우면 그림 위의 글로 본다
+ERASE_PAD_RATIO = 0.012
 NEAR_RATIO = 0.08      # 목록의 상자에서 긴 변의 이 비율 안에 있는 변화만 그 효과음으로 본다
 PROMPT = """Edit this manga page. The Korean dialogue is already finished: leave every Korean word, bubble, panel and all artwork exactly as they are.
 Only replace the remaining Japanese lettering listed below with correctly formed Hangul, in place, at the same size, angle, colour and hand-drawn style.
+Copy the look of the original lettering exactly: if its strokes are hollow outlines, grey, or have a white or double contour, the Hangul must be too.
 Remove every kana and kanji stroke of the listed lettering and restore the artwork behind it. Do not add any other marks.
 Pieces marked with the same word number are one sound effect drawn apart: draw at each place only the Hangul given for that piece.
 A single consonant such as ㅇ is a dropped final consonant: draw just that consonant, large, as a hand-brushed shape.
 """
 
 
-def build_prompt(items: list[dict], width: int, height: int) -> str:
+STYLE_PROMPT = """Each image is one piece of hand-drawn Japanese lettering cropped from a manga page, in order: {names}.
+Describe only how the lettering itself is drawn, so that another artist can letter a different word in exactly the same look.
+Return JSON only: {"styles": [{"n": 1, "fill": "black|white|grey|screentone|colour", "outline": "<every contour layer from the inside out, with thickness, e.g. none / thick black / thin black then thick grey halo / white halo>",
+ "look": "<max 20 English words: inside of the strokes, contour colour and thickness, halo, brush or pen or marker, stroke ends, texture>"}]}
+Look closely at the inside of the strokes. Hollow letters, drawn as contours whose inside is the paper white, are fill "white" with a black outline, never fill "black"."""
+
+
+def read_styles(original: np.ndarray, items: list[dict], work_dir: Path) -> None:
+    """효과음마다 글자 외형(속, 외곽선, 붓 느낌)을 원본에서 읽어 item["style"]에 적는다. 이미 적힌 항목은 그대로 둔다."""
+    from pipeline.gemini_ocr_translate_v5 import _run_model_json
+    from scripts.sfx_screen import MODEL
+
+    todo = [item for item in items if not item.get("style") and not item["korean"].startswith("(")]
+    if not todo:
+        return
+    paths = []
+    for number, item in enumerate(todo, 1):
+        x, y, w, h = item["rect"]
+        pad = round(max(w, h) * 0.12) + 6
+        crop = original[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+        scale = min(4.0, max(0.2, 640 / max(crop.shape[:2])))
+        paths.append(str(work_dir / f"style_{number}.png"))
+        cv2.imwrite(paths[-1], cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC))
+    names = ", ".join(f"{n}. 「{item['reading']}」" for n, item in enumerate(todo, 1))
+    data, _elapsed = _run_model_json(paths, STYLE_PROMPT.replace("{names}", names), 0.0, MODEL)
+    for row in data.get("styles", []) if isinstance(data, dict) else []:
+        number = int(row.get("n") or 0)
+        if 1 <= number <= len(todo):
+            todo[number - 1]["style"] = {key: str(row.get(key) or "").strip() for key in ("fill", "outline", "look")}
+
+
+def style_line(style: dict) -> str:
+    text = f"  Lettering look: {style['fill']} inside, outline {style['outline']}; {style['look']}."
+    if style["fill"] == "white" and "none" not in style["outline"]:
+        text += " HOLLOW letters: draw only the contours and leave the inside of every Hangul stroke white. Do not fill the strokes with black."
+    return text
+
+
+ERASE_PROMPT = """
+ERASE ONLY. Also remove the Japanese text listed here, every stroke including its white outline and small ruby characters, and write nothing in its place.
+Continue the surrounding artwork through the gap: clothing patterns, furniture, people, hair, screentone and hatching must join up with what is around them. No blank patch, no blur.
+If the text sits inside a balloon or a caption box, keep its outline and its background and remove the letters only.
+"""
+
+
+def art_texts(record: dict, original: np.ndarray, items: list[dict]) -> list[dict]:
+    """말풍선이 아니라 그림이나 무늬 위에 놓인 글 목록. 흰 바탕의 글은 앱이 깨끗이 지우므로 넣지 않는다."""
+    from pipeline.ai_erase_region import overlap_ratio
+
+    regions = json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", [])
+    groups = json.loads(Path(record["text_groups_json"]).read_text(encoding="utf-8"))
+    integrated = Path(record["integrated_json"])
+    read = json.loads(integrated.read_text(encoding="utf-8")).get("clusters", []) if integrated.exists() else []
+    by_id = {int(group.get("cluster_id", index)): group for index, group in enumerate(groups, 1)}
+    state_path = Path(record["restore_state_json"])
+    patches = json.loads(state_path.read_text(encoding="utf-8")).get("patches", []) if state_path.exists() else []
+    done = [rect for patch in patches for rect in [*(patch.get("area_rects") or []), *([patch["region_rect"]] if patch.get("region_rect") else [])]]
+    gray = cv2.cvtColor(original, cv2.COLOR_BGR2GRAY)
+    found = []
+    for region in regions:
+        rect = region.get("unboxed_rect")
+        if region.get("type") != "unboxed" or not rect:
+            continue
+        # 효과음 목록에 있거나 이미 AI로 다시 그린 자리는 두 번 손대지 않는다
+        if any(overlap_ratio(rect, other) >= 0.5 for other in [item["rect"] for item in items] + done):
+            continue
+        x, y, w, h = rect
+        ring = np.zeros(gray.shape, bool)
+        ring[max(0, y - 12):y + h + 12, max(0, x - 12):x + w + 12] = True
+        texts = [str(c.get("text") or "").replace("\n", "") for c in read if c.get("source_region_ref") and c["source_region_ref"] == region.get("region_ref")]
+        for anchor in region.get("anchor_ids", []):
+            group = by_id.get(int(anchor), {})
+            for line in group.get("lines") or []:
+                lx, ly, lw, lh = (int(v) for v in line["bbox"][:4])
+                ring[max(0, ly - 3):ly + lh + 3, max(0, lx - 6):lx + lw + 14] = False
+        if ring.any() and (gray[ring] < 232).mean() > ART_RATIO:
+            found.append({"reading": "".join(texts), "korean": "", "rect": [int(v) for v in rect], "erase": True})
+    return found
+
+
+def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list[np.ndarray]:
+    """그림 위 글마다 원본으로 되돌려 보내고 결과를 가져올 자리. 옆 말풍선은 뺀다."""
+    pad = round(max(shape) * ERASE_PAD_RATIO)
+    balloons = np.zeros(shape, np.uint8)
+    for region in json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", []):
+        if region.get("type") != "unboxed" and region.get("polygon"):
+            cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
+    balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
+    zones = []
+    for text in texts:
+        x, y, w, h = text["rect"]
+        zone = np.zeros(shape, np.uint8)
+        zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
+        zone[balloons > 0] = 0
+        zones.append(zone)
+    return zones
+
+
+def build_prompt(items: list[dict], width: int, height: int, texts: list[dict] | None = None) -> str:
     lines = []
     for item in items:
         x, y, w, h = item["rect"]
         spot = f"around {round((x + w / 2) / width * 100)}% from the left, {round((y + h / 2) / height * 100)}% from the top"
         korean = item["korean"].replace("\n", " / ")
         lines.append(f"- word {item['group']}: {item['reading']} -> {korean} ({spot}; {item.get('place', '')}{'; huge' if item.get('big') else ''})")
+        if item.get("style"):
+            lines.append(style_line(item["style"]))
         if item["reading"].strip("….・!！") in {"ン", "ん"}:
             lines.append("  This katakana ン is TWO separate strokes: a short slab and one long diagonal brush stroke beside or below it. The long stroke may cross"
                          " a panel border and look like part of the drawing, but it is lettering: erase both strokes completely.")
-    return PROMPT + "\n".join(lines)
+    prompt = PROMPT + "\n".join(lines) if items else PROMPT.split("Only replace")[0]
+    if texts:
+        prompt += "\n" + ERASE_PROMPT
+        for text in texts:
+            x, y, w, h = text["rect"]
+            prompt += (f"- 「{text['reading']}」 at left {round(x / width * 100)}%, top {round(y / height * 100)}%, "
+                       f"width {round(w / width * 100)}%, height {round(h / height * 100)}%\n")
+    return prompt
 
 
 def change_masks(before: np.ndarray, after: np.ndarray, rects: list[list[int]]) -> list[np.ndarray]:
@@ -94,10 +207,20 @@ def draw_page(comic_app, session_id: str, image_id: str, page: dict, model: str,
     before = comic_app._read_bgr(source)
     height, width = before.shape[:2]
     items = page["items"]
-    prompt = build_prompt(items, width, height)
     job_id = f"{dt.datetime.now().strftime('%H%M%S')}_ai-erase_sfx{image_id[-5:]}"
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
+    original = comic_app._read_bgr(record["input_path"])
+    texts: list[dict] = []
+    if original.shape[:2] == before.shape[:2]:
+        read_styles(original, items, job_dir)
+        texts = art_texts(record, original, items)
+        for zone in erase_zones(record, texts, (height, width)):
+            before[zone > 0] = original[zone > 0]
+    if not items and not texts:
+        raise ValueError("그릴 효과음도 지울 글도 없습니다")
+    page["art_texts"] = texts
+    prompt = build_prompt(items, width, height, texts)
     (job_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     for turn, wait in enumerate(RATE_WAITS):
         time.sleep(wait)
@@ -122,16 +245,48 @@ def remove_patches(comic_app, record: dict, job_id: str) -> None:
         comic_app.write_json(record["restore_state_json"], state)
 
 
+def blend_erased(before: np.ndarray, after: np.ndarray, masks: list[np.ndarray], zones: list[np.ndarray]) -> list[np.ndarray]:
+    """지운 자리에서 바뀐 곳만 모델 그림을 쓰고 나머지는 원본 픽셀로 채운다(after를 고친다). 패치 마스크는 자리 전체라 앱이 메운 자국이 남지 않는다."""
+    changed = np.maximum.reduce(masks)
+    soft = np.maximum(cv2.GaussianBlur(changed, (0, 0), 3), changed).astype(np.float32)[..., None] / 255
+    mixed = (after * soft + before * (1 - soft)).astype(np.uint8)
+    for zone in zones:
+        after[zone > 0] = mixed[zone > 0]
+    return zones
+
+
+def detach_erase_patches(comic_app, record: dict, job_id: str, kept: list[tuple[dict, np.ndarray]]) -> None:
+    """글을 지운 패치는 효과음 자리(scope=area)가 아니라 영역 패치로 남긴다. 효과음 패치는 옆 영역의 모양에서 잘리기 때문이다."""
+    with comic_app._RESTORE_STATE_LOCK:
+        state = comic_app._restore_state(record)
+        for patch in state.get("patches", []):
+            if patch.get("job_id") != job_id:
+                continue
+            item, mask = kept[int(str(patch["id"]).rsplit("_", 1)[1]) - 1]
+            if item.get("erase"):
+                patch.pop("scope", None)
+                patch["region_rect"] = item["rect"]
+                patch["pending_sfx_rects"] = [list(cv2.boundingRect(mask))]
+        comic_app.write_json(record["restore_state_json"], state)
+
+
 def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[str]:
     """받아 둔 그림에서 바뀐 곳만 효과음별 패치로 얹는다(모델 호출 없음). 그대로 남은 효과음을 돌려준다."""
     record = comic_app._restore_record(session_id, image_id)
     job_id = page["draw_job"]
     job_dir = Path(record["restore_dir"]) / "jobs" / job_id
-    before, after = comic_app._read_bgr(job_dir / "crop_before.png"), comic_app._read_bgr(job_dir / "crop_after.png")
+    raw = job_dir / "crop_model.png"  # 모델이 준 그대로. crop_after.png는 합성용이라 다시 합성할 때마다 새로 만든다
+    if not raw.exists():
+        shutil.copy2(job_dir / "crop_after.png", raw)
+    before, after = comic_app._read_bgr(job_dir / "crop_before.png"), comic_app._read_bgr(raw)
     meta = json.loads((job_dir / "meta.json").read_text(encoding="utf-8"))
     height, width = before.shape[:2]
-    items = page["items"]
+    texts = page.get("art_texts") or []
+    items = page["items"] + texts
     masks = change_masks(before, after, [item["rect"] for item in items])
+    if texts:
+        masks[len(page["items"]):] = blend_erased(before, after, masks, erase_zones(record, texts, (height, width)))
+        cv2.imwrite(str(job_dir / "crop_after.png"), after)
     kept = [(item, mask) for item, mask in zip(items, masks) if mask.any()]
     # 붙어 있는 조각은 변화가 한 덩어리로 잡혀 한쪽 마스크에만 들어간다. 자리 근처가 정말 그대로일 때만 알린다.
     union, slack = np.maximum.reduce(masks), round(max(height, width) * SLACK_RATIO)
@@ -139,7 +294,7 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     for item in items:
         x, y, w, h = item["rect"]
         if not union[max(0, y - slack):y + h + slack, max(0, x - slack):x + w + slack].any():
-            missed.append(f"{item['reading']}→{item['korean']}")
+            missed.append(f"{item['reading']}→{item['korean'] or '지우기'}")
     if not kept:
         raise ValueError("바뀐 효과음이 없습니다")
     for index, (_item, mask) in enumerate(kept, 1):
@@ -156,10 +311,18 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
         },
     }
     remove_patches(comic_app, record, job_id)  # 다시 합성하면 같은 그림의 이전 패치를 모두 바꾼다
-    info = comic_app._accept_finished_restore_job(job, record)
+    comic_app._accept_finished_restore_job(job, record)
+    if texts:
+        detach_erase_patches(comic_app, record, job_id, kept)
+    info = {"final_rerender": comic_app.rerender_final_after_restore(record)}
     if info.get("final_rerender") != "rendered":
         missed.append(f"최종 출력 갱신 안 됨({info.get('final_rerender')})")
     return missed
+
+
+def has_art_text(comic_app, session_id: str, image_id: str) -> bool:
+    record = comic_app._restore_record(session_id, image_id)
+    return Path(record["regions_json"]).exists() and bool(art_texts(record, comic_app._read_bgr(record["input_path"]), []))
 
 
 def main() -> None:
@@ -179,15 +342,17 @@ def main() -> None:
     for path in sorted(folder.glob("*_sfx.json")):
         image_id = path.name.removesuffix("_sfx.json")
         page = json.loads(path.read_text(encoding="utf-8"))
-        if (args.ids and image_id not in args.ids) or image_id in args.skip or not page["items"]:
+        if (args.ids and image_id not in args.ids) or image_id in args.skip:
             continue
-        if not page.get("reviewed_by"):
+        if page["items"] and not page.get("reviewed_by"):
             print(image_id, "확인 전이라 건너뜀", flush=True)
             continue
         if args.recompose:
             if page.get("draw_job"):
                 notes = compose_page(comic_app, args.session_id, image_id, page)
                 print(image_id, "다시 합성", "안 바뀜: " + ", ".join(notes) if notes else "", flush=True)
+            continue
+        if not page["items"] and not has_art_text(comic_app, args.session_id, image_id):
             continue
         if page.get("drawn_at") and not args.force:
             print(image_id, "이미 그림", flush=True)
