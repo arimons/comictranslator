@@ -28,6 +28,14 @@ assert.deepEqual(normalizeOverlayRegionOverride({ safe_text_rect: [1.4, 2.6, 40,
 assert.deepEqual(normalizeOverlayRegionOverride({ font_style: "etc", font_weight: 720 }), { font_style: "etc", font_weight: 700 });
 assert.deepEqual(normalizeOverlayRegionOverride({ font_style: "normal", font_weight: 720 }), { font_style: "normal" });
 
+// 부분 스타일은 직접 고친 글이 있을 때만, 글 길이 안에서 남는다
+assert.deepEqual(
+  normalizeOverlayRegionOverride({ text_override: "가나다", text_spans: [{ start: 1, end: 9, font_color: "#ff0000" }] }).text_spans,
+  [{ start: 1, end: 3, font_color: "#ff0000" }],
+);
+assert.deepEqual(normalizeOverlayRegionOverride({ text_spans: [{ start: 0, end: 1, font_bold: true }] }), {});
+assert.deepEqual(normalizeOverlayRegionOverride({ text_override: "가", text_spans: [] }), { text_override: "가" });
+
 // 지우개 사각형은 4px 미만을 버리고 정수로 맞춘다
 assert.deepEqual(
   normalizeOverlayGuidance({ eraser_rects: [[0, 0, 2, 9], [1.2, 1.8, 10.4, 10], "bad"], regions: { a: { text_align: "left" } } }),

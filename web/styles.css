@@ -3771,6 +3771,11 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 /* 제자리 편집 글자: 브라우저 기본 커서는 가늘어 배경에 묻히므로 숨기고 굵은 커서를 따로 그린다 */
 .inplace-editor textarea.inplace-text { caret-color: transparent; }
 .inplace-editor textarea.inplace-text::selection { background: rgba(37, 99, 235, 0.45); }
+/* 부분 스타일이 있으면 글자는 svg가 그리고, 선택 표시도 보이는 글자에 맞춰 따로 칠한다 */
+.inplace-editor textarea.inplace-text.rich::selection { background: transparent; }
+.inplace-rich { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.inplace-selection { position: absolute; background: rgba(37, 99, 235, 0.45); pointer-events: none; }
+.inplace-selected { padding: 2px 7px; border-radius: 999px; background: var(--tint-blue-2); color: var(--ink-blue); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .inplace-caret {
   position: absolute;
   width: 4px;

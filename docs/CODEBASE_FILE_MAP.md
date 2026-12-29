@@ -144,6 +144,7 @@ NEW_COMIC_TRANSLATOR/
     ├── work_sources.py         # 공개 작품 URL의 제한 수집·본문 추출
     ├── font_style_analyzer.py  # Step 4 직후 render_hint CV 보정
     ├── render_text_overlay.py  # Step 5
+    ├── text_spans.py        # Step 5 보조: 한 박스 안 부분 스타일(text_spans) 해석과 줄 간격 계산(순수 함수)
     ├── source_font_size.py  # Step 5 보조: 원본 글자 크기 → 번역문 글자 크기 상한
     ├── overlay_anchor.py       # 영역 사각형 겹침(IoU) 계산과 구형 위치 재매칭(서버는 단계 6부터 region_refs.py를 쓴다)
     ├── region_refs.py          # 영역 참조(region_ref) 해석기: 번역·수동값·화자·메모를 R 번호 대신 TG 집합으로 연결 (순수 함수)

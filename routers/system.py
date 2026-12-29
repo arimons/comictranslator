@@ -89,6 +89,7 @@ def build_router(app_module) -> APIRouter:
             normalize_font_set_id,
             visual_scale_for_font,
         )
+        from pipeline.render_text_overlay import _font_tracking_base
 
         active_set = normalize_font_set_id(font_set)
         scales = {path.name: visual_scale_for_font(path) for path in fonts}
@@ -108,6 +109,7 @@ def build_router(app_module) -> APIRouter:
             "bold_styles": font_set_bold_style_filenames(active_set),
             "bold_next": bold_next,
             "scales": scales,
+            "trackings": {path.name: _font_tracking_base(str(path)) for path in fonts},
         }
 
     @router.get("/manual")

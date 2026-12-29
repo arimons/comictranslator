@@ -894,6 +894,8 @@ export function pinAutoLayoutOnFirstEdit(previous, next, image) {
       else if (isLegacyVerticalText(text)) converted = lines.join("");
       if (converted == null) return;
       const { font_size: _size, font_size_delta: _delta, ...rest } = region;
+      // 줄을 붙여 글자 위치가 달라지면 부분 스타일은 맞지 않으므로 버린다.
+      if (converted !== text) delete rest.text_spans;
       regions[key] = { ...rest, text_override: converted };
       changed = true;
       return;

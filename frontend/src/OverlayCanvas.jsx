@@ -41,6 +41,7 @@ import { createViewport } from "./viewportControls.js";
 import { TOUCH_UI, canvasTouches, pinStageToCanvasTouches, shiftOn } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
+import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
 
 // 툴바 아이콘: 정렬 줄 모양 / 가로·세로쓰기 / 글자·외곽선 "A"
 const ALIGN_LINES = {
@@ -140,6 +141,7 @@ let editorStyleFonts = null;
 let editorFontSetsMap = null;
 let editorFontScales = null;
 let editorBoldNext = null;
+let editorFontTrackings = null;
 
 function editorFontFilename(fontPath) {
   return String(fontPath || "").replace(/\\/g, "/").split("/").pop() || "";
@@ -183,6 +185,7 @@ function loadEditorStyleFonts() {
     editorStyleFonts = data?.styles || {};
     editorFontScales = data?.scales || {};
     editorBoldNext = data?.bold_next || {};
+    editorFontTrackings = data?.trackings || {};
     const setsMap = {};
     for (const item of (data?.font_sets || [])) {
       if (item?.id && item?.styles) setsMap[item.id] = item.styles;
@@ -220,12 +223,28 @@ function measureEditorText(font, letterSpacingPx, lines) {
   };
 }
 
+// 부분 스타일 배치용 측정: 폭과 기준선에서 잰 잉크·글꼴 높이
+function measureEditorRun(font, letterSpacingPx, text) {
+  measureCanvas = measureCanvas || document.createElement("canvas");
+  const ctx = measureCanvas.getContext("2d");
+  ctx.font = font;
+  try { ctx.letterSpacing = `${letterSpacingPx}px`; } catch (_e) { /* 구형 브라우저 */ }
+  const m = ctx.measureText(text);
+  return {
+    width: m.width,
+    inkTop: m.actualBoundingBoxAscent,
+    inkBottom: m.actualBoundingBoxDescent,
+    ascent: m.fontBoundingBoxAscent,
+    descent: m.fontBoundingBoxDescent,
+  };
+}
+
 // 제자리 편집에서 글자 입력을 가이던스(=미리보기 렌더 요청·실행 취소 기록)에 모아 반영하는 지연
 const EDITOR_COMMIT_DELAY_MS = 120;
 
 // 편집 중에도 캔버스를 다시 그릴 필요가 없는 영역 값(글·글자 스타일). 이것만 바뀌면 Konva 재구성을 건너뛴다.
 const EDITOR_TEXT_STYLE_KEYS = new Set([
-  "text_override", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
+  "text_override", "text_spans", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
   "font_bold", "font_italic",
   "font_color", "stroke_color", "stroke_width", "text_align", "force_horizontal", "force_vertical",
   "text_tremble", "char_size_jitter",
@@ -345,6 +364,16 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const [floatingEditor, setFloatingEditor] = useState(null);
   floatingEditorStateRef.current = floatingEditor;
   const [floatingDraft, setFloatingDraft] = useState("");
+  // 글자마다 다른 글꼴·크기·색(부분 스타일). 입력하는 대로 원래 글자를 따라 옮긴다.
+  const [floatingSpans, setFloatingSpans] = useState([]);
+  const draftRef = useRef({ text: "", spans: [] });
+  function setEditorDraft(text, spans) {
+    const next = normalizeSpans(spans, text.length);
+    draftRef.current = { text, spans: next };
+    setFloatingDraft(text);
+    setFloatingSpans(next);
+  }
+  const richGeoRef = useRef(null);
   // 편집 중 글자 배치 기준(열 때의 렌더 기록). editorSnapshotFrom 참고.
   const editorSnapshotRef = useRef(null);
   // 입력은 입력창 상태로 바로 그리고, 가이던스 반영은 잠깐 모아서(EDITOR_COMMIT_DELAY_MS) 한 번에 한다.
@@ -875,7 +904,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       region?.region_outline_rect,
       entry?.bbox,
       // 렌더가 박스 밖까지 그린 글자도 가린다.
-      ...drawn.map((line) => [line.x - pad, line.y - pad, (Number(line.w) || 0) + pad * 2, lineH + pad * 2]),
+      ...drawn.map((line) => [line.x - pad, (line.top ?? line.y) - pad, (Number(line.w) || 0) + pad * 2, Math.max(lineH, Number(line.h) || 0) + pad * 2]),
     ].filter((rect) => Array.isArray(rect) && rect.length >= 4 && rect[2] > 0 && rect[3] > 0);
     if (!rects.length) return null;
     const x1 = Math.max(0, Math.min(...rects.map((r) => r[0])));
@@ -908,11 +937,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   function editorStyleSignature(override) {
     const rest = {};
     Object.keys(override || {}).sort().forEach((key) => {
-      if (key.startsWith("_") || key === "text_override" || key === "font_size") return;
+      if (key.startsWith("_") || key === "text_override" || key === "text_spans" || key === "font_size") return;
       const value = override[key];
       if (value === undefined || value === null || value === "" || value === false) return;
       rest[key] = value;
     });
+    // 구간 위치는 글을 칠 때마다 바뀌므로 부분 스타일이 있는지만 본다.
+    if (override?.text_spans?.length) rest.text_spans = true;
     return JSON.stringify(rest);
   }
 
@@ -923,7 +954,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   }
 
   // 편집 글자를 렌더가 그린 자리·글꼴·크기·외곽선 그대로 DOM으로 그린다(편집 중 그 영역은 항상 마스크 위의 이 글자).
-  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg, vertical = false }) {
+  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg, vertical = false, spans = [], baseStyle = "" }) {
     const t = transformRef.current;
     const s = t.scale || 1;
     const draw = snapshot?.draw || null;
@@ -962,7 +993,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         if (!isDotLine(draw.lines[i - 1].text) && !isDotLine(draw.lines[i].text)) deltas.push(draw.lines[i].y - draw.lines[i - 1].y);
       }
       deltas.sort((a, b) => a - b);
-      const step = deltas.length ? deltas[Math.floor(deltas.length / 2)] : Number(draw.line_height);
+      const step = deltas.length && !draw.rich ? deltas[Math.floor(deltas.length / 2)] : Number(draw.line_height);
       lineImg = step * sizeRatio;
     }
     const trackingImg = Number(draw?.tracking) || 0;
@@ -1034,6 +1065,77 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           color,
           WebkitTextFillColor: color,
           WebkitTextStroke: strokePx > 0 ? `${strokePx * 2}px ${strokeColor}` : "0px transparent",
+        },
+      };
+    }
+
+    if (spans.length) {
+      const color = /^#[0-9a-f]{6}$/i.test(String(override.font_color || "")) ? override.font_color : "#000000";
+      const strokeColor = /^#[0-9a-f]{6}$/i.test(String(override.stroke_color || "")) ? override.stroke_color : "#ffffff";
+      const trackingOf = (path) => Number(editorFontTrackings?.[editorFontFilename(path)]) || 0;
+      const fontFor = (style) => {
+        let path = fontPath;
+        let faux = fauxCssBold;
+        let runWeight = weight;
+        if (style.font_style || style.font_bold !== undefined) {
+          path = style.font_style ? styleFonts[style.font_style] || fontPath : customFont || styleFonts[baseStyle] || fontPath;
+          if (style.font_style) runWeight = null;
+          faux = false;
+          if (style.font_bold ?? isBold) {
+            const boldTarget = editorBoldNext?.[editorFontFilename(path)];
+            if (boldTarget) path = boldTarget;
+            else faux = true;
+          }
+        }
+        const runFamily = editorFontFamily(path);
+        const sizeImg = Math.max(8, Math.round(fontImg * (style.font_scale || 1)));
+        const px = sizeImg * editorFontVisualScale(path) * s;
+        return {
+          css: `${runWeight || (faux ? 700 : 400)} ${px}px ${runFamily ? `"${runFamily}", sans-serif` : "sans-serif"}`,
+          sizeRatio: sizeImg / fontImg,
+          tracking: (trackingImg + trackingOf(path) - trackingOf(fontPath)) * s,
+          variation: runWeight ? `"wght" ${runWeight}` : undefined,
+          color: style.font_color || color,
+        };
+      };
+      // 화면 좌표를 편집 박스 안쪽 좌표로 옮긴다.
+      const dx = t.x + box.offsetX - box.left;
+      const dy = t.y + box.offsetY - box.top;
+      const hasCenter = draw && Number.isFinite(Number(draw.block_y)) && Number.isFinite(Number(draw.visual_top));
+      const centerImg = hasCenter ? Number(draw.block_y) + (Number(draw.visual_top) + Number(draw.visual_bottom)) / 2 : inner[1] + inner[3] / 2;
+      const anchorImg = align === "left" ? inner[0] : align === "right" ? inner[0] + inner[2] : inner[0] + inner[2] / 2;
+      const rich = layoutRichText({
+        text: String(draft ?? ""), spans, lineHeight: lhPx, align, anchorX: dx + anchorImg * s, centerY: dy + centerImg * s, fontFor, measure: measureEditorRun,
+      });
+      const { bounds } = rich;
+      const width = bounds.right - bounds.left + pad * 2 + 2;
+      const height = bounds.bottom - bounds.top + pad * 2;
+      return {
+        fontImg,
+        rich,
+        strokePx,
+        strokeColor,
+        caretAt: rich.caretAt,
+        skew: isItalic ? { transform: "skewX(-11deg)", transformOrigin: `${bounds.left - pad + width / 2}px ${bounds.top - pad + height / 2}px` } : undefined,
+        // 글자는 아래 그림(svg)이 보여 주고, 입력창은 투명하게 두어 입력·한글 조합·실행 취소만 맡는다.
+        style: {
+          position: "absolute",
+          left: bounds.left - pad,
+          top: bounds.top - pad,
+          width,
+          height,
+          padding: pad,
+          margin: 0,
+          boxSizing: "border-box",
+          fontFamily: familyCss,
+          fontSize: fontPx,
+          lineHeight: `${(height - pad * 2) / n}px`,
+          textAlign: align,
+          whiteSpace: "pre",
+          overflow: "hidden",
+          color: "transparent",
+          WebkitTextFillColor: "transparent",
+          WebkitTextStroke: "0px transparent",
         },
       };
     }
@@ -1207,7 +1309,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const fontPx = Math.max(9, Math.round(fontImg * transformRef.current.scale));
     editorSnapshotRef.current = editorSnapshotFrom(imageRef.current, region, key);
     editorPendingTextRef.current = null;
-    setFloatingDraft(text);
+    setEditorDraft(text, override.text_spans);
     setFloatingEditor({ rid: key, stage: toStageRect(rect), fontPx, fontImg, editing: Boolean(edit) });
     onFocusRectRef.current?.(rect);
   }
@@ -1221,7 +1323,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const override = overlayRegionValue(overlayRef.current, open.rid);
     editorSnapshotRef.current = editorSnapshotFrom(imageRef.current, region, open.rid);
     editorPendingTextRef.current = null;
-    setFloatingDraft(editorDraftText(override.text_override ?? baseRegionText(imageRef.current, region), override, region));
+    setEditorDraft(editorDraftText(override.text_override ?? baseRegionText(imageRef.current, region), override, region), override.text_spans);
     setFloatingEditor({ ...open, editing: true });
   }
 
@@ -1242,7 +1344,45 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const value = editorPendingTextRef.current;
     editorPendingTextRef.current = null;
     if (!open || value == null) return;
-    updateRegionOverride(open.rid, { text_override: value }, `text:${open.rid}`);
+    const { spans } = draftRef.current;
+    updateRegionOverride(open.rid, (previous) => ({
+      text_override: value,
+      ...(spans.length || previous.text_spans ? { text_spans: spans } : {}),
+    }), `text:${open.rid}`);
+  }
+
+  function selectEditorRange(el, anchor, focus) {
+    el.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus), focus < anchor ? "backward" : "forward");
+  }
+
+  // 부분 스타일이 있으면 입력창 글자와 보이는 글자의 자리가 달라, 누른 곳을 보이는 배치에서 찾아 커서와 선택을 둔다.
+  function startRichPointer(event) {
+    const el = editorTextareaRef.current;
+    if (!richGeoRef.current || !el || event.target !== el || event.button !== 0) return;
+    event.preventDefault();
+    el.focus();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const offsetFrom = (point) => richGeoRef.current?.offsetAt(point.clientX - bounds.left, point.clientY - bounds.top) ?? el.selectionEnd;
+    const offset = offsetFrom(event);
+    if (event.detail === 2) {
+      const [start, end] = wordRangeAt(el.value, offset);
+      selectEditorRange(el, start, end);
+      return;
+    }
+    if (event.detail >= 3) {
+      const end = el.value.indexOf("\n", offset);
+      selectEditorRange(el, el.value.lastIndexOf("\n", offset - 1) + 1, end < 0 ? el.value.length : end);
+      return;
+    }
+    const anchor = event.shiftKey ? (el.selectionDirection === "backward" ? el.selectionEnd : el.selectionStart) : offset;
+    selectEditorRange(el, anchor, offset);
+    const move = (next) => selectEditorRange(el, anchor, offsetFrom(next));
+    const stop = () => {
+      window.removeEventListener("mousemove", move, true);
+      window.removeEventListener("mouseup", stop, true);
+    };
+    window.addEventListener("mousemove", move, true);
+    window.addEventListener("mouseup", stop, true);
   }
 
   function scheduleEditorCommit() {
@@ -1263,7 +1403,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     editorComposingRef.current = false;
     const wasOpen = Boolean(floatingEditorStateRef.current);
     setFloatingEditor(null);
-    setFloatingDraft("");
+    setEditorDraft("", []);
     if (wasOpen) onFocusRectRef.current?.(null);
     if (fit && wasOpen) vpRef.current.fit();
   }
@@ -2297,14 +2437,24 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           if (fresh.styleSig !== editorSnapshotRef.current?.styleSig && overridesMatch(fresh.renderedOverride, override)) {
             editorSnapshotRef.current = fresh;
             const renderedDraft = fresh.textLayout ? editorDraftText(fresh.textLayout.trim(), override, editorRegion) : "";
-            if (override.text_override == null && renderedDraft && renderedDraft !== floatingDraft) setFloatingDraft(renderedDraft);
+            if (override.text_override == null && renderedDraft && renderedDraft !== floatingDraft) setEditorDraft(renderedDraft, []);
           }
           // 실행 취소·쓰기 방향 전환 등으로 저장된 글이 바뀌면 입력창도 따라간다(입력 중인 글이 없을 때만).
           const storedDraft = typeof override.text_override === "string" ? editorDraftText(override.text_override, override, editorRegion) : null;
-          if (storedDraft != null && storedDraft !== floatingDraft) setFloatingDraft(storedDraft);
+          const storedSpans = normalizeSpans(override.text_spans, (storedDraft ?? "").length);
+          if (storedDraft != null && (storedDraft !== floatingDraft || JSON.stringify(storedSpans) !== JSON.stringify(floatingSpans))) setEditorDraft(storedDraft, storedSpans);
         }
-        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical" });
-        const fontImg = geo.fontImg;
+        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical", spans: floatingSpans, baseStyle: style });
+        richGeoRef.current = geo.rich || null;
+        // 글자를 골라 두면 글꼴·크기·굵기·글자색이 고른 글자에만 적용된다(가로쓰기만).
+        const selected = floatingEditor.editing && choice !== "vertical" && editorCaret.start < Math.min(editorCaret.end, floatingDraft.length)
+          ? { start: editorCaret.start, end: Math.min(editorCaret.end, floatingDraft.length) }
+          : null;
+        const selectedStyle = selected ? stylesFromSpans(floatingSpans, floatingDraft.length)[selected.start] : {};
+        const boxFontImg = geo.fontImg;
+        const fontImg = Math.round(boxFontImg * (selectedStyle.font_scale || 1));
+        const boldNow = selectedStyle.font_bold ?? (override.font_bold === true);
+        const styleNow = selectedStyle.font_style || style;
         const patch = (value, key) => {
           commitEditorText();
           updateRegionOverride(floatingEditor.rid, value, key);
@@ -2321,6 +2471,29 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             setLastStyle(merged);
           }
         };
+        // 고른 글자가 있으면 그 글자에만(spanStyle), 없으면 박스 전체에(boxValue) 적용한다. 글 전체를 고른 것은 박스 전체와 같다.
+        const patchText = (boxValue, spanStyle, key) => {
+          if (!selected) { patch(boxValue, key); return; }
+          const { text, spans } = draftRef.current;
+          const whole = !text.slice(0, selected.start).trim() && !text.slice(selected.end).trim();
+          const cleared = Object.fromEntries(Object.keys(spanStyle).map((name) => [name, null]));
+          const next = whole
+            ? applySpanStyle(spans, text.length, 0, text.length, cleared)
+            : applySpanStyle(spans, text.length, selected.start, selected.end, spanStyle);
+          setEditorDraft(text, next);
+          patch({ ...(whole ? boxValue : {}), text_override: text, text_spans: next }, key ? `${key}:${selected.start}-${selected.end}` : key);
+        };
+        const patchSize = (px) => patchText({ font_size: px }, { font_scale: px / boxFontImg }, `size:${floatingEditor.rid}`);
+        const patchColor = (hex, key) => (colorKey === "font_color"
+          ? patchText({ font_color: hex }, { font_color: hex || null }, key)
+          : patch({ [colorKey]: hex }, key));
+        const clearPartialStyles = () => {
+          const { text, spans } = draftRef.current;
+          const [from, to] = selected ? [selected.start, selected.end] : [0, text.length];
+          const next = applySpanStyle(spans, text.length, from, to, { font_style: null, font_scale: null, font_bold: null, font_color: null });
+          setEditorDraft(text, next);
+          patch({ text_override: text, text_spans: next });
+        };
         // 직전 스타일을 붙일 때는 글꼴 관련 값을 한꺼번에 맞춘다(스타일 버튼과 같은 규칙: 폰트 경로·굵기는 비움).
         const applyLastStyle = () => {
           const last = readLastStyle();
@@ -2335,7 +2508,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         };
         const colorKey = colorPopover === "stroke" ? "stroke_color" : "font_color";
         const hexOr = (value, fallback) => (/^#[0-9a-f]{6}$/i.test(String(value || "")) ? value : fallback);
-        const textColor = hexOr(override.font_color, "#000000");
+        const textColor = hexOr(selectedStyle.font_color || override.font_color, "#000000");
         const outlineColor = hexOr(override.stroke_color, "#ffffff");
         const strokeNow = Number.isFinite(Number(override.stroke_width)) && override.stroke_width !== "" && override.stroke_width != null
           ? Number(override.stroke_width)
@@ -2376,14 +2549,20 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             className={`inplace-toolbar-dock${peek ? " peeking" : ""}${placement?.typingHidden && editorCaret.focused ? " typing" : ""}`}
             style={placement ? { left: placement.left, width: placement.width, top: placement.top } : undefined}
             {...guard}
+            onMouseDownCapture={(event) => {
+              guard.onMouseDownCapture(event);
+              // 고른 글자가 있을 때 버튼을 눌러도 입력창의 선택과 초점을 지킨다.
+              if (selected && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+            }}
           >
             <div ref={toolbarRef} className="inplace-toolbar">
               <div className="inplace-row">
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
+                {selected ? <span className="inplace-selected" title="글자 크기·굵게·글자색·글꼴이 고른 글자에만 적용됩니다">고른 {selected.end - selected.start}자</span> : null}
                 <span className="inplace-group inplace-size" title="글자 크기">
-                  <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, -1, image) }, `size:${floatingEditor.rid}`)}>−</button>
-                  <LiveNumberInput min={8} max={160} value={fontPt} onCommit={(value) => patch({ font_size: fontInputPx(fontImg, value, image) }, `size:${floatingEditor.rid}`)} />
-                  <button type="button" onClick={() => patch({ font_size: stepFontPx(fontImg, 1, image) }, `size:${floatingEditor.rid}`)}>+</button>
+                  <button type="button" onClick={() => patchSize(stepFontPx(fontImg, -1, image))}>−</button>
+                  <LiveNumberInput min={8} max={160} value={fontPt} onCommit={(value) => patchSize(fontInputPx(fontImg, value, image))} />
+                  <button type="button" onClick={() => patchSize(stepFontPx(fontImg, 1, image))}>+</button>
                   <span className="inplace-mini-label">pt</span>
                   {fontRatio ? <span className="inplace-ratio" title="원문 글자 크기 대비 배율">{fontRatio}</span> : null}
                   {onMatchAllFontSize ? (
@@ -2403,7 +2582,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="굵게·기울임">
-                  <button type="button" className={`icon ${override.font_bold === true ? "active" : ""}`} title="굵게 (B)" aria-label="굵게 (B)" aria-pressed={override.font_bold === true} onClick={() => patch({ font_bold: override.font_bold !== true })}><strong style={{ fontWeight: 800 }}>B</strong></button>
+                  <button type="button" className={`icon ${boldNow ? "active" : ""}`} title="굵게 (B)" aria-label="굵게 (B)" aria-pressed={boldNow} onClick={() => patchText({ font_bold: !boldNow }, { font_bold: boldNow === (override.font_bold === true) ? !boldNow : null })}><strong style={{ fontWeight: 800 }}>B</strong></button>
                   <button type="button" className={`icon ${override.font_italic === true ? "active" : ""}`} title="기울임 (I)" aria-label="기울임 (I)" aria-pressed={override.font_italic === true} onClick={() => patch({ font_italic: override.font_italic !== true })}><em style={{ fontStyle: "italic", fontFamily: "Georgia, serif" }}>I</em></button>
                 </span>
                 <span className="inplace-sep" />
@@ -2420,18 +2599,18 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                       <div className="color-popover-title">{colorPopover === "font" ? "글자색" : "외곽선색"}</div>
                       <div className="color-popover-row">
                         {COLOR_PRESETS.map(([hex, label]) => (
-                          <button key={hex} type="button" className="swatch" style={{ background: hex }} title={label} aria-label={label} onClick={() => { patch({ [colorKey]: hex }); setColorPopover(null); }} />
+                          <button key={hex} type="button" className="swatch" style={{ background: hex }} title={label} aria-label={label} onClick={() => { patchColor(hex); setColorPopover(null); }} />
                         ))}
                         {"EyeDropper" in window ? (
                           <button type="button" title="화면에서 색 찍기" onClick={async () => {
-                            try { const r = await new window.EyeDropper().open(); if (r?.sRGBHex) patch({ [colorKey]: r.sRGBHex }); } catch (_e) { /* 취소 */ }
+                            try { const r = await new window.EyeDropper().open(); if (r?.sRGBHex) patchColor(r.sRGBHex); } catch (_e) { /* 취소 */ }
                             setColorPopover(null);
                           }}>스포이드</button>
                         ) : null}
                         <label className="color-custom" title="직접 선택">
-                          <input type="color" value={colorPopover === "font" ? textColor : outlineColor} onChange={(event) => patch({ [colorKey]: event.target.value }, `${colorKey}:${floatingEditor.rid}`)} />
+                          <input type="color" value={colorPopover === "font" ? textColor : outlineColor} onChange={(event) => patchColor(event.target.value, `${colorKey}:${floatingEditor.rid}`)} />
                         </label>
-                        <button type="button" title="기본색으로" onClick={() => { patch({ [colorKey]: "" }); setColorPopover(null); }}>기본</button>
+                        <button type="button" title="기본색으로" onClick={() => { patchColor(""); setColorPopover(null); }}>기본</button>
                       </div>
                     </div>
                   ) : null}
@@ -2466,13 +2645,16 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                   title="선택한 박스의 글자 크기를 글자마다 살짝 다르게 변주합니다 (끔 → 약 → 강)"
                   onClick={() => patch({ char_size_jitter: nextEffectStep(JITTER_STEPS, override.char_size_jitter).value })}
                 >{currentEffectLabel(JITTER_STEPS, override.char_size_jitter)}</button>
+                {floatingSpans.length && choice !== "vertical" ? (
+                  <button type="button" className="preset-chip" title={selected ? "고른 글자를 박스 스타일로 되돌립니다" : "일부 글자에만 준 글꼴·크기·굵기·색을 모두 지웁니다"} onClick={clearPartialStyles}>부분 스타일 지우기</button>
+                ) : null}
               </div>
               <div className="inplace-row styles" role="group" aria-label="글꼴 스타일">
                 {FONT_STYLES.filter(([id]) => id !== "etc").map(([id, _short, label]) => {
                   const activeStyleFonts = editorStyleFontsForSet(fontSet);
                   const family = editorFontFamily(activeStyleFonts?.[id]);
                   return (
-                    <button key={id} type="button" className={`style-sample ${style === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patch({ font_style: id, font_path: "", custom_font_path: "", font_weight: "" })}>
+                    <button key={id} type="button" className={`style-sample ${styleNow === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patchText({ font_style: id, font_path: "", custom_font_path: "", font_weight: "" }, { font_style: id === style ? null : id })}>
                       <span style={family ? { fontFamily: `"${family}", sans-serif` } : undefined}>가</span>
                       <small>{label}</small>
                     </button>
@@ -2481,7 +2663,30 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               </div>
             </div>
           </div>, document.body)}
-          {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} {...guard}>
+          {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} {...guard} onMouseDownCapture={(event) => { guard.onMouseDownCapture(event); startRichPointer(event); }}>
+            {selected && (geo.rich || !editorCaret.focused) ? selectionRects(floatingDraft, selected.start, selected.end, geo.caretAt).map((rect, index) => (
+              <div key={index} className="inplace-selection" style={rect} />
+            )) : null}
+            {geo.rich ? (
+              <svg className="inplace-rich" aria-hidden="true" style={geo.skew}>
+                {["stroke", "fill"].map((pass) => (pass === "stroke" && !(geo.strokePx > 0) ? null : (
+                  <g key={pass}>
+                    {geo.rich.lines.flatMap((line) => line.runs.map((run) => (
+                      <text
+                        key={`${pass}:${run.start}`}
+                        x={line.x + run.x}
+                        y={line.baseline}
+                        fill={pass === "fill" ? run.font.color : geo.strokeColor}
+                        stroke={pass === "fill" ? "none" : geo.strokeColor}
+                        strokeWidth={pass === "fill" ? 0 : geo.strokePx * 2}
+                        strokeLinejoin="round"
+                        style={{ font: run.font.css, letterSpacing: `${run.font.tracking}px`, fontVariationSettings: run.font.variation, whiteSpace: "pre" }}
+                      >{run.text}</text>
+                    )))}
+                  </g>
+                )))}
+              </svg>
+            ) : null}
             {/* 입력하는 대로 바로 반영된다. Esc는 닫기, Cmd/Ctrl+Enter는 렌더 후 다음 대사로(App의 전역 디스패처). */}
             <textarea
               ref={editorTextareaRef}
@@ -2490,7 +2695,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               wrap="off"
               spellCheck={false}
               value={floatingDraft}
-              className="inplace-text"
+              className={`inplace-text${geo.rich ? " rich" : ""}`}
               style={geo.style}
               onFocus={(event) => {
                 if (!event.target.dataset.focusedOnce) {
@@ -2506,10 +2711,21 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               onMouseUp={(event) => syncCaret(event.target)}
               onCompositionStart={() => { editorComposingRef.current = true; }}
               onCompositionEnd={() => { editorComposingRef.current = false; scheduleEditorCommit(); }}
+              onKeyDown={(event) => {
+                // 투명한 입력창은 글자 크기가 섞인 줄을 모르므로 위아래 이동은 보이는 배치로 계산한다.
+                if (!geo.rich || editorComposingRef.current || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                const el = event.target;
+                const backward = el.selectionDirection === "backward";
+                const next = geo.rich.offsetVertical(backward ? el.selectionStart : el.selectionEnd, event.key === "ArrowUp" ? -1 : 1);
+                if (next == null) return;
+                event.preventDefault();
+                selectEditorRange(el, event.shiftKey ? (backward ? el.selectionEnd : el.selectionStart) : next, next);
+              }}
               onChange={(event) => {
                 // 화면(입력창 글자)은 바로 바꾸고, 가이던스 반영·미리보기 요청은 잠깐 모아서 한다.
                 const value = event.target.value;
-                setFloatingDraft(value);
+                setEditorDraft(value, shiftSpans(draftRef.current.spans, draftRef.current.text, value, event.target.selectionEnd));
                 syncCaret(event.target);
                 editorPendingTextRef.current = value;
                 if (!editorComposingRef.current) scheduleEditorCommit();

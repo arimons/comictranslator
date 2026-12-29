@@ -1267,6 +1267,7 @@ python3 run_pipeline.py \
     <tr><td><code>text_override</code></td><td>직접 고친 번역문. 빈 문자열이면 그 영역을 렌더·복원에서 모두 끕니다.</td></tr>
     <tr><td><code>font_size</code>, <code>font_size_delta</code></td><td>글자 크기 지정과 자동 크기에 더하는 보정.</td></tr>
     <tr><td><code>font_style</code>, <code>font_weight</code>, <code>font_path</code>, <code>custom_font_path</code></td><td>글꼴. <code>font_weight</code>는 <code>etc</code> 스타일일 때만 씁니다.</td></tr>
+    <tr><td><code>text_spans</code></td><td>글 일부의 글꼴·크기 배율·굵게·글자색(부분 스타일). 위치는 <code>text_override</code> 기준이고 가로쓰기에서만 그립니다.</td></tr>
     <tr><td><code>font_color</code>, <code>stroke_color</code>, <code>stroke_width</code></td><td>글자색·외곽선색(<code>#RRGGBB</code>)과 외곽선 두께(0〜12). 기본은 검정 글자, 흰 외곽선이고, 두께는 밝은 배경 0(없음), 어두운 배경이나 어두운 그림에 걸친 글자 3입니다.</td></tr>
     <tr><td><code>text_align</code>, <code>rotation_deg</code>(±45), <code>force_horizontal</code>, <code>force_vertical</code></td><td>정렬, 회전, 쓰기 방향 지정.</td></tr>
     <tr><td><code>safe_text_rect</code>, <code>segment_mode</code></td><td>글자 영역 직접 지정, 세그먼트 합치기·나누기.</td></tr>

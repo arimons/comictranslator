@@ -34,6 +34,7 @@ try:
         visual_scale_for_font,
     )
     from pipeline.region_types import TEXT_BASED, region_processing_basis
+    from pipeline.text_spans import baseline_offsets, styled_runs_for_lines
     from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
@@ -63,6 +64,7 @@ except ImportError:
         visual_scale_for_font,
     )
     from region_types import TEXT_BASED, region_processing_basis
+    from text_spans import baseline_offsets, styled_runs_for_lines
     from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
@@ -3865,6 +3867,188 @@ def _draw_vertical_columns(
             unit_idx += 1
 
 
+@dataclass(frozen=True)
+class RichRun:
+    """부분 스타일이 같은 글자 묶음. font_size는 박스 글자 크기와 같은 단위(px)다."""
+
+    text: str
+    font_path: Path
+    font_size: int
+    font_weight: int | None
+    faux_bold: bool
+    fill: tuple[int, int, int]
+
+
+def overlay_rich_lines(
+    override: dict | None,
+    layout: Layout | None,
+    default_font_path: Path,
+    cluster: dict,
+    base_fill: tuple[int, int, int],
+) -> list[list[RichRun]] | None:
+    """수동값의 text_spans를 줄별 RichRun으로 바꾼다. 부분 스타일이 없거나 세로쓰기면 None(박스 전체 스타일로 그린다)."""
+    if not isinstance(override, dict) or not override.get("text_spans") or layout is None:
+        return None
+    if override.get("force_vertical") or layout_columns(layout) or decorative_line_kind(layout.lines):
+        return None
+    if len(layout.lines) > 1 and layout_uses_vertical_dot_runs(layout) and not override.get("force_horizontal"):
+        return None
+    lines = styled_runs_for_lines(str(override.get("text_override") or ""), override.get("text_spans"), layout.lines)
+    if lines is None:
+        return None
+    result: list[list[RichRun]] = []
+    for runs in lines:
+        line: list[RichRun] = []
+        for text, style in runs:
+            merged = dict(override)
+            if "font_style" in style:
+                merged.update({"font_style": style["font_style"], "font_path": "", "custom_font_path": "", "font_weight": None})
+            if "font_bold" in style:
+                merged["font_bold"] = style["font_bold"]
+            path, faux_bold = resolve_overlay_font(merged, default_font_path, cluster)
+            line.append(RichRun(
+                text=text,
+                font_path=path,
+                font_size=max(MIN_FIT_FONT_SIZE, int(round(layout.font_size * style.get("font_scale", 1.0)))),
+                font_weight=overlay_override_font_weight(merged),
+                faux_bold=faux_bold,
+                fill=overlay_override_font_color(style, base_fill),
+            ))
+        result.append(line)
+    return result
+
+
+def _bold_rendering(font_path: Path, font_size: int, font_weight: int | None, faux_bold: bool) -> tuple[int | None, float]:
+    """(적용할 weight, 획을 번지게 할 px). 가변 폰트의 B는 픽셀 팽창 대신 weight axis를 올려 진짜 볼드로 그린다."""
+    if faux_bold and _font_has_weight_axis(str(font_path)):
+        font_weight = min(900, (normalized_font_weight_value(font_weight) or 400) + 300)
+        faux_bold = False
+    extra = clamp(font_size * 0.017, 0.40 * _PAGE_SCALE, 1.35 * _PAGE_SCALE) if faux_bold else 0.0
+    return font_weight, _auto_soft_bold_px(font_path) * _PAGE_SCALE + extra
+
+
+def _run_advance(draw: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont, text: str) -> float:
+    """draw_tracked_text가 text를 그린 뒤 다음 글자가 놓일 자리까지의 거리."""
+    if has_dot_ellipsis_run(text):
+        text = normalize_inline_dot_ellipsis(text)
+    tracking = tracking_for_font(font)
+    decorative = decorative_line_text_width(draw, font, text, vertical_dot_run=False)
+    if decorative is not None:
+        return float(decorative + tracking)
+    return float(sum(draw.textbbox((0, 0), ch, font=glyph_font(font, ch))[2] + tracking for ch in text))
+
+
+class _RichBlock:
+    """부분 스타일이 있는 가로쓰기 글 묶음의 배치와 그리기. 줄 안의 글자는 기준선을 맞추고, 넘쳐도 줄이지 않는다."""
+
+    def __init__(self, draw: ImageDraw.ImageDraw, lines: list[list[RichRun]], layout: Layout, base_font: ImageFont.FreeTypeFont,
+                 font_path: Path, base_weight: int | None, text_align: str, char_size_jitter: float) -> None:
+        self.draw = draw
+        self.lines = lines
+        self.layout = layout
+        self.font_path = font_path
+        self.base_weight = base_weight
+        self.text_align = text_align
+        self.char_size_jitter = char_size_jitter
+        self.base_ascent = base_font.getmetrics()[0]
+        self.bold = {run: _bold_rendering(run.font_path, run.font_size, run.font_weight, run.faux_bold) for line in lines for run in line}
+        factors = [max((run.font_size for run in line), default=layout.font_size) / layout.font_size for line in lines]
+        self.offsets = baseline_offsets(layout.line_height, factors)
+
+    def max_soft_bold(self) -> float:
+        return max((soft for _weight, soft in self.bold.values()), default=0.0)
+
+    def paint_groups(self) -> list[tuple[float, tuple[int, int, int]]]:
+        """따로 번지게 하고 칠해야 하는 (굵힘 px, 글자색) 묶음."""
+        return list(dict.fromkeys((self.bold[run][1], run.fill) for line in self.lines for run in line))
+
+    def font(self, run: RichRun, scale: int = 1) -> ImageFont.FreeTypeFont:
+        return load_font(run.font_path, run.font_size * scale, self.bold[run][0])
+
+    def placed(self, line: list[RichRun], scale: int = 1) -> tuple[list[tuple[RichRun, ImageFont.FreeTypeFont, float]], float, float]:
+        """(글자 묶음, 글꼴, 줄 시작에서의 x) 목록, 줄 폭, 줄 시작 x. x와 폭은 scale배 좌표, 시작 x는 이미지 좌표다."""
+        items = []
+        x = 0.0
+        tracking = 0
+        for run in line:
+            font = self.font(run, scale)
+            items.append((run, font, x))
+            x += _run_advance(self.draw, font, run.text)
+            tracking = tracking_for_font(font)
+        width = max(0.0, x - tracking)
+        if items:
+            first = items[0][0].text[:1]
+            width -= self.draw.textbbox((0, 0), first, font=glyph_font(items[0][1], first))[0]
+        ix, _iy, iw, _ih = self.layout.inner_rect
+        logical = width / scale
+        if len({(run.font_path, run.font_size, self.bold[run][0]) for run in line}) == 1:
+            # 색만 다른 줄은 부분 스타일이 없을 때와 같은 폭으로 재서 글자가 움직이지 않게 한다.
+            logical = text_size(self.draw, self.font(line[0]), "".join(run.text for run in line), vertical_dot_run=False)[0]
+            width = logical * scale
+        start = ix if self.text_align == "left" else ix + iw - logical if self.text_align == "right" else ix + (iw - logical) / 2.0
+        return items, width, start
+
+    def visual_y_bounds(self, stroke_width: int) -> tuple[float, float]:
+        """첫 줄 위쪽(박스 글꼴 기준)을 0으로 본 잉크 상하단."""
+        tops, bottoms = [], []
+        for line, offset in zip(self.lines, self.offsets):
+            for run in line:
+                if not run.text.strip():
+                    continue
+                font = self.font(run)
+                shift = self.base_ascent + offset - font.getmetrics()[0]
+                top, bottom = text_visual_y_bounds(self.draw, font, run.text, stroke_width=stroke_width, vertical_dot_run=False)
+                tops.append(shift + top)
+                bottoms.append(shift + bottom)
+        return min(tops, default=0.0), max(bottoms, default=float(self.layout.font_size))
+
+    def x_bounds(self) -> tuple[float, float]:
+        spans = [(start, start + width) for _items, width, start in (self.placed(line) for line in self.lines)]
+        return min((a for a, _b in spans), default=0.0), max((b for _a, b in spans), default=0.0)
+
+    def render(self, target: ImageDraw.ImageDraw, y: float, scale: int = 1, origin: tuple[float, float] = (0.0, 0.0),
+               stroke_width: int = 0, stroke_fill: tuple[int, int, int] | None = None,
+               group: tuple[float, tuple[int, int, int]] | None = None, stroke_only: bool = False, record: dict | None = None) -> None:
+        """group이 있으면 그 묶음만, stroke_only면 외곽선만(굵힘만큼 더 두껍게) 그린다."""
+        ox, oy = origin
+        base_ascent = load_font(self.font_path, self.layout.font_size * scale, self.base_weight).getmetrics()[0]
+        char_cursor = 0
+        for line, offset in zip(self.lines, self.offsets):
+            items, width, start = self.placed(line, scale)
+            baseline = (y + offset - oy) * scale + base_ascent
+            for run, font, x in items:
+                soft = self.bold[run][1]
+                if group is None or group == (soft, run.fill):
+                    _draw_jittered_tracked_text(
+                        target,
+                        ((start - ox) * scale + x, baseline - font.getmetrics()[0]),
+                        run.text,
+                        run.font_path,
+                        run.font_size * scale,
+                        self.bold[run][0],
+                        stroke_fill if stroke_only else run.fill,
+                        stroke_width=max(1, int(round((stroke_width + soft) * scale))) if stroke_only else stroke_width,
+                        stroke_fill=stroke_fill,
+                        vertical_dot_run=False,
+                        char_size_jitter=self.char_size_jitter,
+                        char_index_offset=char_cursor,
+                        tracking_scale=float(scale),
+                    )
+                char_cursor += len(run.text)
+            if record is not None:
+                metrics = [self.font(run).getmetrics() for run in line] or [(self.base_ascent, 0)]
+                ascent = max(m[0] for m in metrics)
+                record["lines"].append({
+                    "text": "".join(run.text for run in line),
+                    "x": round(float(start), 2),
+                    "y": round(float(y + offset), 2),
+                    "w": int(round(width / scale)),
+                    # 큰 글자까지 덮는 범위. 편집기가 렌더된 글자를 가릴 때 쓴다.
+                    "top": round(float(y + offset + self.base_ascent - ascent), 2),
+                    "h": int(ascent + max(m[1] for m in metrics)),
+                })
+
+
 def draw_text_block_pil(
     pil: Image.Image,
     text: str,
@@ -3884,6 +4068,7 @@ def draw_text_block_pil(
     char_size_jitter: float = 0.0,
     faux_bold: bool = False,
     font_italic: bool = False,
+    rich_lines: list[list[RichRun]] | None = None,
 ) -> tuple[Image.Image, Layout]:
     """draw_text_block의 PIL(RGB) 버전. 페이지를 블록마다 numpy↔PIL로 바꾸지 않도록 PIL 이미지를 그대로 넘긴다."""
     measure_draw = ImageDraw.Draw(pil)
@@ -3891,14 +4076,9 @@ def draw_text_block_pil(
     img_w, img_h = pil.size
     if layout is None:
         layout = choose_layout(measure_draw, text, bbox, (img_w, img_h), font_path, is_unboxed=is_unboxed)
-    # 가변 폰트에 B(faux_bold)가 들어오면 픽셀 팽창 대신 weight axis를 올려 진짜 볼드로 그린다.
-    effective_weight = font_weight
-    use_faux_soft_bold = bool(faux_bold)
-    if use_faux_soft_bold and _font_has_weight_axis(str(font_path)):
-        effective_weight = min(900, (normalized_font_weight_value(font_weight) or 400) + 300)
-        use_faux_soft_bold = False
+    effective_weight, soft_bold_px = _bold_rendering(font_path, layout.font_size, font_weight, bool(faux_bold))
     font = load_font(font_path, layout.font_size, effective_weight)
-    vertical_dot_run = layout_uses_vertical_dot_runs(layout)
+    vertical_dot_run = layout_uses_vertical_dot_runs(layout) and rich_lines is None
 
     ix, iy, iw, ih = layout.inner_rect
     aspect = ih / max(iw, 1)
@@ -3909,6 +4089,13 @@ def draw_text_block_pil(
         stroke_width=text_stroke_width,
         vertical_dot_run=vertical_dot_run,
     )
+    text_align = text_align if text_align in {"left", "center", "right"} else "center"
+    char_size_jitter = overlay_override_char_size_jitter({"char_size_jitter": char_size_jitter})
+    rich = None
+    if rich_lines is not None:
+        rich = _RichBlock(measure_draw, rich_lines, layout, font, font_path, effective_weight, text_align, char_size_jitter)
+        visual_top, visual_bottom = rich.visual_y_bounds(text_stroke_width)
+        soft_bold_px = rich.max_soft_bold()
     edge_mid_y = edge_anchor.get("mid_y") if edge_anchor is not None else None
     edge_inside_inner = edge_mid_y is not None and iy <= float(edge_mid_y) <= iy + ih
     if is_unboxed:
@@ -3926,10 +4113,6 @@ def draw_text_block_pil(
 
     rotation_deg = overlay_override_rotation_deg({"rotation_deg": rotation_deg})
     text_tremble = overlay_override_text_tremble({"text_tremble": text_tremble})
-    char_size_jitter = overlay_override_char_size_jitter({"char_size_jitter": char_size_jitter})
-    extra_bold_px = clamp(layout.font_size * 0.017, 0.40 * _PAGE_SCALE, 1.35 * _PAGE_SCALE) if use_faux_soft_bold else 0.0
-    soft_bold_px = _auto_soft_bold_px(font_path) * _PAGE_SCALE + extra_bold_px
-    text_align = text_align if text_align in {"left", "center", "right"} else "center"
     # 두꺼운 외곽선은 외곽선 전체를 먼저 그리고 글자를 올린다. 글자마다 이어 그리면 다음 글자의 외곽선이 앞 글자 획을 덮는다.
     use_hi_res = soft_bold_px > 0.0 or text_tremble > 0.0 or text_stroke_width >= 2
 
@@ -3960,6 +4143,8 @@ def draw_text_block_pil(
             "visual_bottom": round(float(visual_bottom), 2),
             "lines": [],
         })
+        if rich is not None:
+            draw_record["rich"] = True
 
     columns = layout_columns(layout)
     decorative_kind = None if columns else decorative_line_kind(layout.lines)
@@ -4085,20 +4270,39 @@ def draw_text_block_pil(
         ry0 = max(0, min(by, iy, int(math.floor(y))) - pad)
         rx1 = min(img_w, max(bx + bw, ix + iw) + pad)
         ry1 = min(img_h, max(by + bh, iy + ih) + pad)
+        if rich is not None:
+            # 큰 글자는 박스를 넘칠 수 있다(자동 축소 없음). 넘친 만큼 그릴 범위도 넓힌다.
+            left, right = rich.x_bounds()
+            rx0 = max(0, min(rx0, int(math.floor(left)) - pad))
+            ry0 = max(0, min(ry0, int(math.floor(y + visual_top)) - pad))
+            rx1 = min(img_w, max(rx1, int(math.ceil(right)) + pad))
+            ry1 = min(img_h, max(ry1, int(math.ceil(y + visual_bottom)) + pad))
         rw, rh = max(1, rx1 - rx0), max(1, ry1 - ry0)
 
-        glyph_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
-        _render_block_to(ImageDraw.Draw(glyph_hi), ss, (float(rx0), float(ry0)), text_fill, 0, None, draw_record)
-        if soft_bold_px > 0.0:
-            glyph_hi = _apply_soft_bold_alpha(glyph_hi, text_fill, max(1, int(round(soft_bold_px * ss))))
-
-        if text_stroke_width > 0 and text_stroke_fill is not None:
-            stroke_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
-            eff_stroke = max(1, int(round((text_stroke_width + soft_bold_px) * ss)))
-            _render_block_to(ImageDraw.Draw(stroke_hi), ss, (float(rx0), float(ry0)), text_stroke_fill, eff_stroke, text_stroke_fill, None)
-            hi_layer = Image.alpha_composite(stroke_hi, glyph_hi)
+        if rich is not None:
+            hi_layer = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+            rich_origin = (float(rx0), float(ry0))
+            if text_stroke_width > 0 and text_stroke_fill is not None:
+                rich.render(ImageDraw.Draw(hi_layer), y, ss, rich_origin, text_stroke_width, text_stroke_fill, stroke_only=True)
+            for index, group in enumerate(rich.paint_groups()):
+                glyph_hi = Image.new("RGBA", hi_layer.size, (0, 0, 0, 0))
+                rich.render(ImageDraw.Draw(glyph_hi), y, ss, rich_origin, group=group, record=draw_record if index == 0 else None)
+                if group[0] > 0.0:
+                    glyph_hi = _apply_soft_bold_alpha(glyph_hi, group[1], max(1, int(round(group[0] * ss))))
+                hi_layer = Image.alpha_composite(hi_layer, glyph_hi)
         else:
-            hi_layer = glyph_hi
+            glyph_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+            _render_block_to(ImageDraw.Draw(glyph_hi), ss, (float(rx0), float(ry0)), text_fill, 0, None, draw_record)
+            if soft_bold_px > 0.0:
+                glyph_hi = _apply_soft_bold_alpha(glyph_hi, text_fill, max(1, int(round(soft_bold_px * ss))))
+
+            if text_stroke_width > 0 and text_stroke_fill is not None:
+                stroke_hi = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+                eff_stroke = max(1, int(round((text_stroke_width + soft_bold_px) * ss)))
+                _render_block_to(ImageDraw.Draw(stroke_hi), ss, (float(rx0), float(ry0)), text_stroke_fill, eff_stroke, text_stroke_fill, None)
+                hi_layer = Image.alpha_composite(stroke_hi, glyph_hi)
+            else:
+                hi_layer = glyph_hi
 
         if text_tremble > 0.0:
             hi_layer = _apply_text_tremble_rgba(hi_layer, text_tremble * _PAGE_SCALE * ss, ss)
@@ -4129,7 +4333,10 @@ def draw_text_block_pil(
         render_layer = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(render_layer)
 
-    _render_block_to(draw, 1, (0.0, 0.0), text_fill, text_stroke_width, text_stroke_fill, draw_record)
+    if rich is not None:
+        rich.render(draw, y, stroke_width=text_stroke_width, stroke_fill=text_stroke_fill, record=draw_record)
+    else:
+        _render_block_to(draw, 1, (0.0, 0.0), text_fill, text_stroke_width, text_stroke_fill, draw_record)
 
     if render_layer is not None and base_rgba is not None:
         cx = float(bbox[0]) + float(bbox[2]) / 2.0
@@ -6486,6 +6693,7 @@ def _apply_text_overlay_unlocked(
             char_size_jitter=char_size_jitter,
             faux_bold=faux_bold,
             font_italic=font_italic,
+            rich_lines=overlay_rich_lines(override, layout, font_path, cluster, text_fill),
         )
         rendered_count += 1
     set_stroke_tracking(0)

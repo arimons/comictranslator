@@ -1,6 +1,7 @@
 // 글자 입히기(overlay) 수동값을 저장 가능한 범위로 정리하는 순수 함수.
 // App.jsx에서 그대로 옮겼고 proof/src/test_overlay_normalize.mjs가 검사한다.
 import { OVERLAY_MIN_RECT_SIZE } from "./lib.js";
+import { normalizeSpans } from "./textSpans.js";
 
 export function normalizedFontSizeDelta(value) {
   const parsed = Number(value || 0);
@@ -104,6 +105,12 @@ export function normalizeOverlayRegionOverride(value) {
   }
   if (next.font_style !== "etc") {
     delete next.font_weight;
+  }
+  if ("text_spans" in next) {
+    // 부분 스타일은 직접 고친 글의 위치를 가리키므로 그 글이 없으면 뜻이 없다.
+    const spans = typeof next.text_override === "string" ? normalizeSpans(next.text_spans, next.text_override.length) : [];
+    if (spans.length) next.text_spans = spans;
+    else delete next.text_spans;
   }
   return next;
 }

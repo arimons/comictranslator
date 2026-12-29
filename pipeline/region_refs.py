@@ -911,7 +911,7 @@ def _reading_order_key(rect: list[int] | None) -> tuple[float, float]:
 
 
 # 고정 글을 합친 값에서 빼는 키: 글이 길어졌으니 크기·박스는 다시 맞춘다.
-_COMBINED_DROP_KEYS = {"text_override", "font_size", "font_size_delta", "safe_text_rect", ANCHOR_FIELD, "_migrated"}
+_COMBINED_DROP_KEYS = {"text_override", "text_spans", "font_size", "font_size_delta", "safe_text_rect", ANCHOR_FIELD, "_migrated"}
 
 
 def reconcile_overlay_guidance(

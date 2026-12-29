@@ -448,6 +448,7 @@ def _render_text_layer_rgba_unlocked(
             char_size_jitter=rto.overlay_override_char_size_jitter(override),
             faux_bold=faux_bold,
             font_italic=rto.overlay_override_font_italic(override),
+            rich_lines=rto.overlay_rich_lines(override, layout, font_path, cluster, text_fill),
         )
         drawn.append(item)
     rto.set_stroke_tracking(0)
