@@ -5826,6 +5826,30 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
   html.touch-ui input[type="range"] { min-height: 32px; }
 }
 
+/* 세로로 든 태블릿의 글자 입히기: 대사 목록이 높이를 나눠 갖지 않게 한다.
+   편집 양식을 자르지 않고 크게 다 펼치고, 대사 목록은 패널을 아래로 스크롤해서 본다. */
+@media (min-width: 601px) and (orientation: portrait) {
+  html.touch-ui .app.workspace-mode.overlay-mode .tools.open { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools.open > .selected-overlay-section { flex: 0 0 auto; min-height: 0; overflow: visible; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools.open > .dialogue-section { flex: 0 0 auto; overflow: visible; }
+  html.touch-ui .overlay-mode .dialogue-section .dialogue-list { flex: 0 0 auto; overflow: visible; }
+  html.touch-ui .overlay-mode .dialogue-list-head { position: static; }
+
+  html.touch-ui .overlay-mode .tools .overlay-single-size-bar { gap: 10px 6px; }
+  html.touch-ui .overlay-mode .tools .overlay-box-actions { flex-wrap: wrap; }
+  html.touch-ui .overlay-mode .tools .overlay-box-actions button { white-space: nowrap; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools .font-style-toolbar { gap: 6px; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools.open .font-style-toolbar button { min-height: 46px; font-size: 12px; }
+
+  html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 8px; max-height: none; overflow: visible; }
+  html.touch-ui .overlay-mode .tools .overlay-style-fields .compact-field label { margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--text); }
+  html.touch-ui .overlay-mode .tools .overlay-style-fields :is(.color-field, .stroke-width-row) { gap: 8px; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields button:not(.swatch) { min-height: 46px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields .swatch { width: 46px; min-width: 46px; height: 46px; min-height: 46px; }
+  html.touch-ui .overlay-mode .tools .overlay-style-fields input[type="color"] { flex: 0 0 64px; width: 64px; height: 46px; }
+  html.touch-ui .overlay-mode .tools .overlay-style-fields .compact-field input[type="number"] { width: 100px; min-height: 46px; text-align: center; }
+}
+
 /* 아래 조작 막대 */
 .touch-bar-group { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .status-bar.touch-bar { padding: 6px 12px; gap: 12px; align-items: center; font-family: inherit; }
