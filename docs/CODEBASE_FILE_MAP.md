@@ -66,7 +66,7 @@ NEW_COMIC_TRANSLATOR/
 │       ├── EditorCanvas.jsx      # Step 3 영역 분석 캔버스 (Konva)
 │       ├── OverlayCanvas.jsx     # Step 5 텍스트 오버레이 편집 캔버스 (Konva)
 │       ├── FloatingPanel.jsx     # 캔버스 위 드래그·접기·선택영역 자동 회피 플로팅 패널
-│       ├── DialogueList.jsx      # 글자 입히기 탭 대사 리스트 (원문·번역·검수 상태·필터)
+│       ├── DialogueList.jsx      # 글자 입히기 탭 대사 리스트 (원문·번역·검수 상태·필터) 세로 태블릿에서는 스스로 스크롤하지 않고 패널 스크롤을 따른다
 │       ├── AiErasePanel.jsx      # AI 글자 지우기: 확인 창 + 진행·후보·적용 카드 (이미지 편집 모델, 영역 모드와 쪽 전체 모드)
 │       ├── ImageGenerationPanel.jsx # 이미지 생성 권장 배지·미검토 생성 후보 비교 대화상자
 │       ├── PageJump.jsx          # 상단의 [쪽 번호] / 전체 쪽수 입력 이동
