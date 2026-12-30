@@ -62,7 +62,7 @@
 - **다른 박스 클릭:** 닫지 않고 그 박스로 확대를 옮긴다.
 - **‘클릭 시 박스 확대’ 체크(캔버스 왼쪽 아래, 기본 켬):** 끄면 클릭은 선택만 한다(툴바 없음, 오른쪽 패널로 지정). 브라우저에 저장한다(`comic-translator-overlay-focus-on-click`).
 - **외곽선 기본 두께(2026-12-28 조정):** 밝은 배경은 0(`TEXT_STROKE_WIDTH`), 어두운 배경이나 어두운 그림에 걸친 글자는 흰 외곽선 3(`DARK_TEXT_STROKE_WIDTH`)이다. 세로 1920px 이하는 3px로 고정하고 더 큰 페이지만 비율로 키운다. 2 이상이면 이웃 글자의 외곽선이 붙으므로 아래 자간 연동이 보정한다. 박스별로는 바꿀 수 있다.
-- **굵게(B, 2026-12-29):** B를 켜면 같은 글꼴의 한 단계 굵은 파일로 바꾼다. 기본 세트에서 Normal은 KoPub돋움 Light라 B를 켜면 Medium이 되고, Bold 버튼은 더 굵은 파일이 없어 획을 번지게 해서 굵힌다. 짝은 `pipeline/font_sets.py`의 `TRUE_BOLD_NEXT_BY_FILENAME`에 있다.
+- **굵게(B, 2026-12-29):** B를 켜면 같은 글꼴의 한 단계 굵은 파일로 바꾼다. 기본 세트에서 Normal은 KoPub돋움 Light라 B를 켜면 Medium이 되고, Bold 버튼에서 켜면 본고딕 Heavy 장체(`HanGothicCond-Heavy.otf`, 폭 92%, 자간 -2.4%)가 된다(2026-12-30). 전에는 획을 번지게 해서 글자끼리 붙었고, 이 파일이 없는 기기에서는 지금도 그렇게 굵힌다. 짝은 `pipeline/font_sets.py`의 `TRUE_BOLD_NEXT_BY_FILENAME`에 있다.
 - **부분 스타일(2026-12-29):** 글 편집 중 글자를 골라 두면 툴바의 크기·B·글자색·글꼴이 고른 글자에만 적용된다. 고른 글자가 없거나 글 전체를 골랐으면 박스 전체에 적용한다. 가로쓰기에서만 쓴다.
   - 저장: 영역 수동값의 `text_spans`(`start`, `end`, `font_style`, `font_scale`, `font_bold`, `font_color`). 위치는 `text_override` 안의 UTF-16 위치이고, 크기는 박스 글자 크기에 대한 배율이라 박스 크기를 바꾸면 함께 커지고 작아진다. 영역을 합치면 글의 위치가 달라지므로 버린다.
   - 배치: 한 줄 안의 글자는 기준선을 맞추고, 줄 자리는 그 줄의 가장 큰 글자를 따른다. 넘쳐도 줄이거나 줄을 다시 나누지 않는다(사용자 결정). 렌더러는 `pipeline/text_spans.py`와 `_RichBlock`, 편집기는 `frontend/src/textSpans.js`이며 두 곳의 줄 간격 계산(`RICH_ASCENT_SHARE`)이 같아야 한다.

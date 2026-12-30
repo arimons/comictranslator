@@ -23,7 +23,8 @@ from fontTools.ttLib import TTFont
 HINTING_TABLES = ("fpgm", "prep", "cvt ", "hdmx", "LTSH", "VDMX")
 
 
-def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: str) -> None:
+def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: str, tracking: float = 0.0) -> None:
+    delta = round(tracking * font["head"].unitsPerEm)
     cff = font["CFF "].cff
     top_dict = cff.topDictIndex[0]
     charstrings = top_dict.CharStrings
@@ -34,8 +35,11 @@ def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: 
     for gid, name in enumerate(font.getGlyphOrder()):
         advance, lsb = hmtx[name]
         new_adv = int(round(advance * scale))
+        # 자간은 글자 양옆에 반씩 나눈다. 폭이 거의 없는 글자는 그대로 둔다.
+        shift = delta if new_adv > abs(delta) * 2 else 0
+        new_adv += shift
         pen = T2CharStringPen(width=new_adv, glyphSet=None)
-        tpen = TransformPen(pen, (scale, 0, 0, 1, 0, 0))
+        tpen = TransformPen(pen, (scale, 0, 0, 1, shift // 2, 0))
         glyph_set[name].draw(tpen)
         if is_cid:
             fd_index = top_dict.FDSelect[gid]
@@ -45,7 +49,7 @@ def _condense_cff(font: TTFont, scale: float, ps_name: str, family: str, style: 
         else:
             cs = pen.getCharString(private=top_dict.Private)
         charstrings[name] = cs
-        hmtx[name] = (new_adv, int(round(lsb * scale)))
+        hmtx[name] = (new_adv, int(round(lsb * scale)) + shift // 2)
 
     if is_cid:
         for fd in top_dict.FDArray:
@@ -105,9 +109,7 @@ def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, st
         if tracking:
             _tighten_glyf(font, tracking)
     elif "CFF " in font:
-        if tracking:
-            raise ValueError("--tracking은 TrueType(glyf) 글꼴만 지원한다")
-        _condense_cff(font, scale, ps_name, family, style)
+        _condense_cff(font, scale, ps_name, family, style, tracking)
     else:
         raise ValueError(f"지원하지 않는 글꼴 윤곽 형식: {src}")
 

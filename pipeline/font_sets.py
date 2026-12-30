@@ -199,6 +199,8 @@ TRUE_BOLD_NEXT_BY_FILENAME: dict[str, str] = {
     "KoPub Dotum_Pro Light.otf": "KoPub Dotum_Pro Medium.otf",
     "KpDotumT-Light.ttf": "KpDotumT-Medium.ttf",
     "KpDotumT-Medium.ttf": "KpDotumT-Bold.ttf",
+    # KoPub돋움에는 Bold보다 굵은 파일이 없다. 획을 번지게 하면 글자끼리 붙고 속공간이 메워져 본고딕 Heavy 장체를 쓴다.
+    "KpDotumT-Bold.ttf": "HanGothicCond-Heavy.otf",
     "KpBatangT-Medium.ttf": "KpBatangT-Bold.ttf",
 }
 

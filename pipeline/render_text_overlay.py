@@ -2013,7 +2013,7 @@ def synthetic_dot_radius_for_font(font: ImageFont.FreeTypeFont | None = None, fo
         stem = Path(getattr(font, "path", "")).stem
     except Exception:
         stem = ""
-    if stem in {"Freesentation-6SemiBold", "Freesentation-7Bold", "Pretendard-Black"}:
+    if stem in {"Freesentation-6SemiBold", "Freesentation-7Bold", "Pretendard-Black", "HanGothicCond-Heavy"}:
         ratio = 0.070
     elif stem in {Path(_FONT_SERIF_EMPHASIS).stem, Path(_FONT_MEMORY_SERIF).stem}:
         ratio = 0.060
