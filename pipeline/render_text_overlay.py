@@ -6172,6 +6172,34 @@ def restore_deleted_overlay_boxes(
     return restored
 
 
+def _translated_in_split_sibling(region: dict, regions: list[dict], clusters: list[dict]) -> bool:
+    """나눈 말풍선의 원문이 함께 나뉜 형제의 번역에 이미 들어 있는지. 원문 줄의 가운데가 이 칸에만 들면 그렇다고 본다."""
+    parent, rect = region.get("split_parent_rect"), region.get("bubble_rect")
+    if not parent or not rect:
+        return False
+
+    def inside(x: float, y: float, box: list[int]) -> bool:
+        return box[0] <= x < box[0] + box[2] and box[1] <= y < box[1] + box[3]
+
+    siblings = {
+        str(r.get("region_ref")): r["bubble_rect"] for r in regions
+        if r is not region and r.get("split_parent_rect") == parent and r.get("bubble_rect")
+    }
+    for cluster in clusters:
+        sibling_rect = siblings.get(str(cluster.get("overlay_ref") or ""))
+        if sibling_rect is None or not str(cluster.get("text_translated") or "").strip():
+            continue
+        for detail in cluster.get("matched_cluster_details") or []:
+            for line in detail.get("lines") or []:
+                box = line.get("bbox")
+                if not box or len(box) != 4:
+                    continue
+                center = (box[0] + box[2] / 2, box[1] + box[3] / 2)
+                if inside(*center, rect) and not inside(*center, sibling_rect):
+                    return True
+    return False
+
+
 def restore_untranslated_regions(
     image: np.ndarray,
     original: np.ndarray | None,
@@ -6185,6 +6213,7 @@ def restore_untranslated_regions(
     """OCR/integrated에서 빠진 masked region은 빈칸 방지용으로 원본을 복원한다.
 
     사용자가 글자를 직접 입력한 영역(manual_text_keys)은 그 글자를 그리므로 복원하지 않는다.
+    번역한 뒤 말풍선을 나눠 원문이 형제 쪽 번역에 들어 있는 칸도 복원하지 않는다. 번역문을 옮겨 적을 빈 말풍선으로 둔다.
 
     clusters가 영역 참조 방식(overlay_ref_mode)이면 번호가 아니라 영역 참조로 번역 여부·억제를 판단한다.
     """
@@ -6241,6 +6270,9 @@ def restore_untranslated_regions(
         if ref_mode and region.get("region_ref") in covered_refs:
             continue
         if region_id in covered_region_ids or (anchor_ids and bool(anchor_ids & covered_anchor_ids)):
+            continue
+
+        if ref_mode and _translated_in_split_sibling(region, data["regions"], clusters):
             continue
 
         rect = region.get("bubble_rect") or region.get("unboxed_rect") or region.get("erase_rect")
