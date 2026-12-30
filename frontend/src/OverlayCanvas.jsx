@@ -39,7 +39,7 @@ import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
-import { placeQuickBar, rotatedBounds } from "./quickBarPlace.js";
+import { placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.js";
 import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
@@ -303,6 +303,25 @@ function typesText(target) {
   return ["TEXTAREA", "SELECT"].includes(target.tagName) || Boolean(target.isContentEditable);
 }
 
+// 세로쓰기 입력창에서 글자와 띄어쓰기가 실제로 차지하는 높이(글자 크기 대비). 글꼴마다 달라, 렌더와 같은 간격으로 맞추려면 재야 한다.
+// 그려 둔 글자가 없을 때 쓰는 세로쓰기 글자 간격(글자 크기 대비). 렌더러 vertical_line_offsets의 보통 값이다.
+const VERTICAL_STEP_RATIO = 0.94;
+const verticalAdvanceCache = new Map();
+function verticalAdvances(familyCss, weight) {
+  const key = `${weight} ${familyCss}`;
+  if (!verticalAdvanceCache.has(key)) {
+    const probe = document.createElement("span");
+    Object.assign(probe.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre", writingMode: "vertical-rl", textOrientation: "upright", letterSpacing: "0", fontFamily: familyCss, fontWeight: String(weight), fontSize: "100px" });
+    document.body.append(probe);
+    const heightOf = (text) => { probe.textContent = text; return probe.getBoundingClientRect().height / 100; };
+    const glyph = heightOf("가") || 1;
+    const space = heightOf("가 가") - glyph * 2;
+    probe.remove();
+    verticalAdvanceCache.set(key, { glyph, space });
+  }
+  return verticalAdvanceCache.get(key);
+}
+
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 // 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
@@ -321,6 +340,12 @@ const TOOLBAR_GAP_ABOVE = ROTATION_HANDLE_OFFSET + 14;
 const TOOLBAR_GAP_BELOW = 10;
 const TOOLBAR_VIEWPORT_MARGIN = 4;
 const TOOLBAR_HEIGHT_GUESS = 300;
+// 세로쓰기는 글이 위아래로 길어지므로 툴바를 세로로 접어 박스 옆에 둔다: 폭, 박스와의 간격, 첫 측정 전 높이 추정값(px)
+const SIDE_TOOLBAR_WIDTH = TOUCH_UI ? 300 : 248;
+const SIDE_TOOLBAR_GAP = ROTATION_HANDLE_RADIUS + 9;
+const SIDE_TOOLBAR_HEIGHT_GUESS = 440;
+// 캔버스 왼쪽 도구 칸 폭(px)
+const LOCAL_TOOLS_WIDTH = 56;
 // 보이는 화면이 이보다 많이 줄면 화면 키보드가 뜬 것으로 본다(px). 외장 키보드의 보조 막대는 이보다 낮다.
 const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
@@ -349,6 +374,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const quickBarRef = useRef(null);
   const [quickBarSize, setQuickBarSize] = useState(QUICK_BAR_SIZE_GUESS);
   const [toolbarHeight, setToolbarHeight] = useState(TOOLBAR_HEIGHT_GUESS);
+  const [sideToolbarHeight, setSideToolbarHeight] = useState(SIDE_TOOLBAR_HEIGHT_GUESS);
   const floatingEditorStateRef = useRef(null);
   const onFocusRectRef = useRef(null);
   onFocusRectRef.current = onFocusRect;
@@ -1068,18 +1094,29 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       // 세로쓰기: 줄 하나가 열 하나이고 첫 줄이 오른쪽 열이다(렌더러 _draw_vertical_columns와 같은 배치).
       // 입력창을 세로쓰기(vertical-rl)로 두어 Enter가 왼쪽에 새 열을 만든다. 커서는 브라우저 기본 커서를 쓴다.
       const vc = draw?.vertical_columns || null;
-      const stepImg = (vc ? Number(vc.step) * sizeRatio : 0) || Math.max(fontImg * 1.05, fontImg);
+      // 글자 간격은 렌더가 실제로 그린 같은 열의 이웃 글자 사이 거리에서 읽는다(기록된 step은 줄 높이라 실제보다 넓다).
+      const solid = (line) => line && !/^[.．・…·\s]*$/.test(String(line.text || ""));
+      const steps = (draw?.lines || []).slice(1).map((line, i) => [draw.lines[i], line])
+        .filter(([a, b]) => solid(a) && solid(b) && (a.column ?? 0) === (b.column ?? 0) && b.y > a.y)
+        .map(([a, b]) => b.y - a.y).sort((a, b) => a - b);
+      const spaceImg = (Number(vc?.step ?? draw?.line_height) * sizeRatio || fontImg * 1.05) * 0.5;
+      const stepImg = (steps.length ? steps[Math.floor(steps.length / 2)] * sizeRatio : 0) || fontImg * VERTICAL_STEP_RATIO;
       const colWImg = (vc ? Number(vc.column_width) * sizeRatio : 0) || fontImg;
       const gapImg = (vc ? Number(vc.gap) * sizeRatio : 0) || Math.round(fontImg * 0.3);
       // 띄어쓰기는 렌더러처럼 반 칸으로 센다(VERTICAL_SPACE_RATIO).
-      const unitCounts = lines.map((line) => Math.max(1, [...line.replace(/\s+/g, " ").trim()].reduce((sum, ch) => sum + (ch === " " ? 0.5 : 1), 0)));
+      const unitCounts = lines.map((line) => Math.max(1, [...line.replace(/\s+/g, " ").trim()].reduce((sum, ch) => sum + (ch === " " ? spaceImg / stepImg : 1), 0)));
       const maxUnits = Math.max(1, ...unitCounts);
+      const advance = verticalAdvances(familyCss, weight || (fauxCssBold ? 700 : 400));
+      const letterPx = stepImg * s - advance.glyph * fontPx;
       const pitchPx = (colWImg + gapImg) * s;
       const stepPx = stepImg * s;
       const contentW = n * colWImg * s + (n - 1) * gapImg * s;
       const contentH = maxUnits * stepPx;
-      const width = contentW + pad * 2 + 2;
-      const height = contentH + pad * 2;
+      // Hand처럼 크게 그리는 글꼴은 글자가 칸보다 커서, 넘치는 만큼 입력창을 넓혀 잘리지 않게 한다.
+      const overX = Math.max(0, (fontPx - colWImg * s) / 2);
+      const overY = Math.max(0, advance.glyph * fontPx - stepPx);
+      const width = contentW + (pad + overX) * 2 + 2;
+      const height = contentH + pad * 2 + overY;
       const left = t.x + (inner[0] + inner[2] / 2) * s - width / 2;
       const top = t.y + (inner[1] + inner[3] / 2) * s - height / 2;
       const color = /^#[0-9a-f]{6}$/i.test(String(override.font_color || "")) ? override.font_color : "#000000";
@@ -1093,7 +1130,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           top: top + box.offsetY - box.top,
           width,
           height,
-          padding: pad,
+          padding: `${pad}px ${pad + overX}px ${pad + overY}px`,
           margin: 0,
           boxSizing: "border-box",
           writingMode: "vertical-rl",
@@ -1104,7 +1141,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           fontWeight: weight || (fauxCssBold ? 700 : "normal"),
           fontVariationSettings: weight ? `"wght" ${weight}` : undefined,
           transform: isItalic ? "skewX(-11deg)" : undefined,
-          letterSpacing: `${Math.max(0, stepPx - fontPx)}px`,
+          letterSpacing: `${letterPx}px`,
+          wordSpacing: `${spaceImg * s - letterPx - advance.space * fontPx}px`,
           // 세로쓰기에서 left·center·right는 열의 위·가운데·아래 맞춤이 된다(렌더러와 같다).
           textAlign: align,
           whiteSpace: "pre",
@@ -1304,9 +1342,32 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     return hostRef.current?.closest(".app") || document.body;
   }
 
-  // 툴바 자리(컨테이너 기준): 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
+  // 세로쓰기 툴바를 박스 옆에 둘 수 있으면 그 자리(화면 좌표). 휴대폰 폭이거나 양옆이 좁으면 null이고, 그때는 위아래에 둔다.
+  function sideToolbarSpot(box, text = null) {
+    const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
+    if (!wrapBounds || window.innerWidth <= 600) return null;
+    const boxLeft = wrapBounds.left + box.left;
+    const extent = [boxLeft, boxLeft + box.width];
+    return placeSideToolbar({
+      box: extent,
+      text: text ? [boxLeft + text.left, boxLeft + text.left + text.width] : extent,
+      width: SIDE_TOOLBAR_WIDTH,
+      area: [wrapBounds.left + LOCAL_TOOLS_WIDTH, wrapBounds.right - TOOLBAR_VIEWPORT_MARGIN],
+      gap: SIDE_TOOLBAR_GAP,
+    });
+  }
+
+  // 확대할 때 툴바 자리를 비워 둔다: 가로쓰기는 위쪽, 세로쓰기는 오른쪽.
+  function zoomToEditorBox(rect, vertical) {
+    const reserved = SIDE_TOOLBAR_WIDTH + SIDE_TOOLBAR_GAP;
+    // 캔버스가 좁아 옆에 둘 수 없으면 글만 작아지므로 비우지 않는다.
+    const side = vertical && window.innerWidth > 600 && (hostRef.current?.clientWidth || 0) * 0.6 >= reserved;
+    vpRef.current.zoomToRect(rect, 0.72, side ? 0 : toolbarInsetTop(), side ? reserved : 0);
+  }
+
+  // 툴바 자리(컨테이너 기준): 세로쓰기는 박스 옆. 그 밖에는 박스 바로 위. 모자라면 박스 아래, 둘 다 안 되면 위·아래 끝 중 박스를 덜 가리는 쪽.
   // 화면 키보드가 떠 있으면 실제로 보이는 범위(visualViewport) 안에서 고른다.
-  function toolbarPlacement(box, handleBelow = false) {
+  function toolbarPlacement(box, handleBelow = false, sideSpot = null) {
     const wrapBounds = hostRef.current?.parentElement?.getBoundingClientRect();
     if (!wrapBounds) return null;
     const visual = window.visualViewport;
@@ -1314,7 +1375,22 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const viewTop = keyboard ? visual.offsetTop : 0;
     // 터치 화면에서는 아래 조작 막대(실행 취소·적용)를 덮지 않는다.
     const viewBottom = Math.min(TOUCH_UI && window.innerWidth > 600 ? wrapBounds.bottom : window.innerHeight, keyboard ? viewTop + visual.height : Infinity);
+    const container = toolbarContainer();
+    const origin = container.getBoundingClientRect();
     const boxTop = wrapBounds.top + box.top;
+    if (sideSpot) {
+      const min = Math.max(viewTop, wrapBounds.top) + TOOLBAR_VIEWPORT_MARGIN;
+      const max = Math.min(viewBottom, wrapBounds.bottom) - TOOLBAR_VIEWPORT_MARGIN;
+      const y = Math.max(min, Math.min(boxTop + (box.height - sideToolbarHeight) / 2, max - sideToolbarHeight));
+      return {
+        side: sideSpot.side,
+        width: SIDE_TOOLBAR_WIDTH,
+        maxHeight: Math.max(160, Math.round(max - min)),
+        left: Math.round(sideSpot.left - origin.left + container.scrollLeft),
+        top: Math.round(y - origin.top + container.scrollTop),
+        typingHidden: false,
+      };
+    }
     const boxBottom = boxTop + box.height;
     const first = viewTop + TOOLBAR_VIEWPORT_MARGIN;
     const last = viewBottom - TOOLBAR_VIEWPORT_MARGIN - toolbarHeight;
@@ -1330,9 +1406,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       covers = overlap(top) > 0;
     }
     // 휴대폰 폭에서는 왼쪽 도구 칸이 없으므로 화면 폭을 다 쓴다
-    const across = window.innerWidth <= 600 ? { left: 6, width: window.innerWidth - 12 } : { left: wrapBounds.left + 56, width: Math.max(240, wrapBounds.width - 64) };
-    const container = toolbarContainer();
-    const origin = container.getBoundingClientRect();
+    const across = window.innerWidth <= 600 ? { left: 6, width: window.innerWidth - 12 } : { left: wrapBounds.left + LOCAL_TOOLS_WIDTH, width: Math.max(240, wrapBounds.width - LOCAL_TOOLS_WIDTH - 8) };
     return {
       width: across.width,
       left: Math.round(across.left - origin.left + container.scrollLeft),
@@ -1363,7 +1437,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     selectRegionId(key);
     selectedRegionRef.current = key;
     // 한쪽 축이 거의 찰 만큼 확대한다. 캔버스 위쪽 화면(타이틀 영역)으로 모자라는 툴바 자리만큼은 캔버스 안에 비워 둔다.
-    vpRef.current.zoomToRect(rect, 0.72, toolbarInsetTop());
+    zoomToEditorBox(rect, overlayWritingModeChoice(override, overlayLayoutEntry(imageRef.current, region)) === "vertical");
     focusOpenedAtRef.current = Date.now();
     const text = editorDraftText(override.text_override ?? baseRegionText(imageRef.current, region), override, region);
     const fontImg = Number(override.font_size) || overlayItemFontSize(region) || 24;
@@ -1504,7 +1578,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   useLayoutEffect(() => {
     const height = toolbarRef.current?.offsetHeight;
-    if (height && Math.abs(height - toolbarHeight) > 1) setToolbarHeight(height);
+    const isSide = toolbarRef.current?.classList.contains("side");
+    if (height && Math.abs(height - (isSide ? sideToolbarHeight : toolbarHeight)) > 1) (isSide ? setSideToolbarHeight : setToolbarHeight)(height);
     const bar = quickBarRef.current;
     if (bar?.offsetWidth && (bar.offsetWidth !== quickBarSize[0] || bar.offsetHeight !== quickBarSize[1])) setQuickBarSize([bar.offsetWidth, bar.offsetHeight]);
   });
@@ -2357,6 +2432,21 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const editorRegion = floatingEditor
     ? overlayControlItems(image, overlayGuidance).find((region) => overlayItemKey(region) === String(floatingEditor.rid))
     : null;
+
+  // 확대한 채로 쓰기 방향을 바꾸면 툴바가 위와 옆 사이를 옮겨 가므로, 그 자리가 비도록 다시 맞춘다.
+  const editorVertical = floatingEditor && editorRegion
+    ? overlayWritingModeChoice(overlayRegionValue(overlayGuidance, floatingEditor.rid), overlayLayoutEntry(image, editorRegion)) === "vertical"
+    : null;
+  const editorModeRef = useRef({ rid: null, vertical: null });
+  useEffect(() => {
+    const last = editorModeRef.current;
+    const rid = floatingEditor?.rid ?? null;
+    editorModeRef.current = { rid, vertical: editorVertical };
+    if (rid == null || last.rid !== rid || last.vertical == null || editorVertical == null || last.vertical === editorVertical) return;
+    const rect = selectedBoxRect(editorRegion, overlayRegionValue(overlayGuidance, rid));
+    if (rect) zoomToEditorBox(rect, editorVertical);
+  }, [floatingEditor?.rid, editorVertical]);
+
   let sourcePeekRect = null; // 이번 렌더에서 원문 조각이 놓인 자리. 빠른 크기 막대가 피한다.
 
   return (
@@ -2481,11 +2571,15 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         k = Math.min(k, (wrapW * 0.4) / src[2], (wrapH * 0.85) / src[3]);
         const rightLeft = host.offsetLeft + box.x + box.width + SOURCE_PEEK_GAP;
         // 박스 양옆 중 넓은 쪽에도 안 들어가면 그 폭에 맞춰 줄여 글을 덮지 않게 한다(너무 좁으면 읽을 수 있는 폭까지만).
-        const sideRoom = Math.max(wrapW - 4 - rightLeft, host.offsetLeft + box.x - SOURCE_PEEK_GAP - 4);
+        // 세로쓰기 툴바가 박스 옆에 있으면 그 반대쪽에 둔다.
+        const toolbarSide = editorVertical ? sideToolbarSpot(focusEditorBox(box))?.side : null;
+        const roomRight = toolbarSide === "right" ? 0 : wrapW - 4 - rightLeft;
+        const roomLeft = toolbarSide === "left" ? 0 : host.offsetLeft + box.x - SOURCE_PEEK_GAP - 4;
+        const sideRoom = Math.max(roomRight, roomLeft);
         k = Math.min(k, Math.max(SOURCE_PEEK_MIN_WIDTH, sideRoom) / src[2]);
         const w = src[2] * k;
         const h = src[3] * k;
-        const left = rightLeft + w <= wrapW - 4 ? rightLeft : Math.max(4, host.offsetLeft + box.x - SOURCE_PEEK_GAP - w);
+        const left = w <= roomRight || toolbarSide === "left" ? Math.min(rightLeft, Math.max(4, wrapW - 4 - w)) : Math.max(4, host.offsetLeft + box.x - SOURCE_PEEK_GAP - w);
         const top = Math.min(Math.max(4, host.offsetTop + box.y), Math.max(4, wrapH - h - 4));
         sourcePeekRect = [left, top, w, h];
         return (
@@ -2669,7 +2763,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           onClick: stop,
           onDoubleClick: stop,
         };
-        const placement = toolbarPlacement(box, Boolean(liveRect) && rotationHandleSide(liveRect, rotationForRegion(floatingEditor.rid)) === "bottom");
+        const placement = toolbarPlacement(box, Boolean(liveRect) && rotationHandleSide(liveRect, rotationForRegion(floatingEditor.rid)) === "bottom", choice === "vertical" ? sideToolbarSpot(box, floatingEditor.editing ? geo.style : null) : null);
         return (
           <>
           {createPortal(<div
@@ -2682,7 +2776,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               if (selected && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
             }}
           >
-            <div ref={toolbarRef} className="inplace-toolbar">
+            <div ref={toolbarRef} className={`inplace-toolbar${placement?.side ? " side" : ""}`} style={placement?.side ? { maxHeight: placement.maxHeight } : undefined}>
               <div className="inplace-row">
                 <strong className="inplace-name">{overlayItemLabel(editorRegion)}</strong>
                 {selected ? <span className="inplace-selected" title="글자 크기·굵게·글자색·글꼴이 고른 글자에만 적용됩니다">고른 {selected.end - selected.start}자</span> : null}
@@ -2722,7 +2816,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                   <button type="button" className={`icon ${override.font_italic === true ? "active" : ""}`} title="기울임 (I)" aria-label="기울임 (I)" aria-pressed={override.font_italic === true} onClick={() => patch({ font_italic: override.font_italic !== true })}><em style={{ fontStyle: "italic", fontFamily: "Georgia, serif" }}>I</em></button>
                 </span>
                 <span className="inplace-sep" />
-                <span className="inplace-group" role="group" aria-label="쓰기 방향">
+                <span className="inplace-group writing-group" role="group" aria-label="쓰기 방향">
                   <button type="button" className={choice === "horizontal" ? "active" : ""} title="가로쓰기 (H)" aria-label="가로쓰기 (H)" onClick={() => patch({ force_horizontal: true, force_vertical: false })}><WritingIcon /><span className="writing-label">가로쓰기</span></button>
                   <button type="button" className={choice === "vertical" ? "active" : ""} title="세로쓰기 (V)" aria-label="세로쓰기 (V)" onClick={() => patch({ force_vertical: true, force_horizontal: false })}><WritingIcon vertical /><span className="writing-label">세로쓰기</span></button>
                 </span>

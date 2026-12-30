@@ -3870,6 +3870,26 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 .inplace-toolbar-dock .inplace-close { margin-left: 0; }
 .inplace-toolbar .color-popover { left: auto; right: -40px; }
 
+/* 세로쓰기: 글이 위아래로 길어지므로 툴바를 좁은 세로 판으로 접어 박스 옆에 둔다. 화면이 낮으면 판 안에서 스크롤한다 */
+.inplace-toolbar-dock .inplace-toolbar.side { width: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; gap: 6px; padding: 8px; }
+.inplace-toolbar.side .inplace-row { gap: 6px; }
+.inplace-toolbar.side .inplace-sep { display: none; }
+.inplace-toolbar.side .inplace-name { order: -2; flex: 1; }
+.inplace-toolbar.side .inplace-close { order: -1; }
+.inplace-toolbar.side .inplace-size { flex: 1 1 100%; flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.inplace-toolbar.side .inplace-match-all { flex: 1 0 auto; justify-content: center; margin-left: 0; }
+.inplace-toolbar.side .writing-group { flex: 1 1 100%; }
+.inplace-toolbar.side .writing-group > button { flex: 1; justify-content: center; }
+.inplace-toolbar.side .writing-group .writing-label { display: inline; }
+.inplace-toolbar.side .inplace-popover-anchor { flex: 0 0 auto; flex-wrap: wrap; }
+.inplace-toolbar.side .inplace-popover-anchor:has(.color-popover) { flex: 1 1 100%; }
+.inplace-toolbar.side .inplace-popover-anchor + .inplace-size { flex: 1 1 auto; flex-wrap: nowrap; justify-content: flex-end; }
+.inplace-toolbar.side .color-popover { position: static; flex: 1 1 100%; box-shadow: none; white-space: normal; }
+.inplace-toolbar.side .color-popover-row { flex-wrap: wrap; }
+.inplace-toolbar.side .inplace-row.presets .inplace-mini-label { flex: 1 1 100%; }
+.inplace-toolbar.side .inplace-row.styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.inplace-toolbar.side .style-sample { min-width: 0; }
+
 /* 프로젝트 LLM 경로 표시(상단·최근 프로젝트 카드)와 페이지 진행 수 */
 .llm-route-badge { display: inline-flex; flex: none; align-items: center; gap: 5px; margin-left: 6px; padding: 2px 8px; border: 1px solid var(--line, #d7dce3); border-radius: 999px; background: var(--panel, #fff); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .llm-route-badge span { padding: 1px 6px; border-radius: 999px; background: #e0e7ff; color: #1e3a8a; font-weight: 700; font-size: 11px; }

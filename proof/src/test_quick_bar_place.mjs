@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { placeQuickBar, rotatedBounds } from "../../frontend/src/quickBarPlace.js";
+import { placeQuickBar, placeSideToolbar, rotatedBounds } from "../../frontend/src/quickBarPlace.js";
 
 const base = { size: [300, 52], area: [900, 900], gaps: { top: 48, bottom: 18, side: 18 } };
 const hit = (spot, [x, y, w, h]) => spot.left < x + w && spot.left + 300 > x && spot.top < y + h && spot.top + 52 > y;
@@ -55,4 +55,17 @@ test("임의 배치에서도 곁에 자리가 있으면 늘 박스에 붙고 박
     const gap = Math.max(spot.top - (box[1] + box[3]), box[1] - (spot.top + 52), spot.left - (box[0] + box[2]), box[0] - (spot.left + 300));
     assert.ok(gap <= 49, `${i}: ${gap} ${JSON.stringify({ box, spot })}`);
   }
+});
+
+test("세로쓰기 툴바는 오른쪽, 모자라면 왼쪽, 둘 다 좁으면 옆에 두지 않는다", () => {
+  const side = { width: 248, area: [56, 1000], gap: 16 };
+  assert.deepEqual(placeSideToolbar({ ...side, box: [300, 500] }), { side: "right", left: 516 });
+  assert.deepEqual(placeSideToolbar({ ...side, box: [600, 900] }), { side: "left", left: 336 });
+  assert.equal(placeSideToolbar({ ...side, box: [200, 900] }), null);
+});
+
+test("세로쓰기 글이 박스보다 넓으면 툴바가 글을 비켜 가되 화면을 벗어나지 않는다", () => {
+  const side = { width: 248, area: [56, 1000], gap: 16, box: [300, 500] };
+  assert.equal(placeSideToolbar({ ...side, text: [250, 560] }).left, 576);
+  assert.equal(placeSideToolbar({ ...side, text: [100, 900] }).left, 752);
 });

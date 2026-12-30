@@ -189,20 +189,21 @@ export function createViewport(options) {
     return apply({ x: view.x + dx, y: view.y + dy });
   }
 
-  // rect(이미지 좌표)가 화면에 꽉 차게 확대한다. insetTop(px)은 위쪽에 비워 둘 높이다(편집 툴바 자리).
-  function zoomToRect(rect, padding = 0.7, insetTop = 0) {
+  // rect(이미지 좌표)가 화면에 꽉 차게 확대한다. insetTop·insetRight(px)는 위쪽·오른쪽에 비워 둘 크기다(편집 툴바 자리).
+  function zoomToRect(rect, padding = 0.7, insetTop = 0, insetRight = 0) {
     const img = options.getImage?.();
     if (!img || !Array.isArray(rect) || rect.length < 4) return false;
     const { width, height } = hostSize();
     const top = Math.max(0, Math.min(height * 0.6, Number(insetTop) || 0));
     const usableHeight = height - top;
+    const usableWidth = width - Math.max(0, Math.min(width * 0.6, Number(insetRight) || 0));
     const [rx, ry, rw, rh] = rect.map(Number);
-    const scale = Math.min(width / Math.max(1, rw), usableHeight / Math.max(1, rh)) * padding;
+    const scale = Math.min(usableWidth / Math.max(1, rw), usableHeight / Math.max(1, rh)) * padding;
     const limits = scaleLimits(width, height, img);
     const nextScale = Math.min(limits.max, Math.max(limits.min, scale));
     return apply({
       scale: nextScale,
-      x: width / 2 - (rx + rw / 2) * nextScale,
+      x: usableWidth / 2 - (rx + rw / 2) * nextScale,
       y: top + usableHeight / 2 - (ry + rh / 2) * nextScale,
     }, zoomStatus);
   }

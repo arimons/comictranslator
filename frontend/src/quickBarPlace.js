@@ -19,6 +19,16 @@ export function rotatedBounds([x, y, w, h], angleDeg = 0) {
   return [x + (w - bw) / 2, y + (h - bh) / 2, bw, bh];
 }
 
+// 세로쓰기 편집 툴바의 가로 자리. 글이 위아래로 길어져도 가리지 않게 박스 오른쪽, 모자라면 왼쪽에 둔다.
+// 박스([왼쪽, 오른쪽])를 가리지 않고는 어느 쪽에도 못 놓으면 null. text는 실제 글이 차지하는 [왼쪽, 오른쪽]으로,
+// 글이 박스 밖으로 넘치면 화면 안에서 되도록 비켜 놓는다.
+export function placeSideToolbar({ box, text = box, width, area, gap }) {
+  const [min, max] = area;
+  if (box[1] + gap + width <= max) return { side: "right", left: Math.min(Math.max(box[1], text[1]) + gap, max - width) };
+  if (box[0] - gap - width >= min) return { side: "left", left: Math.max(Math.min(box[0], text[0]) - gap - width, min) };
+  return null;
+}
+
 // box: 고른 박스, size: 막대 [w, h], area: 놓을 수 있는 [w, h], gaps: 박스와 띄울 거리 {top, bottom, side}
 // blocks: 가리면 안 되는 것(원문 조각·화면 버튼), others: 되도록 피할 다른 대사 박스
 export function placeQuickBar({ box, size, area, gaps, blocks = [], others = [] }) {
