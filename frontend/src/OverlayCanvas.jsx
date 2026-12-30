@@ -46,7 +46,7 @@ import { placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.
 import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
-import { liveVerticalGeometry } from "./liveText.js";
+import { liveHorizontalGeometry, liveVerticalGeometry } from "./liveText.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
 
 // 캔버스 왼쪽 도구. 텍스트 박스와 지우개는 한 번 더 누르면 선택으로 돌아간다.
@@ -2774,12 +2774,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const live = floatingEditor.editing && liveReady ? liveText : null;
         const waiting = floatingEditor.editing && !live && !liveShown;
         const toEditor = { scale: transformRef.current.scale || 1, dx: transformRef.current.x + box.offsetX - box.left, dy: transformRef.current.y + box.offsetY - box.top };
-        const verticalGeo = live?.vertical && (live.carets || liveRect)
+        const liveGeo = live?.vertical && (live.carets || liveRect)
           // 글을 다 지우면 그림도 커서 자리도 없으므로 박스 가운데에 커서를 둔다.
           ? liveVerticalGeometry(live.carets ? live : { carets: [[liveRect[0] + liveRect[2] / 2, liveRect[1] + (liveRect[3] - geo.fontImg) / 2]] }, toEditor, geo.fontImg)
-          : null;
-        const caretAt = verticalGeo?.caretAt || geo.caretAt;
-        richGeoRef.current = verticalGeo || geo.rich || null;
+          : !live?.vertical && live?.carets ? liveHorizontalGeometry(live, toEditor) : null;
+        const caretAt = liveGeo?.caretAt || geo.caretAt;
+        richGeoRef.current = liveGeo || geo.rich || null;
         const rotation = Number(override.rotation_deg || 0) || 0;
         const pivotRect = liveRect ? toStageRect(liveRect) : null;
         // 회전한 박스는 커서와 입력창도 보이는 글자와 같은 각도로 돌린다. 그림은 이미 돌아가 있어 이 상자 밖에 둔다.
@@ -3029,10 +3029,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             />
           ) : null}
           {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height, ...(rotation ? { transform: `rotate(${rotation}deg)`, transformOrigin: `${pivot[0]}px ${pivot[1]}px` } : {}) }} {...guard} onMouseDownCapture={(event) => { guard.onMouseDownCapture(event); startRichPointer(event); }}>
-            {verticalGeo ? verticalGeo.selectionRects(editorCaret.start, editorCaret.end).map((rect, index) => (
+            {liveGeo ? liveGeo.selectionRects(editorCaret.start, editorCaret.end).map((rect, index) => (
               <div key={`v${index}`} className="inplace-selection" style={rect} />
             )) : null}
-            {selected && (geo.rich || !editorCaret.focused) ? selectionRects(floatingDraft, selected.start, selected.end, geo.caretAt).map((rect, index) => (
+            {selected && !liveGeo && (geo.rich || !editorCaret.focused) ? selectionRects(floatingDraft, selected.start, selected.end, geo.caretAt).map((rect, index) => (
               <div key={index} className="inplace-selection" style={rect} />
             )) : null}
             {geo.rich && !ghost ? (
@@ -3063,7 +3063,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               wrap="off"
               spellCheck={false}
               value={floatingDraft}
-              className={`inplace-text${geo.rich || verticalGeo ? " rich" : ""}`}
+              className={`inplace-text${geo.rich || liveGeo ? " rich" : ""}`}
               style={ghost ? { ...geo.style, ...ghost } : geo.style}
               onFocus={(event) => {
                 if (!event.target.dataset.focusedOnce) {
@@ -3081,11 +3081,12 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               onCompositionEnd={() => { editorComposingRef.current = false; scheduleEditorCommit(); }}
               onKeyDown={(event) => {
                 // 투명한 입력창은 글자 크기가 섞인 줄을 모르므로 위아래 이동은 보이는 배치로 계산한다.
-                if (!geo.rich || editorComposingRef.current || event.metaKey || event.ctrlKey || event.altKey) return;
+                const moveRow = richGeoRef.current?.offsetVertical;
+                if (!moveRow || editorComposingRef.current || event.metaKey || event.ctrlKey || event.altKey) return;
                 if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                 const el = event.target;
                 const backward = el.selectionDirection === "backward";
-                const next = geo.rich.offsetVertical(backward ? el.selectionStart : el.selectionEnd, event.key === "ArrowUp" ? -1 : 1);
+                const next = moveRow(backward ? el.selectionStart : el.selectionEnd, event.key === "ArrowUp" ? -1 : 1);
                 if (next == null) return;
                 event.preventDefault();
                 selectEditorRange(el, event.shiftKey ? (backward ? el.selectionEnd : el.selectionStart) : next, next);

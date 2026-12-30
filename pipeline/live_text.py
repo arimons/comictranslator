@@ -19,7 +19,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
 from pipeline import render_text_overlay as rto
 from pipeline.lama_worker import LamaWorkerClient, _read_frame, _write_frame
@@ -111,7 +111,66 @@ def _draw_layer(item: tuple, override: dict, background: np.ndarray, font_path: 
         alpha = 255.0 - np.asarray(ImageChops.subtract(on_white, on_black), dtype=np.float32).max(axis=2)
         color = np.where(alpha[..., None] > 0, black * 255.0 / np.maximum(alpha[..., None], 1.0), 0)
         layer = Image.fromarray(np.dstack([np.clip(color + 0.5, 0, 255), alpha]).astype(np.uint8), "RGBA")
+    # 가로쓰기 커서 자리. 자간 등 그릴 때의 상태가 남아 있는 동안 렌더러와 같은 함수로 잰다.
+    weight, _ = rto._bold_rendering(cluster_font, layout.font_size, kwargs["font_weight"], bool(faux_bold))
+    for index, line in enumerate(record.get("lines", [])):
+        runs = [(run.text, rto.load_font(run.font_path, run.font_size, rto._bold_rendering(run.font_path, run.font_size, run.font_weight, run.faux_bold)[0]))
+                for run in rich[index]] if rich else [(line["text"], rto.load_font(cluster_font, layout.font_size, weight))]
+        line["stops"] = _char_stops(runs, line["x"])
     return layer, x0, y0, record
+
+
+def _char_stops(runs: list[tuple[str, Any]], x: float) -> list[float]:
+    """줄의 글자 사이마다 x 좌표(글자 수 + 1개)."""
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    stops = [x]
+    for text, font in runs:
+        start = stops[-1]
+        # 점 묶음과 앞뒤 대시는 여러 글자를 한 모양으로 그리므로 앞에서부터 이어 잰다.
+        joined = rto.has_dot_ellipsis_run(text) or rto.decorative_line_text_width(draw, font, text, vertical_dot_run=False) is not None
+        for index, char in enumerate(text):
+            if joined:
+                stops.append(max(stops[-1], start + rto._run_advance(draw, font, text[:index + 1])))
+            else:
+                stops.append(stops[-1] + rto._run_advance(draw, font, char))
+    return stops
+
+
+def horizontal_carets(text: str, lines: list[dict], line_height: float, height: float, anchor_x: float) -> list[list[float]] | None:
+    """가로쓰기에서 글자 자리마다(UTF-16) 커서의 [x, 위쪽 y, 높이].
+
+    렌더러는 빈 줄을 빼고 그리고 자동 배치에서는 줄을 다시 나누므로, 줄 번호가 아니라 공백을 뺀 글자 순서로 맞춘다.
+    글자 수가 다르면 None을 돌려준다(편집기가 직접 계산한다).
+    """
+    # 그린 글자마다 [왼쪽 자리, 오른쪽 자리]
+    spots: list[tuple[list[float], list[float]]] = []
+    for line in lines:
+        top, tall = line.get("top", line["y"]), line.get("h", height)
+        for index, char in enumerate(line["text"]):
+            if not char.isspace():
+                spots.append(([line["stops"][index], top, tall], [line["stops"][index + 1], top, tall]))
+    if not spots or len(spots) != sum(not char.isspace() for char in text):
+        return None
+    carets: list[list[float]] = []
+    done = blanks = 0
+    for row in text.split("\n"):
+        filled = sum(not char.isspace() for char in row)
+        seen = 0
+        for offset in range(len(row) + 1):
+            if offset and not row[offset - 1].isspace():
+                seen += 1
+            if not filled:
+                # 가운데 빈 줄은 그려지지 않아 다음 글자 앞에, 글 끝의 새 줄은 마지막 줄 아래에 둔다.
+                last = lines[-1]
+                place = spots[done][0] if done < len(spots) else [anchor_x, last.get("top", last["y"]) + line_height * (blanks + 1), height]
+            elif seen < filled and (seen == 0 or not row[offset].isspace()):
+                place = spots[done + seen][0]
+            else:
+                place = spots[done + seen - 1][1]
+            carets.extend([[round(value, 2) for value in place]] * (1 if offset == 0 else len(row[offset - 1].encode("utf-16-le")) // 2))
+        done += filled
+        blanks = blanks + 1 if not filled and done == len(spots) else 0
+    return carets
 
 
 def vertical_carets(text: str, lines: list[dict], font_size: int, center: tuple[float, float]) -> list[list[float]]:
@@ -224,11 +283,17 @@ def render(job: dict[str, Any]) -> dict[str, Any]:
         **empty, "font_size": int(layout.font_size),
         "center": [bbox[0] + bbox[2] / 2, bbox[1] + bbox[3] / 2], "rotation": record.get("rotation_deg", 0.0),
     }
+    ix, iy, iw, ih = layout.inner_rect
+    draft = str(job.get("text") or "")
+    lines = [
+        {**line, "x": line["x"] + x0, "y": line["y"] + y0, "stops": [x + x0 for x in line["stops"]], **({"top": line["top"] + y0} if "top" in line else {})}
+        for line in record.get("lines", [])
+    ]
     if job.get("vertical"):
-        lines = [{**line, "x": line["x"] + x0, "y": line["y"] + y0} for line in record.get("lines", [])]
-        ix, iy, iw, ih = layout.inner_rect
-        draft = str(job.get("text") or "")
         result["carets"] = vertical_carets(draft, lines, int(layout.font_size), (ix + iw / 2, iy + ih / 2))
+    elif lines:
+        anchor = {"left": ix, "right": ix + iw}.get(record["text_align"], ix + iw / 2)
+        result["carets"] = horizontal_carets(draft, lines, record["line_height"], record["ascent"] + record["descent"], anchor)
     bounds = layer.getchannel("A").getbbox()
     if bounds:
         buffer = io.BytesIO()

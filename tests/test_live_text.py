@@ -81,6 +81,38 @@ def test_vertical_carets_follow_drawn_units(tmp_path):
     assert empty[0] < second[0][0] < first[0][0]
 
 
+def _ink_box(drawn: dict, x0: float, x1: float, y0: float, y1: float) -> int:
+    """쪽 좌표 범위 안에 그려진 픽셀 수."""
+    alpha = np.asarray(Image.open(io.BytesIO(drawn["image"])).getchannel("A"))
+    left, top = drawn["rect"][:2]
+    ys, xs = np.nonzero(alpha > 128)
+    return int(((xs + left >= x0) & (xs + left < x1) & (ys + top >= y0) & (ys + top < y1)).sum())
+
+
+@pytest.mark.parametrize("extra", [{}, {"text_align": "left"}, {"stroke_width": 4, "font_bold": True}, {"text_spans": [{"start": 0, "end": 2, "font_scale": 1.6}]}])
+def test_horizontal_carets_skip_blank_lines_like_renderer(tmp_path, extra):
+    text = "반상회\n봉사활동\n\n\n네 머릿속\n"
+    guidance = _page(tmp_path, {"text_override": text, "font_size": 40, "force_horizontal": True, **extra})
+    drawn = _live(tmp_path, guidance, text=text)
+    carets = drawn["carets"]
+    assert len(carets) == len(text) + 1
+    # 글자마다 앞뒤 커서 사이에 실제로 그려진 획이 있다.
+    for index, char in enumerate(text):
+        if not char.isspace():
+            (x0, y0, height), (x1, y1, _) = carets[index], carets[index + 1]
+            assert y0 == y1 and x0 < x1
+            assert _ink_box(drawn, x0, x1, y0, y0 + height) > 40, (index, char)
+    assert carets[9] == carets[10] == carets[11]  # 그려지지 않는 빈 줄은 다음 글자 앞
+    assert carets[-1][1] > carets[-2][1]  # 글 끝의 새 줄은 아래
+
+
+def test_horizontal_carets_match_auto_wrapped_lines():
+    lines = [{"text": "가나", "x": 0, "y": 0, "stops": [0, 10, 20]}, {"text": "다.", "x": 0, "y": 30, "stops": [0, 10, 14]}]
+    carets = live_text.horizontal_carets("가나 다.", lines, 30, 20, 10)
+    assert carets == [[0, 0, 20], [10, 0, 20], [20, 0, 20], [0, 30, 20], [10, 30, 20], [14, 30, 20]]
+    assert live_text.horizontal_carets("다른 글자 수", lines, 30, 20, 10) is None
+
+
 def test_only_skips_other_boxes(tmp_path, monkeypatch):
     guidance = _page(tmp_path, {"text_override": "하나", "font_size": 40})
     seen = []

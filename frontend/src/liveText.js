@@ -32,3 +32,44 @@ export function liveVerticalGeometry(live, { scale, dx, dy }, fallbackFont) {
     },
   };
 }
+
+// 가로쓰기 커서·선택·누른 자리·위아래 이동. carets는 글자 자리마다 [x, 위쪽 y, 높이](쪽 좌표)이다.
+export function liveHorizontalGeometry(live, { scale, dx, dy }) {
+  const points = live.carets.map(([x, y, height]) => ({ left: x * scale + dx, top: y * scale + dy, height: height * scale }));
+  const caretAt = (offset) => points[Math.max(0, Math.min(points.length - 1, offset))] || null;
+  const nearestInRow = (top, x) => {
+    let best = 0;
+    let bestDistance = Infinity;
+    points.forEach((point, index) => {
+      // 빈 줄은 다음 줄 첫 글자와 자리가 같다. 같으면 글자가 있는 뒤쪽을 고른다.
+      const distance = Math.abs(point.left - x);
+      if (point.top === top && distance <= bestDistance) { best = index; bestDistance = distance; }
+    });
+    return best;
+  };
+  const rows = [...new Map(points.map((point) => [point.top, point])).values()].sort((a, b) => a.top - b.top);
+  return {
+    caretAt,
+    offsetAt(x, y) {
+      const middle = (row) => Math.abs(row.top + row.height / 2 - y);
+      return nearestInRow(rows.reduce((best, row) => (middle(row) < middle(best) ? row : best)).top, x);
+    },
+    offsetVertical(offset, step) {
+      const point = caretAt(offset);
+      const row = rows[rows.findIndex((item) => item.top === point.top) + step];
+      return row ? nearestInRow(row.top, point.left) : null;
+    },
+    selectionRects(start, end) {
+      const rects = [];
+      for (let i = start; i < end && i + 1 < points.length; i += 1) {
+        const from = points[i];
+        const to = points[i + 1];
+        if (to.top !== from.top || to.left <= from.left) continue;
+        const last = rects[rects.length - 1];
+        if (last && last.top === from.top) last.width = to.left - last.left;
+        else rects.push({ left: from.left, top: from.top, width: to.left - from.left, height: from.height });
+      }
+      return rects;
+    },
+  };
+}

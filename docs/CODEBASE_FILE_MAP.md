@@ -623,7 +623,7 @@ indexed sheet crop의 획두께·ink density를 재서 OpenAI가 준 `render_hin
 
 글자 입히기에서 글을 고치는 동안 그 박스만 최종 렌더러로 그려 돌려준다. 브라우저가 흉내 낸 글자는 말줄임표·외곽선·회전이 완성본과 달랐기 때문이다. 렌더러는 전역값을 써서 한 번에 한 장만 그리므로, 자동 저장의 쪽 전체 렌더에 막히지 않게 별도 프로세스(`python -m pipeline.live_text`)에서 그린다. 통신과 수명은 `LamaWorkerClient`를 물려받고 모델은 올리지 않는다.
 
-- `render(job)`: `prepare_page_layouts(only=...)`로 고치는 박스와 같은 말풍선에서 갈라진 형제만 배치한다. 글자 크기가 아직 자동이면 쪽 전체를 배치한다. 투명 PNG, 쪽 좌표, 회전 중심과 세로쓰기 커서 자리(`vertical_carets`)를 돌려준다.
+- `render(job)`: `prepare_page_layouts(only=...)`로 고치는 박스와 같은 말풍선에서 갈라진 형제만 배치한다. 글자 크기가 아직 자동이면 쪽 전체를 배치한다. 투명 PNG, 쪽 좌표, 회전 중심과 커서 자리(`horizontal_carets`, `vertical_carets`)를 돌려준다.
 - 호출: `POST /api/overlay/live-text`(`routers/final.py`). 테스트는 `tests/test_live_text.py`(완성본과 픽셀 비교).
 
 ### `pipeline/background_restore.py`
