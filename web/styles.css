@@ -1593,7 +1593,9 @@ button.wide {
 }
 
 .overlay-style-fields .compact-field { flex: 0 0 auto; }
-.overlay-style-fields .compact-field:first-child { flex: 1 1 140px; min-width: 0; }
+/* 폭이 모자라면 칸을 줄이지 않고 다음 줄로 넘긴다. 줄이면 글자색 버튼이 외곽선 두께 버튼과 겹친다. */
+.overlay-style-fields .compact-field:first-child { flex: 1 1 auto; min-width: max-content; }
+.overlay-style-fields :is(.color-field, .stroke-width-row) button { flex: 0 0 auto; white-space: nowrap; }
 .overlay-style-fields .compact-field label { margin-bottom: 2px; font-size: 11px; }
 .overlay-style-fields .compact-field select,
 .overlay-style-fields .compact-field input[type="number"] { min-height: 30px; padding: 3px 6px; font-size: 12px; }
@@ -4091,10 +4093,11 @@ button:disabled .paid-tag { opacity: .55; }
 .dialogue-size.manual { background: var(--tint-blue); border-color: #93c5fd; color: var(--ink-blue); }
 .overlay-single-size-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; }
 .overlay-single-size-bar > strong { font-size: 12px; color: var(--text); }
-.overlay-single-size-bar .region-size-control { flex: 1 1 auto; }
+.overlay-single-size-bar .region-size-control { flex: 1 1 auto; width: auto; min-width: max-content; }
 .region-size-unit { font-size: 11px; color: var(--muted); }
 .region-size-ratio, .inplace-ratio { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.overlay-box-actions { display: flex; align-items: center; gap: 8px; flex-basis: 100%; }
+.overlay-box-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
+.overlay-box-actions .overlay-hide-button { white-space: nowrap; }
 .overlay-align-buttons { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .overlay-align-buttons button { border: 0; border-radius: 0; min-height: 30px; padding: 4px 9px; display: inline-flex; align-items: center; background: var(--panel); color: var(--text); }
 .overlay-align-buttons button + button { border-left: 1px solid var(--line); }
@@ -4205,7 +4208,7 @@ button:disabled .paid-tag { opacity: .55; }
 .app.workspace-mode.overlay-mode .font-style-toolbar { gap: 4px; }
 .app.workspace-mode.overlay-mode .font-style-toolbar button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
 .app.workspace-mode.overlay-mode .overlay-style-head { margin-top: 4px; margin-bottom: 0; }
-.app.workspace-mode.overlay-mode .overlay-style-fields { margin-top: 6px; max-height: 190px; overflow: auto; }
+.app.workspace-mode.overlay-mode .overlay-style-fields { margin-top: 6px; }
 .overlay-etc-inline-row { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 6px; margin-top: 6px; }
 
 /* 비교 미리보기 탭 안의 [지금 | 후보] 전환 줄. 마스크 탭은 AI 지움 후보, 최종 출력 탭은 생성 후보를 같은 자리에서 바꿔 본다. */
