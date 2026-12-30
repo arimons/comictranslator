@@ -4317,6 +4317,30 @@ def _erase_unboxed_clusters(
     return region_id_counter
 
 
+# 말풍선 바탕의 대표 밝기가 이 범위면 흰 말풍선이 아니라 회색으로 칠한 말풍선(또는 칸 배경)으로 본다.
+GRAY_BUBBLE_MIN_LUMA = 130
+GRAY_BUBBLE_MAX_LUMA = 238
+GRAY_BUBBLE_FLAT_RATIO = 0.6
+
+
+def _paint_bubble_background(image: np.ndarray, masked_image: np.ndarray, bubble_mask: np.ndarray) -> None:
+    """글자를 지운 말풍선 안쪽을 흰색으로 칠한다. 고르게 회색인 덩어리는 원래 바탕색으로 칠해 하얀 얼룩이 남지 않게 한다."""
+    masked_image[bubble_mask > 0] = (255, 255, 255)
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    count, labels, stats, _centers = cv2.connectedComponentsWithStats((bubble_mask > 0).astype(np.uint8))
+    for index in range(1, count):
+        x, y, w, h, area = stats[index]
+        if area < 200:
+            continue
+        inside = labels[y:y + h, x:x + w] == index
+        values = gray[y:y + h, x:x + w][inside]
+        level = int(np.bincount(values, minlength=256).argmax())
+        near = np.abs(values.astype(np.int16) - level) <= 10
+        if GRAY_BUBBLE_MIN_LUMA <= level < GRAY_BUBBLE_MAX_LUMA and near.mean() >= GRAY_BUBBLE_FLAT_RATIO:
+            colour = np.median(image[y:y + h, x:x + w][inside][near], axis=0)
+            masked_image[y:y + h, x:x + w][inside] = np.round(colour).astype(np.uint8)
+
+
 def _finalize_masked_image(
     image: np.ndarray,
     masked_image: np.ndarray,
@@ -4352,7 +4376,7 @@ def _finalize_masked_image(
         masked_image[protected_mask > 0] = image[protected_mask > 0]
     scaled_bubble_mask_erode = _scaled_erode_px(bubble_mask_erode, image.shape)
     bubble_overlay_mask = _erode_mask(bubble_base_mask, scaled_bubble_mask_erode)
-    masked_image[bubble_overlay_mask > 0] = (255, 255, 255)
+    _paint_bubble_background(image, masked_image, bubble_overlay_mask)
     # 지우기 보정은 모든 지우기(말풍선 흰칠·텍스트 LaMa·보호 범위 복원)가 끝난 뒤 마지막에 흰색으로 칠한다.
     # 재사용한 이전 결과 위에도 다시 칠한다(보호 범위 복원이 이전 보정을 되돌렸을 수 있다).
     custom_shapes = _custom_mask_shapes(custom_masks, image.shape)

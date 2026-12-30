@@ -41,6 +41,7 @@ from pipeline.sfx_suggest import LEXICON_PATH, load_lexicon, normalize_reading, 
 
 MODEL = "vertex:gemini-3.8-flash"
 RETRY_WAITS = (0, 10, 25, 45)
+TEXTURED_RATIO = 0.5  # 말풍선 안에서 바탕색이 이보다 적으면 무늬나 그림 위로 본다
 FORMAT = """Return JSON only:
 {"items": [{"group": 1, "kind": "sfx|text", "reading": "<the kana of this piece only>", "full": "<the whole sound effect>",
  "korean": "<Hangul to draw at this piece>", "place": "<where, in Korean, short>",
@@ -48,7 +49,8 @@ FORMAT = """Return JSON only:
 box_2d is normalized to 0-1000 on image 1 and must enclose every stroke, dot and tail of the piece."""
 RULES = """Rules
 - kind "sfx": hand-drawn onomatopoeia or mimetic lettering. kind "text": other Japanese that was missed (dialogue, narration, handwritten asides).
-- Do list faint or small lettering that belongs to the scene: white letters on gray, chalk on a blackboard, signs, notes, tiny asides in corners.
+- Do list faint or small lettering that belongs to the scene: white letters on gray, chalk on a blackboard, signs, notes, tiny asides in corners,
+  and the one or two handwritten words that often sit on or just outside a balloon outline.
 - Ignore copyright lines, credits, page numbers, watermarks, leftover furigana, erasing residue, and Korean text that is already there.
 - A sound effect is often broken into pieces far apart, e.g. 「ギィ」 at the top left and 「ン」 at the lower right. List every separated piece
   as its own item with the same group number. A large ン is just a short slab plus one long diagonal stroke and easily passes for artwork: look for it
@@ -89,8 +91,9 @@ Pick the numbers whose Japanese lettering is part of the ARTWORK, so a plain fon
 - hand-drawn sound effects and mimetic words (also small ones, also inside a balloon-like shape)
 - writing on things in the scene: blackboard, sign, poster, clothes, book, screen, package
 - handwritten labels, arrows with notes and captions drawn onto the picture
-Do NOT pick speech, thoughts or narration set in type, whether in balloons, boxes or directly on the picture, chapter headers, or spoken lines in a
-handwriting style such as mumbled asides.
+- one or two handwritten words sitting ON a balloon outline
+Do NOT pick speech, thoughts or narration, whether set in type or handwritten, whether in a balloon, in a box or directly on the picture: mumbled
+asides and handwritten lines stay editable text. Do not pick chapter headers.
 Return JSON only: {"items": [{"n": 1, "reading": "<Japanese>", "korean": "<natural Korean; for sounds a Korean onomatopoeia fitting this scene>",
  "place": "<where and what it looks like, in Korean, short>", "big": false}]}"""
 
@@ -119,10 +122,28 @@ def typed_texts(project: Path, image_id: str) -> list[dict]:
             x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
             rect = [x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y]
         found.append({"hide": ref, "reading": str(cluster.get("text") or "").replace("\n", ""), "korean": str(cluster["text_translated"]).replace("\n", " "),
-                      "rect": [int(v) for v in rect]})
+                      "rect": [int(v) for v in rect], **({"balloon": region["bubble_rect"], "polygon": region["polygon"]} if region.get("type") == "bubble" and region.get("polygon") else {})})
     # 한 영역을 여러 대사가 나눠 쓰면 하나만 숨길 수 없다
     refs = [item["hide"] for item in found]
     return [item for item in found if refs.count(item["hide"]) == 1]
+
+
+def is_textured(original: np.ndarray, polygon: list[list[int]]) -> bool:
+    """말풍선 안쪽이 흰색·고른 회색이 아니라 무늬나 집중선, 그러데이션인지. 고른 바탕은 앱이 그 색으로 칠하므로 AI가 필요 없다."""
+    mask = np.zeros(original.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.array(polygon, np.int32).reshape(-1, 1, 2)], 255)
+    values = cv2.cvtColor(original, cv2.COLOR_BGR2GRAY)[mask > 0]
+    if not values.size:
+        return False
+    level = int(np.bincount(values, minlength=256).argmax())
+    return bool((np.abs(values.astype(np.int16) - level) <= 10).mean() < TEXTURED_RATIO)
+
+
+def painted_asides(texts: list[dict], original: np.ndarray, taken: set[int]) -> list[dict]:
+    """그림 위 손글씨인데 말풍선으로 잡혀 배경까지 하얗게 칠해진 글. AI로 글자만 지워 배경을 되살리고, 한국어는 앱 글자로 남긴다."""
+    return [{"group": 900 + n, "kind": "aside", "reading": text["reading"], "full": text["reading"], "korean": "", "typed_korean": text["korean"], "place": "", "scene": "",
+             "big": False, "rect": text["rect"], "own": text["hide"], "zone": text["balloon"], "pad": 0}
+            for n, text in enumerate(texts, 1) if n not in taken and text.get("polygon") and any(c.isalnum() for c in text["reading"]) and is_textured(original, text["polygon"])]
 
 
 def find_typed(project: Path, image_id: str, original: np.ndarray, model: str, retries: list[str]) -> list[dict]:
@@ -142,7 +163,7 @@ def find_typed(project: Path, image_id: str, original: np.ndarray, model: str, r
             text = texts[number - 1]
             picked.append({"group": 900 + number, "kind": "sfx", "reading": text["reading"], "full": text["reading"], "korean": str(item.get("korean") or text["korean"]).strip(),
                            "typed_korean": text["korean"], "place": str(item.get("place") or ""), "scene": "", "big": bool(item.get("big")), "rect": text["rect"], "hide": text["hide"]})
-    return picked
+    return picked + painted_asides(texts, original, {item["group"] - 900 for item in picked})
 
 
 def tile_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:

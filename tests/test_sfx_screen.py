@@ -91,3 +91,13 @@ def test_typed_texts_skip_hidden_and_shared_regions(tmp_path):
     save("integrated", {"clusters": [cluster("tg:1", "a"), cluster("tg:2", "b"), cluster("tg:3", "c"), cluster("tg:4", "d"), cluster("tg:4", "e")]})
     save("overlay_guidance", {"regions_by_ref": {"tg:3": {"text_override": ""}}})
     assert [(t["hide"], t["rect"]) for t in typed_texts(tmp_path, "p")] == [("tg:1", [1, 2, 3, 4]), ("tg:2", [10, 10, 15, 30])]
+
+
+def test_only_textured_asides_need_ai(monkeypatch, tmp_path):
+    original = np.full((200, 200, 3), 216, np.uint8)
+    original[:, 100:] = np.random.default_rng(1).integers(0, 255, (200, 100, 1), np.uint8)
+    texts = [{"hide": f"tg:{n}", "reading": "あ", "korean": "아", "rect": [x + 20, 20, 30, 60], "balloon": [x, 0, 100, 200], "polygon": [[x, 0], [x + 99, 0], [x + 99, 199], [x, 199]]} for n, x in ((1, 0), (2, 100))]
+    monkeypatch.setattr(sfx_screen, "typed_texts", lambda *_: texts)
+    monkeypatch.setattr(sfx_screen, "ask_model", lambda *_: {"items": [{"n": 1, "korean": "툭"}]})
+    found = sfx_screen.find_typed(tmp_path, "p", original, "m", [])
+    assert [(item["kind"], item.get("own"), item.get("hide"), item["korean"]) for item in found] == [("sfx", None, "tg:1", "툭"), ("aside", "tg:2", None, "")]

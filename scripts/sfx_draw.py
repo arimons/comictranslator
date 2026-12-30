@@ -135,7 +135,7 @@ def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list
         balloons = np.zeros(shape, np.uint8)
         for region in regions:
             # 그림 글씨가 말풍선으로 잘못 잡힌 경우 그 영역 자신은 빼지 않는다
-            if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") != (text.get("hide") or ""):
+            if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") not in (text.get("hide"), text.get("own")):
                 cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
         balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
         pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO))
@@ -239,7 +239,7 @@ def draw_page(comic_app, session_id: str, image_id: str, page: dict, model: str,
     if not items and not texts:
         raise ValueError("그릴 효과음도 지울 글도 없습니다")
     page["art_texts"] = texts
-    prompt = build_prompt(items + redraw, width, height, [text for text in texts if not text["korean"]])
+    prompt = build_prompt(items + [text for text in redraw if text["korean"]], width, height, [text for text in texts if not text["korean"]])
     (job_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     for turn, wait in enumerate(RATE_WAITS):
         time.sleep(wait)
