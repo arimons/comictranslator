@@ -40,6 +40,7 @@ NEAR_RATIO = 0.08      # 목록의 상자에서 긴 변의 이 비율 안에 있
 PROMPT = """Edit this manga page. The Korean dialogue is already finished: leave every Korean word, bubble, panel and all artwork exactly as they are.
 Only replace the remaining Japanese lettering listed below with correctly formed Hangul, in place, at the same size, angle, colour and hand-drawn style.
 Copy the look of the original lettering exactly: if its strokes are hollow outlines, grey, or have a white or double contour, the Hangul must be too.
+Match the stroke thickness as well: thin, light handwriting stays thin and light. Never make the Hangul bolder than the original.
 Remove every kana and kanji stroke of the listed lettering and restore the artwork behind it. Do not add any other marks.
 Pieces marked with the same word number are one sound effect drawn apart: draw at each place only the Hangul given for that piece.
 A single consonant such as ㅇ is a dropped final consonant: draw just that consonant, large, as a hand-brushed shape.
@@ -138,7 +139,8 @@ def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list
                 cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
         balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
         pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO))
-        x, y, w, h = text["rect"]
+        # 앱이 글씨보다 넓게 지운 곳은 zone으로 배경까지 원본에서 되살린다
+        x, y, w, h = text.get("zone") or text["rect"]
         zone = np.zeros(shape, np.uint8)
         zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
         zone[balloons > 0] = 0
