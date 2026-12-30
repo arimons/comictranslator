@@ -3565,8 +3565,30 @@ class VerticalColumnsTest(unittest.TestCase):
         second = [line for line in record["lines"] if line["column"] == 1]
         self.assertEqual([line["text"] for line in first], ["가", "나"])
         self.assertGreater(min(line["x"] for line in first), max(line["x"] for line in second))
-        # 열은 위쪽을 맞춘다.
-        self.assertEqual(first[0]["y"], second[0]["y"])
+
+    def test_text_align_sets_vertical_position_of_shorter_column(self) -> None:
+        """가운데 정렬이면 짧은 열을 긴 열의 세로 가운데에, left는 위, right는 아래에 맞춘다(2026-12-30)."""
+        from pipeline.render_text_overlay import draw_text_block_pil, vertical_columns_layout, vertical_text_columns
+
+        def column_ys(**kwargs) -> tuple[list[float], list[float]]:
+            image = Image.new("RGB", (300, 400), "white")
+            columns = vertical_text_columns("가나\n다라마바")
+            layout = vertical_columns_layout(ImageDraw.Draw(image), columns, (50, 50, 200, 300), Path(FONT_PATH), font_size=40)
+            record: dict = {}
+            draw_text_block_pil(image, "", [50, 50, 200, 300], Path(FONT_PATH), layout=layout, draw_record=record, **kwargs)
+            short, long = ([line["y"] for line in record["lines"] if line["column"] == col] for col in (0, 1))
+            return short, long
+
+        short, long = column_ys()
+        self.assertAlmostEqual(sum(short) / len(short), sum(long) / len(long), delta=1.0)
+        self.assertEqual(column_ys(text_align="center"), (short, long))
+        top_short, top_long = column_ys(text_align="left")
+        self.assertEqual(top_short[0], top_long[0])
+        bottom_short, bottom_long = column_ys(text_align="right")
+        self.assertAlmostEqual(bottom_short[-1], bottom_long[-1], delta=1.0)
+        # 긴 열의 자리는 정렬과 상관없이 그대로다.
+        self.assertEqual(long, top_long)
+        self.assertEqual(long, bottom_long)
 
 
 def test_forced_vertical_stays_vertical_even_when_box_is_too_small() -> None:

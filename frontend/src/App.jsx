@@ -5,7 +5,7 @@ import { TOUCH_UI } from "./touch.js";
 import { collectRedrawFailure, redrawFailureLines } from "./redrawFailures.js";
 import { TouchBarLeft, TouchBarRight } from "./TouchBar.jsx";
 import EditorCanvas from "./EditorCanvas.jsx";
-import OverlayCanvas, { AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
+import OverlayCanvas, { ALIGN_OPTIONS, AlignIcon, WritingIcon } from "./OverlayCanvas.jsx";
 import OriginalFocusPane from "./OriginalFocusPane.jsx";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
@@ -3720,7 +3720,7 @@ export default function App() {
     const current = isGroupSelection ? groupValue((o) => o.text_align || "center") : (selectedOverlayOverride.text_align || "center");
     return (
       <span className="overlay-align-buttons" role="group" aria-label="글자 정렬">
-        {[["left", "왼쪽 정렬 (L)"], ["center", "가운데 정렬 (C)"], ["right", "오른쪽 정렬 (R)"]].map(([align, label]) => (
+        {ALIGN_OPTIONS.map(([align, label]) => (
           <button
             key={align}
             type="button"

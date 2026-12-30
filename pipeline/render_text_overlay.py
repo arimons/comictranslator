@@ -3823,12 +3823,18 @@ def _draw_vertical_columns(
     origin: tuple[float, float] = (0.0, 0.0),
     font_weight: int | None = None,
     char_size_jitter: float = 0.0,
+    text_align: str = "center",
 ) -> None:
-    """여러 열 세로쓰기를 그린다. 첫 열이 가장 오른쪽이고(만화 읽는 방향), 열은 위쪽을 맞추며 묶음은 inner 가운데에 둔다."""
+    """여러 열 세로쓰기를 그린다. 첫 열이 가장 오른쪽이고(만화 읽는 방향), 묶음은 inner 가운데에 둔다.
+
+    길이가 다른 열은 정렬 값에 따라 세로로 맞춘다: center는 열마다 가운데, left는 위쪽, right는 아래쪽.
+    """
     ix, iy, iw, ih = layout.inner_rect
     line_height, col_w, gap, col_offsets, col_heights, total_w = _vertical_columns_metrics(draw, columns, font_path, layout.font_size)
     block_right = ix + (iw + total_w) / 2.0
-    block_top = iy + (ih - max(col_heights, default=layout.font_size)) / 2.0
+    block_h = max(col_heights, default=layout.font_size)
+    block_top = iy + (ih - block_h) / 2.0
+    align_ratio = {"left": 0.0, "right": 1.0}.get(text_align, 0.5)
     if draw_record is not None:
         draw_record.update({
             "line_height": int(line_height),
@@ -3839,10 +3845,11 @@ def _draw_vertical_columns(
     unit_idx = 0
     for col_index, column in enumerate(columns):
         col_left = block_right - col_index * (col_w + gap) - col_w
+        col_top = block_top + (block_h - col_heights[col_index]) * align_ratio
         for unit, offset in zip(column, col_offsets[col_index]):
             unit_w, _ = text_size(draw, font, unit, vertical_dot_run=True)
             x = col_left + (col_w - unit_w) / 2.0
-            y = block_top + offset
+            y = col_top + offset
             sc = _char_jitter_scale(unit.strip(), unit_idx, char_size_jitter) if char_size_jitter > 0.0 else 1.0
             draw_size = max(8, int(round(layout.font_size * scale * sc)))
             draw_font = load_font(font_path, draw_size, font_weight) if (scale != 1 or sc != 1.0) else font
@@ -4154,6 +4161,7 @@ def draw_text_block_pil(
             _draw_vertical_columns(
                 target_draw, layout, columns, font_path, font, fill_c, stroke_w, stroke_c, record,
                 scale=scale, origin=origin, font_weight=effective_weight, char_size_jitter=char_size_jitter,
+                text_align=text_align,
             )
             return
         if decorative_kind:

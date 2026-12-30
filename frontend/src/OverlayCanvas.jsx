@@ -61,6 +61,13 @@ const ALIGN_LINES = {
   right: [[3, 15], [8, 15], [3, 15], [10, 15]],
 };
 
+// 세로쓰기는 정렬이 열의 세로 위치를 뜻하므로 버튼 설명에 함께 적는다.
+export const ALIGN_OPTIONS = [
+  ["left", "왼쪽 정렬 (L) · 세로쓰기 여러 열은 위쪽에 맞춤"],
+  ["center", "가운데 정렬 (C) · 세로쓰기 여러 열은 세로 가운데에 맞춤"],
+  ["right", "오른쪽 정렬 (R) · 세로쓰기 여러 열은 아래쪽에 맞춤"],
+];
+
 export function AlignIcon({ kind }) {
   return (
     <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">
@@ -1098,6 +1105,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           fontVariationSettings: weight ? `"wght" ${weight}` : undefined,
           transform: isItalic ? "skewX(-11deg)" : undefined,
           letterSpacing: `${Math.max(0, stepPx - fontPx)}px`,
+          // 세로쓰기에서 left·center·right는 열의 위·가운데·아래 맞춤이 된다(렌더러와 같다).
+          textAlign: align,
           whiteSpace: "pre",
           overflow: "hidden",
           caretColor: "#ff1f5a",
@@ -2703,7 +2712,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="정렬">
-                  {[["left", "왼쪽 정렬 (L)"], ["center", "가운데 정렬 (C)"], ["right", "오른쪽 정렬 (R)"]].map(([id, label]) => (
+                  {ALIGN_OPTIONS.map(([id, label]) => (
                     <button key={id} type="button" className={`icon ${align === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patch({ text_align: id })}><AlignIcon kind={id} /></button>
                   ))}
                 </span>
