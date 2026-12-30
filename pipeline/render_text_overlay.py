@@ -5973,7 +5973,8 @@ def prepare_page_layouts(
                 kept = layout_from_manual_lines_with_font_size(
                     draw, manual_rows, raw.inner_rect, cluster_font_path, raw.font_size, target_lines=len(explicit_override_lines),
                 )
-                if kept.lines != raw.lines and not (force_vertical and len(explicit_override_lines) == 1):
+                stacked = len(explicit_override_lines) == 1 and len(raw.lines) > 1 and all(len(row) <= 1 for row in raw.lines)
+                if kept.lines != raw.lines and not stacked and not raw.columns:  # 한 줄짜리를 세로로 세운 배치는 그대로 둔다
                     raw = kept
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size

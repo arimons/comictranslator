@@ -317,4 +317,5 @@ def test_auto_size_keeps_the_rows_a_person_typed():
 
     assert lines("때\n는\n \n왔\n다", force_vertical=True) == (["때", "는", " ", "왔", "다"], 30)
     assert lines("제\n발\n!\n!", force_vertical=True) == (["제", "발", "!!"], 30)
+    assert lines("건가요", force_vertical=True) == (["건", "가", "요"], 30)
     assert lines("이런\n세련된 길에", force_horizontal=True) == (["이런", "세련된 길에"], 30)
