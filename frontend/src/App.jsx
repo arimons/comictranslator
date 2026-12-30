@@ -4975,6 +4975,8 @@ export default function App() {
                     onRequestApply={() => setOverlayApplyRequest((count) => count + 1)}
                     onUndo={() => shortcutActions.undo()}
                     fontSet={fontSet}
+                    sessionId={sessionId}
+                    fontPath={fontPath}
                     quickStyle={selectedRegionRefValue() ? {
                       label: isGroupSelection ? `${groupKeys.length}개 박스` : selectedRegion ? overlayItemLabel(selectedRegion) : "",
                       pt: pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected),

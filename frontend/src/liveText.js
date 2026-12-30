@@ -1,0 +1,34 @@
+// 편집 중 글자를 최종 렌더러가 그린 그림으로 보여 줄 때 쓰는 좌표 계산(pipeline/live_text.py와 짝).
+
+// 세로쓰기 커서·선택·누른 자리. carets는 글자 자리마다 [열 가운데 x, y](쪽 좌표)이다.
+export function liveVerticalGeometry(live, { scale, dx, dy }, fallbackFont) {
+  const font = (live.font_size || fallbackFont) * scale;
+  const points = live.carets.map(([x, y]) => [x * scale + dx, y * scale + dy]);
+  // 새 그림이 오기 전에 글이 길어졌으면 마지막 자리를 쓴다.
+  const pointAt = (offset) => points[Math.max(0, Math.min(points.length - 1, offset))];
+  return {
+    caretAt(offset) {
+      const point = pointAt(offset);
+      return point ? { left: point[0] - font / 2, top: point[1], width: font } : null;
+    },
+    offsetAt(x, y) {
+      let best = 0;
+      let bestDistance = Infinity;
+      points.forEach(([px, py], index) => {
+        // 먼저 가까운 열을 고르고 그 열에서 가까운 자리를 고른다.
+        const distance = Math.max(0, Math.abs(px - x) - font / 2) * 1000 + Math.abs(py - y);
+        if (distance < bestDistance) { best = index; bestDistance = distance; }
+      });
+      return best;
+    },
+    selectionRects(start, end) {
+      const rects = [];
+      for (let i = start; i < end && i + 1 < points.length; i += 1) {
+        const [x, y] = points[i];
+        const [nextX, nextY] = points[i + 1];
+        if (nextX === x && nextY > y) rects.push({ left: x - font / 2, top: y, width: font, height: nextY - y });
+      }
+      return rects;
+    },
+  };
+}

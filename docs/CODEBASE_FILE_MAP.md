@@ -154,6 +154,7 @@ NEW_COMIC_TRANSLATOR/
     ├── overlay_anchor.py       # 영역 사각형 겹침(IoU) 계산과 구형 위치 재매칭(서버는 단계 6부터 region_refs.py를 쓴다)
     ├── region_refs.py          # 영역 참조(region_ref) 해석기: 번역·수동값·화자·메모를 R 번호 대신 TG 집합으로 연결 (순수 함수)
     ├── logging_setup.py        # 진입점용 로깅 설정(서버는 수준·모듈 표시, 단계 스크립트는 메시지만)
+    ├── live_text.py            # 글 편집 중인 박스 하나를 최종 렌더러로 그리는 상주 프로세스(파일 저장·AI 없음)
     ├── lama_worker.py          # 상주 서버용 LaMa 작업 프로세스(프로젝트 홈 이동·1시간 유휴 시 종료해 메모리 반환)
     ├── background_restore.py   # 배경 복원 엔진 (문맥 영역·마스크 분리, LaMa, 확정 패치 합성). 편집기 탭은 제거됐고 AI 글자 지우기가 쓴다
     ├── ai_text_erase.py        # 이미지 편집 모델로 페이지 글자 지우기 (16배수 덧대기·잘라내기, gemini-*는 gemini_image로)
@@ -617,6 +618,13 @@ indexed sheet crop의 획두께·ink density를 재서 OpenAI가 준 `render_hin
 - 수명: 한 프로젝트를 작업하는 동안 유지한다. 프로젝트 홈으로 나갈 때(`POST /api/lama/release`, 다른 작업이 없을 때만) 또는 마지막 호출 뒤 `LAMA_IDLE_RELEASE_SEC`(기본 3600초, 최소 60초) 동안 쓰지 않으면 끝낸다(감시 스레드 `lama-idle`). 서버가 끝나거나 재시작(`execv`)하면 입력이 닫혀 작업 프로세스도 끝난다.
 - `shared_client()`·`release_shared()`·`shared_status()`: 서버 전체가 함께 쓰는 인스턴스. 테스트는 `tests/test_lama_worker.py`(가짜 모델 명령 주입)와, `create_app()` 등록이 다음 테스트로 새지 않게 되돌리는 `tests/conftest.py`.
 - 결과는 프로세스 안 직접 실행과 같다(합성 20장 마스킹 결과 최대 픽셀 차 0, Linux CPU 확인).
+
+### `pipeline/live_text.py`
+
+글자 입히기에서 글을 고치는 동안 그 박스만 최종 렌더러로 그려 돌려준다. 브라우저가 흉내 낸 글자는 말줄임표·외곽선·회전이 완성본과 달랐기 때문이다. 렌더러는 전역값을 써서 한 번에 한 장만 그리므로, 자동 저장의 쪽 전체 렌더에 막히지 않게 별도 프로세스(`python -m pipeline.live_text`)에서 그린다. 통신과 수명은 `LamaWorkerClient`를 물려받고 모델은 올리지 않는다.
+
+- `render(job)`: `prepare_page_layouts(only=...)`로 고치는 박스와 같은 말풍선에서 갈라진 형제만 배치한다. 글자 크기가 아직 자동이면 쪽 전체를 배치한다. 투명 PNG, 쪽 좌표, 회전 중심과 세로쓰기 커서 자리(`vertical_carets`)를 돌려준다.
+- 호출: `POST /api/overlay/live-text`(`routers/final.py`). 테스트는 `tests/test_live_text.py`(완성본과 픽셀 비교).
 
 ### `pipeline/background_restore.py`
 

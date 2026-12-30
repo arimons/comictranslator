@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 import cv2
 import numpy as np
@@ -5574,8 +5574,10 @@ def prepare_page_layouts(
     overlay_guidance: dict | None = None,
     region_info_by_ref: dict[str, dict] | None = None,
     body_font_pt: int | None = None,
+    only: Callable[[list[dict]], list[dict]] | None = None,
 ) -> list[tuple[dict, str, list[int], str, Layout, int, Path]]:
-    """body_font_pt: 프로젝트 대표 글자 크기(세로 1920px 기준). 자동 크기가 이 값에 가까우면 이 크기로 맞춘다."""
+    """body_font_pt: 프로젝트 대표 글자 크기(세로 1920px 기준). 자동 크기가 이 값에 가까우면 이 크기로 맞춘다.
+    only: 배치할 조각을 고르는 함수(편집 중 한 박스만 그릴 때). 영역 판단은 쪽 전체 조각으로 한 뒤에 거른다."""
     pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(pil)
     img_w, img_h = pil.size
@@ -5675,6 +5677,8 @@ def prepare_page_layouts(
         for cluster in clusters
         for anchor_id in cluster.get("matched_cluster", [])
     }
+    if only is not None:
+        clusters = only(clusters)
     # (cluster, text, bbox, bbox_source, layout, src_lc, font_path, is_split_rect, split_order, mask_centroid)
     prepared: list[tuple[dict, str, list[int], str, Layout, int, Path, bool, int, list | None]] = []
     deferred_cap_args: dict[int, dict] = {}

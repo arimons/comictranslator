@@ -216,3 +216,4 @@ UI 검증은 별도 headless Chromium에서 실행한다. `proof/src/run_headles
 
 <!-- 변경 확인(2026-12-29): routers/final.py의 `/running`에 `hydrating`(연 직후 편집 재적용 중)을 더함. 이미지 생성 동작에는 영향 없음 -->
 <!-- 변경 확인(2026-12-30): routers/final.py에 글꼴 후보 그림 API를 더하고 한 번에 15개씩 돌려줌. 이미지 생성 동작에는 영향 없음 -->
+<!-- 변경 검토(2026-12-30): routers/final.py에 편집 글자 그리기 API(live-text) 추가. 이미지 생성과 이 문서 내용 영향 없음 -->

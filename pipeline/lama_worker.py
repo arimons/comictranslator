@@ -63,6 +63,8 @@ def _read_frame(stream: BinaryIO) -> Any:
 class LamaWorkerClient:
     """SimpleLama처럼 lama(image, mask) -> PIL.Image로 부른다. 호출은 한 번에 하나씩 순서대로 처리한다."""
 
+    label = "lama"
+
     def __init__(self, idle_release_sec: float | None = None, command: list[str] | None = None) -> None:
         self.command = command or [sys.executable, "-m", "pipeline.lama_worker"]
         self.idle_release_sec = idle_release_sec if idle_release_sec is not None else _idle_release_sec()
@@ -111,7 +113,7 @@ class LamaWorkerClient:
             stderr=None,  # 로그는 서버 로그로 그대로 보낸다
         )
         self._started_at = time.monotonic()
-        logger.info(f"[lama] 작업 프로세스 시작 (pid {self._proc.pid})")
+        logger.info(f"[{self.label}] 작업 프로세스 시작 (pid {self._proc.pid})")
         self._start_watcher()
         return self._proc
 
@@ -151,7 +153,7 @@ class LamaWorkerClient:
         except Exception:  # noqa: BLE001 - 정상 종료가 안 되면 강제로 끝낸다
             proc.kill()
             proc.wait(timeout=5)
-        logger.info(f"[lama] 작업 프로세스 종료 (pid {proc.pid}, {reason})")
+        logger.info(f"[{self.label}] 작업 프로세스 종료 (pid {proc.pid}, {reason})")
         return True
 
     def release(self, reason: str = "요청") -> bool:

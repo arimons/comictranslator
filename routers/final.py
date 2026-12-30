@@ -3,6 +3,7 @@
 처리기는 app.py 전역을 app_module.X로 호출 시점에 찾는다. 이유는 routers/__init__.py에 적었다.
 """
 
+import base64
 import threading
 from pathlib import Path
 from typing import Any, Literal
@@ -41,6 +42,17 @@ class FontCandidateRequest(BaseModel):
     favorites: list[str] = []
     count: int = Field(default=15, ge=1, le=24)
     shuffle: bool = False
+
+
+class LiveTextRequest(BaseModel):
+    session_id: str
+    image_id: str
+    # 그릴 박스의 수동값 키(예 "tg:3", "free:1")와 고치는 중인 글을 넣은 전체 수동값
+    key: str
+    overlay_guidance: dict[str, Any]
+    font_path: str | None = None
+    text: str = Field(default="", max_length=4000)
+    vertical: bool = False
 
 
 class CancelRunRequest(BaseModel):
@@ -226,6 +238,44 @@ def build_router(app_module) -> APIRouter:
             stroke_width=req.stroke_width, vertical=req.vertical, font_set=font_set,
         )
         return {"candidates": tiles, "remaining": remaining}
+
+    # 글자를 칠 때마다 불리므로 페이지 경로와 프로젝트 설정은 project.json이 바뀔 때만 다시 읽는다.
+    live_pages: dict[tuple[str, str], tuple[int, dict[str, Any], dict[str, Any]]] = {}
+
+    def live_page(session_id: str, image_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        path = app_module.session_file(session_id)
+        stamp = path.stat().st_mtime_ns if path.is_file() else 0
+        hit = live_pages.get((session_id, image_id))
+        if hit is None or hit[0] != stamp:
+            record = app_module._restore_record(session_id, image_id)
+            settings = {
+                "source_font_scale": app_module.project_font_scale_for_record(record),
+                "body_font_pt": app_module.project_body_font_pt_for_record(record),
+                "font_set": app_module.project_font_set_for_record(record),
+            }
+            if len(live_pages) > 32:
+                live_pages.clear()
+            hit = live_pages[(session_id, image_id)] = (stamp, record, settings)
+        return hit[1], hit[2]
+
+    @router.post("/api/overlay/live-text")
+    def live_text(req: LiveTextRequest) -> dict[str, Any]:
+        """고치는 박스 하나를 최종 렌더러로 그린 투명 그림을 돌려준다. 파일을 저장하지 않고 AI도 부르지 않는다."""
+        from pipeline.live_text import shared_client
+
+        record, settings = live_page(req.session_id, req.image_id)
+        background = app_module.ensure_restore_preview(record) or Path(record["masked_jpg"])
+        if not all(Path(path).is_file() for path in (background, record["integrated_json"], record["regions_json"])):
+            raise HTTPException(status_code=409, detail="아직 글자를 입힐 수 없는 페이지입니다. 영역 분석과 번역을 먼저 하세요.")
+        try:
+            drawn = shared_client()({
+                "background": str(background), "integrated_json": str(record["integrated_json"]), "regions_json": str(record["regions_json"]),
+                "overlay_guidance": req.overlay_guidance, "key": req.key, "font_path": req.font_path or app_module.DEFAULT_FONT,
+                "text": req.text, "vertical": req.vertical, **settings,
+            })
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {**drawn, "image": base64.b64encode(drawn["image"]).decode() if drawn["image"] else None}
 
     # 같은 프로젝트의 내보내기 파일을 두 요청이 겹쳐 쓰지 않게 한다.
     export_locks: dict[str, threading.Lock] = {}

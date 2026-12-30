@@ -28,6 +28,9 @@ import {
   sourceRatioText,
   fontInputPx,
   strokeInputPx,
+  api,
+  overlayGuidancePayload,
+  pinAutoLayoutOnFirstEdit,
   inferredRegionFontStyle,
   overlayLayoutEntry,
   defaultOverlayGuidance,
@@ -43,6 +46,7 @@ import { placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.
 import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
+import { liveVerticalGeometry } from "./liveText.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
 
 // 캔버스 왼쪽 도구. 텍스트 박스와 지우개는 한 번 더 누르면 선택으로 돌아간다.
@@ -259,6 +263,8 @@ function measureEditorRun(font, letterSpacingPx, text) {
 
 // 제자리 편집에서 글자 입력을 가이던스(=미리보기 렌더 요청·실행 취소 기록)에 모아 반영하는 지연
 const EDITOR_COMMIT_DELAY_MS = 120;
+// 편집 글자 그림이 이보다 늦으면 브라우저 글자로 먼저 보여 준다(그림이 오면 다시 그림으로 바꾼다).
+const LIVE_TEXT_WAIT_MS = 400;
 
 // 편집 중에도 캔버스를 다시 그릴 필요가 없는 영역 값(글·글자 스타일). 이것만 바뀌면 Konva 재구성을 건너뛴다.
 const EDITOR_TEXT_STYLE_KEYS = new Set([
@@ -351,7 +357,7 @@ const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, onOpenFontCandidates, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", onUndo = null, quickStyle = null }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, onOpenFontCandidates, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", sessionId = "", fontPath = "", onUndo = null, quickStyle = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -424,6 +430,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     setFloatingSpans(next);
   }
   const richGeoRef = useRef(null);
+  // 편집 상자의 자리와 회전. 누른 화면 좌표를 회전 전 편집 상자 좌표로 되돌릴 때 쓴다.
+  const editorSpaceRef = useRef(null);
   // 편집 중 글자 배치 기준(열 때의 렌더 기록). editorSnapshotFrom 참고.
   const editorSnapshotRef = useRef(null);
   // 입력은 입력창 상태로 바로 그리고, 가이던스 반영은 잠깐 모아서(EDITOR_COMMIT_DELAY_MS) 한 번에 한다.
@@ -432,6 +440,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   const editorComposingRef = useRef(false);
   const [editorCaret, setEditorCaret] = useState({ start: 0, end: 0, dir: "none", focused: false });
   const editorTextareaRef = useRef(null);
+  // 편집 중 글자를 최종 렌더러가 그린 그림. {rid, text, bitmap, rect, center, rotation, carets}
+  const [liveText, setLiveText] = useState(null);
+  // 그림을 기다리다 늦거나 실패한 박스 키. 이때는 브라우저 글자로 보여 준다.
+  const [liveFallback, setLiveFallback] = useState(null);
+  const editorCoveredRef = useRef(false);
+  const liveCanvasRef = useRef(null);
+  const liveQueueRef = useRef({ busy: false, next: null, sent: null, serial: 0 });
   useEffect(() => {
     // 프로그램으로 바꾼 선택(setSelectionRange 등)도 커서에 반영한다.
     const onSelectionChange = () => {
@@ -1449,6 +1464,39 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     onFocusRectRef.current?.(rect);
   }
 
+  // 가장 최근 상태만 그린다. 그리는 중에 들어온 입력은 마지막 것 하나만 남겨 이어서 보낸다.
+  function requestLiveText(job) {
+    const queue = liveQueueRef.current;
+    // 입력을 저장한 직후처럼 내용이 같으면 다시 그리지 않는다. 그 요청이 다음 입력을 기다리게 한다.
+    const body = JSON.stringify(job.body);
+    if (queue.sent === body) return;
+    queue.sent = body;
+    queue.next = { ...job, payload: body };
+    if (queue.busy) return;
+    queue.busy = true;
+    (async () => {
+      while (queue.next) {
+        const current = queue.next;
+        queue.next = null;
+        let result = null;
+        try {
+          const drawn = await api("/api/overlay/live-text", { method: "POST", body: current.payload });
+          const bytes = drawn.image ? Uint8Array.from(atob(drawn.image), (ch) => ch.charCodeAt(0)) : null;
+          const bitmap = bytes ? await createImageBitmap(new Blob([bytes], { type: "image/png" })) : null;
+          result = { ...drawn, image: undefined, bitmap, rid: current.rid, text: current.body.text, vertical: current.body.vertical };
+        } catch {
+          if (queue.sent === current.payload) queue.sent = null;
+          // 연결이 끊기거나 그리지 못하면 브라우저 글자로 보여 준다.
+        }
+        if (current.serial !== queue.serial) continue;
+        if (result) setLiveText(result);
+        else setLiveText(null);
+        setLiveFallback(result ? null : current.rid);
+      }
+      queue.busy = false;
+    })();
+  }
+
   // 확대만 된 박스에서 글 편집을 시작한다. 지금 렌더를 기준으로 입력창 내용과 배치를 다시 잡는다.
   function startEditing() {
     const open = floatingEditorStateRef.current;
@@ -1496,8 +1544,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!richGeoRef.current || !el || event.target !== el || event.button !== 0) return;
     event.preventDefault();
     el.focus();
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const offsetFrom = (point) => richGeoRef.current?.offsetAt(point.clientX - bounds.left, point.clientY - bounds.top) ?? el.selectionEnd;
+    const wrap = event.currentTarget.offsetParent;
+    const offsetFrom = (point) => {
+      const { left, top, pivot, rotation } = editorSpaceRef.current;
+      const bounds = wrap.getBoundingClientRect();
+      const inside = { x: point.clientX - bounds.left - wrap.clientLeft + wrap.scrollLeft - left, y: point.clientY - bounds.top - wrap.clientTop + wrap.scrollTop - top };
+      const { x, y } = unrotatePoint(inside, [...pivot, 0, 0], rotation);
+      return richGeoRef.current?.offsetAt(x, y) ?? el.selectionEnd;
+    };
     const offset = offsetFrom(event);
     if (event.detail === 2) {
       const [start, end] = wordRangeAt(el.value, offset);
@@ -1583,6 +1637,56 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const bar = quickBarRef.current;
     if (bar?.offsetWidth && (bar.offsetWidth !== quickBarSize[0] || bar.offsetHeight !== quickBarSize[1])) setQuickBarSize([bar.offsetWidth, bar.offsetHeight]);
   });
+
+  // 박스를 확대하면 미리 한 번 그려 두고(그리기 프로세스 깨우기 겸), 편집 중에는 글·스타일이 바뀔 때마다 다시 그린다.
+  const liveRid = floatingEditor?.rid ?? null;
+  const liveEditing = Boolean(floatingEditor?.editing);
+  useEffect(() => {
+    liveQueueRef.current.serial += 1;
+    liveQueueRef.current.next = null;
+    liveQueueRef.current.sent = null;
+    setLiveText(null);
+    setLiveFallback(null);
+  }, [liveRid, image?.id]);
+  useEffect(() => {
+    const region = liveRid == null ? null : overlayControlItems(imageRef.current, overlayGuidance).find((item) => overlayItemKey(item) === String(liveRid));
+    if (!region || !sessionId || !image?.id) return;
+    const override = overlayRegionValue(overlayGuidance, liveRid);
+    const stored = editorDraftText(override.text_override ?? baseRegionText(image, region), override, region);
+    let guidance = overlayGuidance;
+    if (liveEditing && (floatingDraft !== stored || JSON.stringify(floatingSpans) !== JSON.stringify(normalizeSpans(override.text_spans, floatingDraft.length)))) {
+      // 저장할 때와 같은 규칙(첫 편집의 크기·방향 고정)을 거쳐야 저장한 결과와 같은 모양이 된다.
+      const value = { ...override, text_override: floatingDraft, ...(floatingSpans.length || override.text_spans ? { text_spans: floatingSpans } : {}) };
+      guidance = pinAutoLayoutOnFirstEdit(overlayGuidance, { ...overlayGuidance, regions: { ...overlayGuidance?.regions, [liveRid]: value } }, image);
+    }
+    requestLiveText({
+      rid: liveRid,
+      serial: liveQueueRef.current.serial,
+      body: {
+        session_id: sessionId, image_id: image.id, key: String(liveRid), overlay_guidance: overlayGuidancePayload(guidance), font_path: fontPath || null,
+        text: liveEditing ? floatingDraft : stored, vertical: overlayWritingModeChoice(override, overlayLayoutEntry(image, region)) === "vertical",
+      },
+    });
+  }, [liveRid, liveEditing, floatingDraft, floatingSpans, overlayGuidance, image?.id, image?.overlay_layout, sessionId, fontPath]);
+  const liveReady = liveText != null && liveText.rid === liveRid;
+  useEffect(() => {
+    if (!liveEditing || liveReady) return undefined;
+    const timer = setTimeout(() => setLiveFallback(liveRid), LIVE_TEXT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [liveEditing, liveReady, liveRid]);
+  // 첫 그림이 올 때까지는 완성본을 그대로 보여, 편집을 열 때 글자가 깜빡이지 않게 한다.
+  const liveShown = liveEditing && (liveReady || liveFallback === liveRid);
+  editorCoveredRef.current = liveShown;
+  useLayoutEffect(() => {
+    if (liveEditing) draw();
+  }, [liveShown]);
+  useLayoutEffect(() => {
+    const canvas = liveCanvasRef.current;
+    if (!canvas || !liveReady || !liveText.bitmap) return;
+    canvas.width = liveText.bitmap.width;
+    canvas.height = liveText.bitmap.height;
+    canvas.getContext("2d").drawImage(liveText.bitmap, 0, 0);
+  }, [liveText, liveShown]);
 
   // 화면 키보드·창 크기 변화로 보이는 범위가 달라지면 툴바를 위·아래 어디에 둘지 다시 고른다.
   const toolbarOpen = Boolean(floatingEditor);
@@ -1753,7 +1857,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     // 제자리 편집 중에는 미리보기에 구워진 그 영역의 글자를 지운 배경(마스크 이미지)으로 덮는다.
     // 그래야 편집 박스의 글자만 보이고 이중으로 겹치지 않는다.
     const editing = floatingEditorStateRef.current;
-    if (editing?.rid && editing.editing) {
+    if (editing?.rid && editing.editing && editorCoveredRef.current) {
       const editRegion = overlayControlItems(imageRef.current, overlayRef.current).find((item) => overlayItemKey(item) === String(editing.rid));
       const cover = editRegion ? editorCoverRect(editRegion, overlayRegionValue(overlayRef.current, editing.rid), img) : null;
       if (cover) {
@@ -2666,7 +2770,24 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           if (storedDraft != null && (storedDraft !== floatingDraft || JSON.stringify(storedSpans) !== JSON.stringify(floatingSpans))) setEditorDraft(storedDraft, storedSpans);
         }
         const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical", spans: floatingSpans, baseStyle: style });
-        richGeoRef.current = geo.rich || null;
+        // 글자는 렌더러가 그린 그림이 보여 주고, 입력창은 투명하게 두어 입력·한글 조합·선택만 맡는다.
+        const live = floatingEditor.editing && liveReady ? liveText : null;
+        const waiting = floatingEditor.editing && !live && !liveShown;
+        const toEditor = { scale: transformRef.current.scale || 1, dx: transformRef.current.x + box.offsetX - box.left, dy: transformRef.current.y + box.offsetY - box.top };
+        const verticalGeo = live?.vertical && (live.carets || liveRect)
+          // 글을 다 지우면 그림도 커서 자리도 없으므로 박스 가운데에 커서를 둔다.
+          ? liveVerticalGeometry(live.carets ? live : { carets: [[liveRect[0] + liveRect[2] / 2, liveRect[1] + (liveRect[3] - geo.fontImg) / 2]] }, toEditor, geo.fontImg)
+          : null;
+        const caretAt = verticalGeo?.caretAt || geo.caretAt;
+        richGeoRef.current = verticalGeo || geo.rich || null;
+        const rotation = Number(override.rotation_deg || 0) || 0;
+        const pivotRect = liveRect ? toStageRect(liveRect) : null;
+        // 회전한 박스는 커서와 입력창도 보이는 글자와 같은 각도로 돌린다. 그림은 이미 돌아가 있어 이 상자 밖에 둔다.
+        const pivot = live?.center
+          ? [live.center[0] * toEditor.scale + toEditor.dx, live.center[1] * toEditor.scale + toEditor.dy]
+          : pivotRect ? [pivotRect.x + pivotRect.width / 2 + box.offsetX - box.left, pivotRect.y + pivotRect.height / 2 + box.offsetY - box.top] : [box.width / 2, box.height / 2];
+        editorSpaceRef.current = { left: box.left, top: box.top, pivot, rotation };
+        const ghost = live || waiting ? { color: "transparent", WebkitTextFillColor: "transparent", WebkitTextStroke: "0px transparent", caretColor: "transparent" } : null;
         // 글자를 골라 두면 글꼴·크기·굵기·글자색이 고른 글자에만 적용된다(가로쓰기만).
         const selected = floatingEditor.editing && choice !== "vertical" && editorCaret.start < Math.min(editorCaret.end, floatingDraft.length)
           ? { start: editorCaret.start, end: Math.min(editorCaret.end, floatingDraft.length) }
@@ -2746,7 +2867,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           ));
         };
         const caretOffset = editorCaret.dir === "backward" ? editorCaret.start : editorCaret.end;
-        const caret = editorCaret.focused && editorCaret.start === editorCaret.end ? geo.caretAt(caretOffset) : null;
+        const caret = editorCaret.focused && editorCaret.start === editorCaret.end && !waiting ? caretAt(caretOffset) : null;
         const stop = (event) => event.stopPropagation();
         const guard = {
           onPointerDownCapture: (event) => {
@@ -2899,11 +3020,22 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               </div>
             </div>
           </div>, toolbarContainer())}
-          {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} {...guard} onMouseDownCapture={(event) => { guard.onMouseDownCapture(event); startRichPointer(event); }}>
+          {live?.bitmap ? (
+            <canvas
+              ref={liveCanvasRef}
+              className="inplace-live"
+              aria-hidden="true"
+              style={{ left: live.rect[0] * toEditor.scale + toEditor.dx + box.left, top: live.rect[1] * toEditor.scale + toEditor.dy + box.top, width: live.rect[2] * toEditor.scale, height: live.rect[3] * toEditor.scale }}
+            />
+          ) : null}
+          {floatingEditor.editing ? <div ref={floatingEditorRef} className="inplace-editor" style={{ left: box.left, top: box.top, width: box.width, height: box.height, ...(rotation ? { transform: `rotate(${rotation}deg)`, transformOrigin: `${pivot[0]}px ${pivot[1]}px` } : {}) }} {...guard} onMouseDownCapture={(event) => { guard.onMouseDownCapture(event); startRichPointer(event); }}>
+            {verticalGeo ? verticalGeo.selectionRects(editorCaret.start, editorCaret.end).map((rect, index) => (
+              <div key={`v${index}`} className="inplace-selection" style={rect} />
+            )) : null}
             {selected && (geo.rich || !editorCaret.focused) ? selectionRects(floatingDraft, selected.start, selected.end, geo.caretAt).map((rect, index) => (
               <div key={index} className="inplace-selection" style={rect} />
             )) : null}
-            {geo.rich ? (
+            {geo.rich && !ghost ? (
               <svg className="inplace-rich" aria-hidden="true" style={geo.skew}>
                 {["stroke", "fill"].map((pass) => (pass === "stroke" && !(geo.strokePx > 0) ? null : (
                   <g key={pass}>
@@ -2931,8 +3063,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               wrap="off"
               spellCheck={false}
               value={floatingDraft}
-              className={`inplace-text${geo.rich ? " rich" : ""}`}
-              style={geo.style}
+              className={`inplace-text${geo.rich || verticalGeo ? " rich" : ""}`}
+              style={ghost ? { ...geo.style, ...ghost } : geo.style}
               onFocus={(event) => {
                 if (!event.target.dataset.focusedOnce) {
                   event.target.dataset.focusedOnce = "1";
@@ -2972,7 +3104,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               <div
                 key={`${caretOffset}:${floatingDraft.length}`}
                 className="inplace-caret"
-                style={{ left: Math.round(caret.left) - 2, top: caret.top, height: caret.height }}
+                style={caret.width ? { left: caret.left, top: Math.round(caret.top) - 2, width: caret.width, height: 4 } : { left: Math.round(caret.left) - 2, top: caret.top, height: caret.height }}
               />
             ) : null}
           </div> : null}
