@@ -19,6 +19,7 @@ from typing import Any
 SOURCE_FONT_SCALE = 1.1
 # 프로젝트 설정(project.json의 overlay_font_scale_preset)에서 고르는 배수. None은 상한 없이 말풍선을 채우는 예전 방식이다.
 FONT_SCALE_PRESETS: dict[str, dict[str, Any]] = {
+    "compact": {"label": "작게", "scale": 0.9, "note": "원본 글자 크기의 0.9배. 말풍선 여백이 넉넉합니다."},
     "commercial": {"label": "상용본 느낌", "scale": 1.1, "note": "원본 글자 크기의 1.1배. 여백이 원본과 비슷합니다."},
     "mobile": {"label": "모바일 최적화", "scale": 1.3, "note": "원본 글자 크기의 1.3배. 작은 화면에서 읽기 편합니다."},
     "fill": {"label": "말풍선 채우기", "scale": None, "note": "예전 방식. 말풍선에 들어가는 가장 큰 크기로 그립니다."},
@@ -73,6 +74,31 @@ def body_font_pt(session: dict[str, Any] | None) -> int | None:
 def snaps_to_body_font(font_size: float, body_px: float | None) -> bool:
     """자동으로 정한 크기가 대표 크기와 다르지만 맞출 만큼 가까운지."""
     return bool(body_px) and font_size != body_px and abs(font_size - body_px) <= body_px * BODY_FONT_RANGE
+
+
+# ── 책 본문 기준 크기 ─────────────────────────────────────────────────────
+# 줄 상자의 폭은 후리가나와 검출 여백이 섞여 같은 대사도 크기가 흩어진다. 원본 서체를 판정할 때 재는 글자 간격
+# (source_font.glyph_px)은 그런 오차가 없어, 책 전체에서 가장 많은 크기를 본문으로 보고 글마다 본문의 몇 배인지 구한다.
+# 번역문은 본문 크기 × 배율로 그리고, 본문과 비슷한 글은 하나로 맞추며, 큰 외침은 원본 비율만큼 키운다.
+# 조금 작은 독백도 본문에 맞춘다(1권에서 사용자는 0.8배로 쓰인 글을 모두 본문 크기 이상으로 골랐다).
+SMALL_TEXT_RATIO = 0.7
+
+
+def body_glyph_pt(sizes: list[float]) -> float | None:
+    """글자 크기(pt) 목록에서 가장 많이 모인 크기. 목록이 비면 None."""
+    if not sizes:
+        return None
+    ordered = sorted(sizes)
+    near = max(([other for other in ordered if abs(other - size) <= size * 0.04] for size in ordered), key=len)
+    return round(float(statistics.median(near)), 1)
+
+
+def source_target_px(glyph_px: float, body_px: float, base_px: float, minimum: int = 16) -> int:
+    """본문을 base_px로 그릴 때 이 글의 목표 크기."""
+    ratio = glyph_px / body_px
+    if ratio <= 1 + BODY_FONT_RANGE:
+        ratio = 1.0 if ratio >= SMALL_TEXT_RATIO else SMALL_TEXT_RATIO
+    return max(minimum, int(round(base_px * ratio)))
 
 
 # 같은 글묶음 안에서 가장 넓은 줄의 이 비율보다 좁은 줄은 후리가나·문장부호 줄로 보고 뺀다.

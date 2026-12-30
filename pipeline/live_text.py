@@ -249,7 +249,7 @@ def render(job: dict[str, Any]) -> dict[str, Any]:
             if context is not None:
                 clusters, guidance, by_ref = context["clusters"], context["overlay_guidance"], context["region_info_by_ref"]
             flood_info = rto.build_flood_info_from_regions_json(regions_json)
-            rto.attach_source_font_sizes(flood_info, regions_json, job.get("source_font_scale"))
+            rto.attach_source_font_sizes(flood_info, regions_json, job.get("source_font_scale"), clusters, job.get("body_font_pt"))
             overrides = rto.overlay_region_overrides(guidance or {})
 
             def only(items: list[dict]) -> list[dict]:

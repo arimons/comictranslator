@@ -5371,7 +5371,7 @@ export default function App() {
                   <input id="body-font-pt" type="number" min="12" max="120" placeholder="끔" value={bodyFontDraft} disabled={fontScaleBusy}
                     onChange={(e) => setBodyFontDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) applyBodyFontPt(); }}
-                    title="pt 단위(세로 1920px 페이지 기준). 자동 크기가 이 값의 ±20% 안인 대사를 모두 이 크기로 맞춥니다. 더 작거나 큰 글자와 직접 지정한 크기는 그대로입니다. 비우면 끕니다" />
+                    title="pt 단위(세로 1920px 페이지 기준). 보통 대사를 모두 이 크기로 맞춥니다. 정하면 위의 글자 크기 기준보다 우선합니다. 큰 외침과 직접 지정한 크기는 그대로입니다. 비우면 끕니다" />
                   <button type="button" onClick={() => applyBodyFontPt()} disabled={fontScaleBusy || String(bodyFontDraft) === String(bodyFontPt)}>적용</button>
                 </span>
               </div>
@@ -5753,7 +5753,9 @@ export default function App() {
         <SourceFontDialog
           key={sessionId}
           sessionId={sessionId}
-          onApply={(styles) => { setSourceFontOpen(false); redrawAllPages({ source_fonts: styles }); }}
+          projectPt={Number(bodyFontPt) || 0}
+          preset={fontScalePreset}
+          onApply={(settings) => { setSourceFontOpen(false); redrawAllPages(settings); }}
           onClose={() => setSourceFontOpen(false)}
         />
       ) : null}

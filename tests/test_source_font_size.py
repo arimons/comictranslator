@@ -240,3 +240,60 @@ def test_font_set_api_and_fonts_metadata(tmp_path, monkeypatch):
     assert session_res.status_code == 200
     assert session_res.json()["font_set"] == "editorial_regular"
 
+
+
+def test_body_size_is_the_most_common_size():
+    from pipeline.source_font_size import body_glyph_pt
+
+    assert body_glyph_pt([31, 30.6, 31.2, 25, 25.1, 50, 48, 46, 44]) == 31
+    assert body_glyph_pt([]) is None
+
+
+def test_target_keeps_emphasis_ratio_and_unifies_ordinary_text():
+    from pipeline.source_font_size import source_target_px
+
+    # 본문 30px을 27px로 그릴 때: 조금 작은 독백과 조금 큰 글은 본문에 맞추고, 외침은 비율대로 키운다.
+    assert [source_target_px(px, 30, 27) for px in (15, 24, 30, 36, 45, 60)] == [19, 27, 27, 27, 40, 54]
+
+
+def test_source_size_overrides_line_box_estimate():
+    from pipeline.render_text_overlay import attach_source_font_sizes
+
+    def target(size, **kwargs):
+        cluster = {"matched_cluster": [1], **({"source_size": size} if size else {})}
+        attach_source_font_sizes({1: {}}, None, kwargs.pop("scale", 0.9), [cluster], **kwargs)
+        return cluster.get("source_target_px")
+
+    assert target({"px": 40.0, "body_px": 40.0}) == 36
+    assert target({"px": 40.0, "body_px": 40.0}, body_font_pt=28) == 28
+    assert target({"px": 80.0, "body_px": 40.0}) == 72
+    assert target({"px": None, "body_px": 40.0}) is None  # 크기를 못 잰 글에는 상한을 걸지 않는다
+    assert target({"px": 40.0, "body_px": 40.0}, scale=None) is None  # 말풍선 채우기
+    assert target(None) is None
+
+
+def test_source_sizes_are_saved_and_can_be_turned_off(tmp_path, monkeypatch):
+    import json
+
+    import app
+
+    monkeypatch.setattr(app, "SESSION_ROOT", tmp_path / "sessions")
+    app.save_session(app.ensure_session("book"))
+    folder = app.session_dir("book") / "work" / "json"
+    folder.mkdir(parents=True, exist_ok=True)
+    font = {"kind": "antique", "version": 2, "glyph_px": 62.0, "page_h": 3840}
+    (folder / "p_integrated.json").write_text(json.dumps({"clusters": [{"source_font": font}] * 3}), encoding="utf-8")
+
+    def saved(**body):
+        list(app.stream_overlay_font_scale(app.SessionFontScaleRequest(session_id="book", **body)))
+        return app.load_session("book")["overlay_source_body_pt"]
+
+    assert saved(source_sizes=True) == 31.0
+    assert saved(source_sizes=False) == 0
+
+    from pipeline.source_font_match import apply_sizes
+
+    page = {"clusters": [{"source_font": font}]}
+    assert apply_sizes(page, 31.0) and page["clusters"][0]["source_size"] == {"px": 62.0, "body_px": 62.0}
+    assert not apply_sizes(page, 31.0)
+    assert apply_sizes(page, 0) and "source_size" not in page["clusters"][0]

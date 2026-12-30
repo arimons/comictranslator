@@ -52,6 +52,12 @@ class SourceFontMatchTest(unittest.TestCase):
     def test_split_piece_uses_the_parent_group(self) -> None:
         self.assertEqual(self.kind("antique", lambda cluster, _: cluster.update(matched_cluster=[], source_region_ref="tg:1/s0")), "antique")
 
+    def test_measures_glyph_size(self) -> None:
+        for size in (26, 34, 50):
+            gray, cluster, groups = draw_page("antique", size)
+            groups[1]["lines"][0]["bbox"][2] += 14  # 후리가나까지 묶인 넓은 상자
+            self.assertAlmostEqual(matcher.classify(matcher.measure_cluster(gray, cluster, groups))["glyph_px"], size, delta=size * 0.05)
+
     def test_text_without_lines_is_unknown(self) -> None:
         self.assertEqual(self.kind("antique", lambda _, groups: groups.clear()), "unknown")
 

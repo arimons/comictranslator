@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pipeline.font_sets import FONTS_DIR
 
-VERSION = 1
+VERSION = 2  # 2: 글자 크기(glyph_px)도 남긴다
 KINDS = ("gothic", "antique", "mincho", "heavy", "unknown")
 SYSTEM_FONT_DIR = Path("/System/Library/Fonts")
 MAX_CHARS = 14  # 한 글에서 비교할 글자 수
@@ -171,6 +171,7 @@ def measure_cluster(gray: np.ndarray, cluster: dict[str, Any], groups: dict[int,
         return None
     scores: list[dict[str, float]] = []
     strokes: list[float] = []
+    pitches: list[tuple[float, int]] = []
     free = list(range(len(boxes)))
     for parts, spaces in lines:
         # OCR의 줄과 검출된 줄 상자는 수가 다를 수 있어, 글자가 실제로 맞는 상자를 고른다.
@@ -188,9 +189,11 @@ def measure_cluster(gray: np.ndarray, cluster: dict[str, Any], groups: dict[int,
         free.remove(best[1])
         box = boxes[best[1]]
         vertical = box[3] >= box[2] if len(parts) > 1 else cluster.get("orientation") != "horizontal"
-        found, widths, _ = _walk(gray, box, parts, best[2], vertical, names, (0.9, 0.95, 1.0, 1.05, 1.1), MAX_CHARS - len(scores))
+        found, widths, pitch = _walk(gray, box, parts, best[2], vertical, names, (0.9, 0.95, 1.0, 1.05, 1.1), MAX_CHARS - len(scores))
         scores += found
         strokes += widths
+        if len(parts) >= 2:  # 한 글자 줄은 상자 여백이 그대로 크기 오차가 된다
+            pitches.append((pitch, len(parts)))
         if len(scores) >= MAX_CHARS:
             break
     if not scores or not strokes:
@@ -199,6 +202,7 @@ def measure_cluster(gray: np.ndarray, cluster: dict[str, Any], groups: dict[int,
         "scores": {name: float(np.mean([item[name] for item in scores])) for name in names},
         "stroke": float(np.median(strokes)),
         "chars": len(scores),
+        "glyph_px": float(np.median(np.repeat(*zip(*pitches)))) if pitches else None,
     }
 
 
@@ -208,6 +212,8 @@ def classify(measured: dict[str, Any] | None) -> dict[str, Any]:
         return {"kind": "unknown", "version": VERSION}
     scores = measured["scores"]
     result = {"version": VERSION, "stroke": round(measured["stroke"], 3), "chars": measured["chars"]}
+    if measured.get("glyph_px"):
+        result["glyph_px"] = round(measured["glyph_px"], 1)
     top = max(scores.values())
     best = max(scores, key=scores.get)
     if measured["stroke"] >= (HEAVY_STROKE_GOTHIC if best.startswith("gothic") or best == "mincho6" else HEAVY_STROKE):
@@ -247,7 +253,7 @@ def match_page(image_path: str | Path, groups: Any, clusters: list[dict[str, Any
     if gray is None or not reference_fonts():
         return []
     by_id = {int(group["text_group_id"]): group for group in groups or [] if group.get("text_group_id") is not None}
-    return [classify(measure_cluster(gray, cluster, by_id)) for cluster in clusters]
+    return [{**classify(measure_cluster(gray, cluster, by_id)), "page_h": gray.shape[0]} for cluster in clusters]
 
 
 def apply_styles(integrated: dict[str, Any], styles: dict[str, str]) -> bool:
@@ -267,6 +273,28 @@ def apply_styles(integrated: dict[str, Any], styles: dict[str, str]) -> bool:
         if cluster.get("render_hint_final") != style:
             cluster["render_hint_final"] = style
             changed = True
+    return changed
+
+
+def page_sizes_pt(integrated: Any) -> list[float]:
+    """쪽의 글마다 잰 원본 글자 크기(세로 1920px 기준 pt). 간격을 못 잰 글은 뺀다."""
+    clusters = integrated.get("clusters") if isinstance(integrated, dict) else None
+    fonts = [cluster.get("source_font") or {} for cluster in clusters or []]
+    return [font["glyph_px"] * 1920 / font["page_h"] for font in fonts if font.get("glyph_px") and font.get("page_h")]
+
+
+def apply_sizes(integrated: dict[str, Any], body_pt: float) -> bool:
+    """렌더러가 쓸 원본 크기와 책 본문 크기를 글마다 적는다. body_pt가 0이면 지운다."""
+    changed = False
+    for cluster in integrated.get("clusters") or []:
+        font = cluster.get("source_font") or {}
+        size = {"px": font.get("glyph_px"), "body_px": round(body_pt * font["page_h"] / 1920, 1)} if body_pt and font.get("page_h") else None
+        if cluster.get("source_size") != size:
+            changed = True
+            if size:
+                cluster["source_size"] = size
+            else:
+                cluster.pop("source_size", None)
     return changed
 
 

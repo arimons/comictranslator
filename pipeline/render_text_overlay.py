@@ -35,7 +35,7 @@ try:
     )
     from pipeline.region_types import TEXT_BASED, region_processing_basis
     from pipeline.text_spans import baseline_offsets, styled_runs_for_lines
-    from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
+    from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor, source_target_px
     from pipeline.region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -65,7 +65,7 @@ except ImportError:
     )
     from region_types import TEXT_BASED, region_processing_basis
     from text_spans import baseline_offsets, styled_runs_for_lines
-    from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor
+    from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor, source_target_px
     from region_refs import (
         SCHEME as REGION_REF_SCHEME,
         annotate_regions,
@@ -5802,6 +5802,8 @@ def prepare_page_layouts(
                 if rs >= 0.0:
                     round_score = rs
                     break
+        source_target = int(cluster.get("source_target_px") or 0)
+        unify_px = source_target or body_px
         fvs = should_force_vertical_short_interjection(cluster, text)
         fvt = should_try_vertical_title_layout(cluster, text)
         force_vertical = bool(override.get("force_vertical"))
@@ -5852,14 +5854,14 @@ def prepare_page_layouts(
                     int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
                     for aid in source_size_anchor_ids(cluster)
                 ]
-                caps = [cap for cap in caps if cap > 0]
+                caps = [source_target] if source_target else [cap for cap in caps if cap > 0]
                 if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
                     caps = [free_box_font_cap()]
                 raw = vertical_columns_layout(
                     draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=max(caps) if caps else None,
                 )
-                if snaps_to_body_font(raw.font_size, body_px) and not font_size_delta:
-                    raw = vertical_columns_layout(draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=body_px)
+                if snaps_to_body_font(raw.font_size, unify_px) and not font_size_delta:
+                    raw = vertical_columns_layout(draw, vertical_columns, columns_inner, cluster_font_path, max_font_size=unify_px)
                 if font_size_delta:
                     raw = vertical_columns_layout(
                         draw, vertical_columns, columns_inner, cluster_font_path, font_size=raw.font_size + font_size_delta,
@@ -5928,7 +5930,7 @@ def prepare_page_layouts(
                 int(flood_info_by_anchor.get(int(aid), {}).get("source_font_cap") or 0)
                 for aid in source_size_anchor_ids(cluster)
             ]
-            caps = [cap for cap in caps if cap > 0]
+            caps = [source_target] if source_target else [cap for cap in caps if cap > 0]
             if not caps and cluster.get("overlay_free_box") and free_box_font_cap():
                 caps = [free_box_font_cap()]
             source_cap = max(caps) if caps else None
@@ -5948,10 +5950,10 @@ def prepare_page_layouts(
                 if capped is not None:
                     raw = capped
             # 대표 글자 크기: 가까운 크기는 하나로 맞춘다. 키울 때도 말풍선 안전 영역에 들어가는 만큼만 커진다.
-            if snaps_to_body_font(raw.font_size, body_px):
+            if snaps_to_body_font(raw.font_size, unify_px):
                 unified = choose_layout(
                     draw, text, bbox, (img_w, img_h), cluster_font_path,
-                    max_font_size=body_px,
+                    max_font_size=unify_px,
                     is_unboxed=is_unboxed, src_line_count=src_lc, is_split_rect=is_split_rect,
                     split_order=split_order, mask_centroid=mask_centroid, round_score=round_score,
                     force_vertical_short_interjection=fvs,
@@ -5961,10 +5963,10 @@ def prepare_page_layouts(
                     preserve_explicit_lines=has_text_override,
                     strict_max_font_size=True,
                 )
-                if unified is not None and (raw.font_size > body_px or unified.font_size > raw.font_size):
+                if unified is not None and (raw.font_size > unify_px or unified.font_size > raw.font_size):
                     raw = unified
-                if raw.font_size < body_px and "safe_text_rect" in bbox_source:
-                    raw = grow_into_safe_rect(draw, raw, cluster_font_path, body_px, bbox) or raw
+                if raw.font_size < unify_px and "safe_text_rect" in bbox_source:
+                    raw = grow_into_safe_rect(draw, raw, cluster_font_path, unify_px, bbox) or raw
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size
         else:
@@ -6561,16 +6563,38 @@ def source_size_anchor_ids(cluster: dict) -> list[int]:
     return [int(aid) for aid in parse_ref(str(cluster.get("overlay_ref") or "").partition("#")[0]).get("tg_ids", ())]
 
 
-def attach_source_font_sizes(flood_info: dict[int, dict], regions_json: Path | None, source_font_scale: float | None) -> None:
+def attach_source_font_sizes(
+    flood_info: dict[int, dict],
+    regions_json: Path | None,
+    source_font_scale: float | None,
+    clusters: list[dict] | None = None,
+    body_font_pt: int | None = None,
+) -> None:
     """원본 글자 크기(글줄 폭)를 anchor별로 붙여 둔다. 최종 이미지와 PSD가 같은 크기로 그리도록 함께 쓴다.
 
     화면의 "원문 ×배율" 표시에 쓰고, 크기 프리셋이 있으면 자동 배치가 이 크기의 배수를 넘지 않게 한다.
+    조각에 source_size(원본 글자 간격으로 잰 크기와 책 본문 크기)가 있으면 줄 폭 추정 대신 그것으로 목표 크기를 정한다.
     """
     for anchor_id, glyph_px in source_glyph_px_by_anchor(regions_json).items():
         if anchor_id in flood_info:
             flood_info[anchor_id]["source_glyph_px"] = glyph_px
             if source_font_scale:
                 flood_info[anchor_id]["source_font_cap"] = source_font_cap(glyph_px, source_font_scale, minimum=MIN_FIT_FONT_SIZE)
+    for cluster in clusters or []:
+        size = cluster.get("source_size")
+        if not isinstance(size, dict) or not size.get("body_px"):
+            continue
+        anchors = [flood_info[aid] for aid in source_size_anchor_ids(cluster) if aid in flood_info]
+        # 너무 짧아 간격을 못 잰 글은 줄 폭 추정값을 쓴다. 그것도 없으면(효과음 등) 상한을 걸지 않는다.
+        glyph_px = float(size.get("px") or max((info.get("source_glyph_px") or 0 for info in anchors), default=0))
+        if glyph_px <= 0:
+            continue
+        if size.get("px"):
+            for info in anchors:
+                info["source_glyph_px"] = glyph_px
+        base_px = scaled_px(body_font_pt) if body_font_pt else size["body_px"] * source_font_scale if source_font_scale else 0
+        if base_px:
+            cluster["source_target_px"] = source_target_px(glyph_px, size["body_px"], base_px, MIN_FIT_FONT_SIZE)
 
 
 def apply_text_overlay(*args, **kwargs):
@@ -6656,7 +6680,7 @@ def _apply_text_overlay_unlocked(
                     flood_info[anchor_id]["mask_centroid"] = info["mask_centroid"]
             else:
                 flood_info[anchor_id] = info
-    attach_source_font_sizes(flood_info, regions_json, source_font_scale)
+    attach_source_font_sizes(flood_info, regions_json, source_font_scale, clusters, body_font_pt)
     # shared_groups가 없으면 regions.json의 anchor_ids로 동일 버블 그룹핑 보완
     if not shared_groups and regions_json:
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)

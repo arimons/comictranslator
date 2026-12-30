@@ -625,6 +625,7 @@ class SessionFontScaleRequest(BaseModel):
     body_font_pt: int | None = None  # 대표 글자 크기. None이면 그대로 두고, 0이면 끈다
     font_set: str | None = None  # 프로젝트 폰트 세트 id. None/빈 값이면 그대로 둔다
     source_fonts: dict[str, str] | None = None  # 원본 서체 종류 → 글자 스타일. None이면 그대로 둔다
+    source_sizes: bool | None = None  # 글자 크기를 원본 크기 비율에 맞출지. None이면 그대로 둔다
     redraw: bool = False  # 바꿀 설정이 없어도 지금 설정으로 모두 다시 그린다(홈의 전체 다시 그리기)
     font_path: str | None = None
 
@@ -2856,7 +2857,8 @@ def apply_source_fonts(record: dict[str, Any], new_page: bool) -> None:
     from pipeline import source_font_match as matcher
 
     try:
-        saved = load_session(Path(record["integrated_json"]).parents[2].name).get("overlay_source_fonts")
+        session = load_session(Path(record["integrated_json"]).parents[2].name)
+        saved = session.get("overlay_source_fonts")
         if not (new_page or saved) or not matcher.reference_fonts():
             return
         integrated = load_json(record["integrated_json"], default={})
@@ -2869,10 +2871,45 @@ def apply_source_fonts(record: dict[str, Any], new_page: bool) -> None:
             for cluster, font in zip(clusters, fonts):
                 cluster["source_font"] = font
                 matched = True
-        if matcher.apply_styles(integrated, matcher.styles_for(saved)) or matched:
+        styled = matcher.apply_styles(integrated, matcher.styles_for(saved))
+        body_pt = session.get("overlay_source_body_pt")
+        if body_pt is None and new_page:
+            body_pt = source_body_pt(record, clusters)
+        sized = body_pt is not None and matcher.apply_sizes(integrated, body_pt)
+        if styled or sized or matched:
             write_integrated_keeping_time(record["integrated_json"], integrated)
     except Exception:  # 서체 판정이 실패해도 글자는 기존 자동 스타일로 그린다
         logger.warning("원본 서체 판정 실패: %s", record.get("id"), exc_info=True)
+
+
+_SOURCE_SIZE_CACHE: dict[str, tuple[int, list[float]]] = {}
+
+
+def _page_source_sizes(path: Path) -> list[float]:
+    """번역 파일 하나에서 잰 원본 글자 크기(세로 1920px 기준 pt). 파일이 그대로면 다시 읽지 않는다."""
+    from pipeline.source_font_match import page_sizes_pt
+
+    try:
+        stamp = path.stat().st_mtime_ns
+        hit = _SOURCE_SIZE_CACHE.get(str(path))
+        if hit is None or hit[0] != stamp:
+            hit = _SOURCE_SIZE_CACHE[str(path)] = (stamp, page_sizes_pt(load_json(path, default={})))
+        return hit[1]
+    except (OSError, ValueError):
+        return []
+
+
+def source_body_pt(record: dict[str, Any], clusters: list[dict[str, Any]] | None = None) -> float | None:
+    """책에서 가장 많이 쓰인 원본 글자 크기(pt). clusters는 아직 저장하지 않은 이 쪽의 글이다."""
+    from pipeline.source_font_match import page_sizes_pt
+    from pipeline.source_font_size import body_glyph_pt
+
+    own = Path(record["integrated_json"])
+    sizes = page_sizes_pt({"clusters": clusters}) if clusters else []
+    for path in own.parent.glob("*_integrated.json"):
+        if not clusters or path != own:
+            sizes = sizes + _page_source_sizes(path)
+    return body_glyph_pt(sizes)
 
 
 def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tracking_offset: int | None = None, log_callback=None, new_page: bool = False) -> None:
@@ -2960,7 +2997,7 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
     font_set = (req.font_set or "").strip()
     if font_set and font_set not in FONT_SETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 폰트 세트입니다: {font_set}")
-    nothing_to_do = req.body_font_pt is None and not font_set and not req.redraw and req.source_fonts is None
+    nothing_to_do = req.body_font_pt is None and not font_set and not req.redraw and req.source_fonts is None and req.source_sizes is None
     if (req.preset or nothing_to_do) and req.preset not in FONT_SCALE_PRESETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
     if req.session_id in _OVERLAY_REDRAW_SESSIONS:
@@ -2976,6 +3013,10 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
         from pipeline.source_font_match import styles_for
 
         data["overlay_source_fonts"] = styles_for(req.source_fonts)
+    if req.source_sizes is not None:
+        # 0은 "원본 크기에 맞추지 않음"이다. 저장값이 없는 프로젝트는 새로 번역한 쪽만 맞춘다.
+        integrated = session_dir(req.session_id) / "work" / "json" / "_integrated.json"
+        data["overlay_source_body_pt"] = (source_body_pt({"integrated_json": str(integrated)}) or 0) if req.source_sizes else 0
     save_session(data)
     items = load_session(req.session_id).get("images", [])
     effective_req_font = None if (font_set and is_builtin_set_normal_font(req.font_path)) else req.font_path
@@ -3026,6 +3067,7 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
 def stream_source_font_match(session_id: str):
     """프로젝트에서 번역한 글의 원본 서체를 판정하고, 종류별 개수와 원본 예시를 돌려준다. 화면의 스타일은 아직 바꾸지 않는다."""
     from pipeline import source_font_match as matcher
+    from pipeline.source_font_size import body_glyph_pt
 
     if not matcher.reference_fonts():
         raise HTTPException(status_code=409, detail="비교할 일본어 글꼴이 없습니다. 서버에서 scripts/fetch_candidate_fonts.py를 실행하세요. macOS에서만 쓸 수 있습니다.")
@@ -3067,7 +3109,9 @@ def stream_source_font_match(session_id: str):
                     process.terminate()
                 process.wait()
         yield json.dumps({"type": "complete", "failed": failed, "styles": matcher.styles_for(session.get("overlay_source_fonts")),
-                          "applied": bool(session.get("overlay_source_fonts")), "groups": source_font_groups(records)}, ensure_ascii=False) + "\n"
+                          "applied": bool(session.get("overlay_source_fonts")), "sizes": session.get("overlay_source_body_pt") != 0,
+                          "body_pt": body_glyph_pt([size for record in records.values() for size in _page_source_sizes(Path(record["integrated_json"]))]),
+                          "groups": source_font_groups(records)}, ensure_ascii=False) + "\n"
 
     return events()
 
