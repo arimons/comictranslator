@@ -79,7 +79,7 @@ NEW_COMIC_TRANSLATOR/
 │       ├── viewportControls.js   # 두 캔버스 공용 확대/이동/맞춤, 터치 제스처 판정
 │       ├── touch.js              # 터치 화면 판별, 캔버스 손가락 거르기, Shift·Alt 화면 보조 키
 │       ├── redrawFailures.js     # 전체 다시 그리기에서 실패한 쪽 모으기·안내 문장
-│       ├── quickBarPlace.js      # 고른 박스 옆 빠른 크기 막대·삭제 버튼의 자리 고르기
+│       ├── quickBarPlace.js      # 고른 박스 옆 빠른 크기 막대·삭제 버튼과 세로쓰기 편집 툴바의 자리 고르기
 │       ├── TouchBar.jsx          # 터치 화면 아래 조작 막대(실행 취소·보조 키·붓·쪽 이동·적용)
 │       ├── OcrBatchPrompt.jsx    # 수동 작업 60%·80% 진행 시 백그라운드 번역을 묻는 알림·진행 표시
 │       ├── OcrJobsDrawer.jsx     # 상단 '번역·작업' 드로어: OCR·번역 대기열, 추가 프롬프트, 넓게 보기(4단 보드)
