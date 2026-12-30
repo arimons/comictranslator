@@ -30,6 +30,8 @@ load_dotenv(ROOT / ".env")
 
 RATE_WAITS = (0, 30, 45, 60, 60, 90, 90, 120)  # 429는 건너뛰지 않고 기다렸다가 같은 쪽을 다시 보낸다
 DIFF_LEVEL = 40        # 흐린 밝기 차이가 이보다 크면 바뀐 곳으로 본다(0-255)
+INK_LEVEL = 40         # 획으로 보는 밝기 차이
+INK_SLACK_RATIO = 0.03  # 원래 글씨 상자에서 이만큼 벗어난 획까지 말풍선 위에 올린다
 FAINT_LEVEL = 14       # 목록의 상자 안에서는 회색 바탕의 흰 글씨처럼 옅은 변화도 살린다
 MIN_AREA_RATIO = 0.0002  # 쪽 넓이 대비 이보다 작은 변화는 버린다
 WEAK_LEVEL, WEAK_AREA_RATIO = 18, 0.00005  # 상자 바로 곁(SLACK_RATIO)에서는 숨소리 같은 작은 글자도 잡도록 기준을 낮춘다
@@ -289,6 +291,39 @@ def detach_erase_patches(comic_app, record: dict, job_id: str, kept: list[tuple[
         comic_app.write_json(record["restore_state_json"], state)
 
 
+def lettering_ink(before: np.ndarray, after: np.ndarray, mask: np.ndarray, rect: list[int]) -> np.ndarray:
+    """마스크 안에서 실제로 바뀐 획. 말풍선 경계선 위의 글씨가 말풍선 모양대로 잘리지 않게 패치에 함께 남긴다."""
+    height, width = before.shape[:2]
+    slack = round(max(height, width) * INK_SLACK_RATIO)
+    x, y, w, h = rect
+    near = np.zeros((height, width), bool)
+    near[max(0, y - slack):y + h + slack, max(0, x - slack):x + w + slack] = True
+    # 글씨는 원래 자리보다 길어질 수 있어, 상자 근처에서 시작해 이어지는 획까지 함께 잡는다
+    diff = (np.abs(before.astype(np.int16) - after.astype(np.int16)).max(axis=2) > INK_LEVEL) & (mask > 0)
+    diff = cv2.morphologyEx(diff.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    diff[~near] = 0
+    grow = max(2, round(max(height, width) / 500))
+    return cv2.dilate(diff * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow * 2 + 1, grow * 2 + 1)))
+
+
+def attach_ink(comic_app, record: dict, job_id: str, kept: list[tuple[dict, np.ndarray]], before: np.ndarray, after: np.ndarray) -> None:
+    """효과음 패치마다 획 마스크를 붙인다."""
+    base = Path(record["restore_state_json"]).parent
+    with comic_app._RESTORE_STATE_LOCK:
+        state = comic_app._restore_state(record)
+        for patch in state.get("patches", []):
+            if patch.get("job_id") != job_id or patch.get("scope") != "area":
+                continue
+            item, mask = kept[int(str(patch["id"]).rsplit("_", 1)[1]) - 1]
+            if not any("가" <= char <= "힣" or "ㄱ" <= char <= "ㅣ" for char in item["korean"]):
+                continue  # 지우기만 하는 자리는 옛 대사가 말풍선 위로 올라올 수 있어 붙이지 않는다
+            x, y, w, h = patch["rect"]
+            name = str(Path(patch["mask_png"]).with_name(f"{patch['id']}_ink.png"))
+            cv2.imwrite(str(base / name), lettering_ink(before, after, mask, item["rect"])[y:y + h, x:x + w])
+            patch["ink_png"] = name
+        comic_app.write_json(record["restore_state_json"], state)
+
+
 def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[str]:
     """받아 둔 그림에서 바뀐 곳만 효과음별 패치로 얹는다(모델 호출 없음). 그대로 남은 효과음을 돌려준다."""
     record = comic_app._restore_record(session_id, image_id)
@@ -332,6 +367,7 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     comic_app._accept_finished_restore_job(job, record)
     if texts:
         detach_erase_patches(comic_app, record, job_id, kept)
+    attach_ink(comic_app, record, job_id, kept, before, after)
     hidden = {text["hide"]: {"text_override": ""} for text in texts if text.get("hide")}
     if hidden:
         from pipeline.region_refs import legacy_digest

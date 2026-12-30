@@ -101,3 +101,25 @@ def test_faint_lettering_inside_listed_box_is_kept():
     after[700:740, 200:230] = 240  # 목록에 없는 옅은 변화
     mask = change_masks(before, after, [[190, 290, 60, 70]])[0]
     assert mask[320, 215] == 255 and mask[720, 215] == 0
+
+
+def test_lettering_on_balloon_outline_is_not_cut(tmp_path):
+    from pipeline.background_restore import apply_restore_patches
+    from scripts.sfx_draw import lettering_ink
+
+    before = np.full((400, 400, 3), 255, np.uint8)
+    after = before.copy()
+    after[100:200, 90:130] = 0  # 말풍선(x>=100) 경계에 걸친 글씨
+    mask = np.zeros((400, 400), np.uint8)
+    mask[80:220, 70:200] = 255
+    ink = lettering_ink(before, after, mask, [90, 100, 40, 100])
+    for name, data in (("p.png", after), ("m.png", mask), ("i.png", ink)):
+        cv2.imwrite(str(tmp_path / name), data)
+    patch = {"id": "a_1", "engine": "ai-erase", "mode": "redraw", "scope": "area", "rect": [0, 0, 400, 400], "patch_png": "p.png", "mask_png": "m.png"}
+    balloon = [[[100, 20], [380, 20], [380, 380], [100, 380]]]
+    for extra, expected in (({}, 255), ({"ink_png": "i.png"}, 0)):
+        (tmp_path / "state.json").write_text(json.dumps({"patches": [{**patch, **extra}]}), encoding="utf-8")
+        page = before.copy()
+        page[150, 180] = 7  # 말풍선 안 대사는 그대로 남아야 한다
+        apply_restore_patches(page, tmp_path / "state.json", bubbles=balloon)
+        assert page[150, 115, 0] == expected and page[150, 95, 0] == 0 and page[150, 180, 0] == 7

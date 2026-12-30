@@ -503,6 +503,14 @@ def bubbles_over_redraw(patch: dict[str, Any], bubbles: list[list] | None, x: in
     return cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (pad * 2 + 1, pad * 2 + 1))) > 0
 
 
+def lettering_over_bubbles(patch: dict[str, Any], base: Path, over: np.ndarray) -> np.ndarray:
+    """말풍선 경계선 위에 걸친 글씨는 말풍선에 가려지면 안 된다. 그려진 획 자리(`ink_png`)를 뺀 말풍선 마스크를 돌려준다."""
+    if not patch.get("ink_png"):
+        return over
+    ink = cv2.imread(str(base / patch["ink_png"]), cv2.IMREAD_GRAYSCALE)
+    return over & ~(ink > 127) if ink is not None and ink.shape == over.shape else over
+
+
 def apply_restore_patches(
     image: np.ndarray,
     state_path: Path | None,
@@ -521,6 +529,7 @@ def apply_restore_patches(
       지우는 모드이므로 `allowed_rects`로 자르지 않고, 대신 삭제 기록(`excluded_rects`) 자리만 뺀다.
     - 직접 지정해 다시 그린 효과음(`scope == "area"`)은 영역과 무관하므로 `allowed_rects`로 자르지 않는다.
       대신 `bubbles`(`bubble_shapes`)의 말풍선 모양은 건드리지 않아, 겹친 말풍선이 그림 위에 그대로 남는다.
+      다만 경계선 위에 쓴 글씨의 획(`ink_png`)은 말풍선 위에 올린다.
     """
     if state_path is None or not Path(state_path).exists():
         return 0
@@ -555,7 +564,7 @@ def apply_restore_patches(
             elif patch.get("scope") == "area":
                 over = bubbles_over_redraw(patch, bubbles, x, y, pw, ph, max(w, h))
                 if over is not None:
-                    m = m & ~over
+                    m = m & ~lettering_over_bubbles(patch, base, over)
             elif allowed_rects is not None:
                 keep_rects = [
                     *allowed_rects,

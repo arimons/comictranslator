@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from pipeline.background_restore import _rects_mask_in_patch, bubble_shapes, bubbles_over_redraw, load_restore_state
+from pipeline.background_restore import _rects_mask_in_patch, bubble_shapes, bubbles_over_redraw, lettering_over_bubbles, load_restore_state
 from pipeline.image_store import image_file
 from pipeline.masking_layer import (
     cleaning_layer_path_for_masked,
@@ -284,7 +284,8 @@ def _build_restore_patches_rgba(
             local_mask = local_mask & clip
         over = bubbles_over_redraw(patch, bubbles, x1, y1, x2 - x1, y2 - y1, max(w, h))
         if over is not None:
-            local_mask = local_mask & ~over
+            # 획 마스크는 패치 전체 크기라, 쪽 밖으로 잘리지 않은 패치에만 맞는다
+            local_mask = local_mask & ~lettering_over_bubbles(patch, base_dir, over)
         if not np.any(local_mask):
             continue
 
