@@ -30,6 +30,7 @@
         "pipeline/gemini_ocr_translate_v5.py",
         "pipeline/render_text_overlay.py",
         "pipeline/font_style_analyzer.py",
+        "pipeline/source_font_match.py",
         "pipeline/unboxed_text_detector.py"
       ]
     },

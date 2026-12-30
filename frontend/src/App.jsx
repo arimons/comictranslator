@@ -10,6 +10,7 @@ import OriginalFocusPane from "./OriginalFocusPane.jsx";
 import { TEXT_BASED, isPreserveOriginal, regionProcessingBasis, regionDetectionLabel, regionBindingKey } from "./regionTypes.js";
 import ShortcutHelp from "./ShortcutHelp.jsx";
 import FontCandidateDialog from "./FontCandidateDialog.jsx";
+import SourceFontDialog from "./SourceFontDialog.jsx";
 import SourceLinks from "./SourceLinks.jsx";
 import PageJump from "./PageJump.jsx";
 import PageFilmstrip from "./PageFilmstrip.jsx";
@@ -504,6 +505,7 @@ export default function App() {
   const [fontSet, setFontSet] = useState(DEFAULT_FONT_SET);
   const [fontSets, setFontSets] = useState(FONT_SET_PRESETS);
   const [fontScaleBusy, setFontScaleBusy] = useState(false);
+  const [sourceFontOpen, setSourceFontOpen] = useState(false); // "원본 글꼴 맞추기" 창
   // 프로젝트 대표 글자 크기(project.json overlay_body_font_pt, ""이면 끔). 작품마다 다르므로 기본값은 없다. 입력 중인 값은 Enter나 '적용'을 눌러야 저장한다.
   const selectImageRef = useRef(null);
   const [bodyFontPt, setBodyFontPt] = useState("");
@@ -937,7 +939,7 @@ export default function App() {
   }
 
   // 설정은 그대로 두고 이 프로젝트의 그려 둔 페이지를 모두 다시 그린다. 폰트 기준이 바뀐 뒤 페이지마다 적용하지 않아도 되게 한다.
-  async function redrawAllPages() {
+  async function redrawAllPages(settings = {}) {
     const sid = sessionIdRef.current;
     if (!sid || fontScaleBusy) return;
     setFontScaleBusy(true);
@@ -949,7 +951,7 @@ export default function App() {
       if (saved.includes(false)) throw new Error("저장하지 못한 글자 편집이 있습니다. 편집을 저장한 뒤 다시 누르세요.");
       let result = null;
       const failures = [];
-      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, redraw: true, font_path: fontPath || null }) }, (event) => {
+      await apiStream("/api/session/overlay-font-scale", { method: "POST", body: JSON.stringify({ session_id: sid, redraw: true, ...settings, font_path: fontPath || null }) }, (event) => {
         collectRedrawFailure(failures, event);
         if (event.type === "complete") result = event;
         if (event.type === "progress" && sessionIdRef.current === sid) setStatus(`전체 다시 그리는 중 ${event.done}/${event.total}`);
@@ -5316,7 +5318,9 @@ export default function App() {
                   </div>
                 </div>
               ) : null}
-              <button type="button" className="redraw-all-button" onClick={redrawAllPages} disabled={fontScaleBusy}
+              <button type="button" className="font-candidates-button" onClick={() => setSourceFontOpen(true)} disabled={fontScaleBusy || !sessionId}
+                title="원본 일본어 글자의 서체와 굵기를 읽어, 종류별로 한글 글꼴을 한 번에 정합니다">원본 글꼴 맞추기</button>
+              <button type="button" className="redraw-all-button" onClick={() => redrawAllPages()} disabled={fontScaleBusy}
                 title="이 프로젝트에서 이미 그린 페이지를 지금 폰트 세트·글자 크기 기준으로 모두 다시 그립니다. 직접 고친 글과 크기·위치는 그대로이고 AI 비용은 들지 않습니다">
                 {fontScaleBusy ? "다시 그리는 중…" : "프로젝트 전체 다시 그리기"}
               </button>
@@ -5745,6 +5749,14 @@ export default function App() {
           onClear={genQueue.clearFinished}
         />
       </div>
+      {sourceFontOpen ? (
+        <SourceFontDialog
+          key={sessionId}
+          sessionId={sessionId}
+          onApply={(styles) => { setSourceFontOpen(false); redrawAllPages({ source_fonts: styles }); }}
+          onClose={() => setSourceFontOpen(false)}
+        />
+      ) : null}
       {fontCandidateKey && activeTab === "overlay" && selected ? (
         <FontCandidateDialog
           key={`${selected.id}:${fontCandidateKey}`}

@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from "react";
+import useDialogFocus from "./hooks/useDialogFocus.js";
+import { apiStream, FONT_STYLES } from "./lib.js";
+
+const KIND_TEXT = {
+  gothic: ["고딕", "획 굵기가 고른 글씨입니다. 독백이나 설명에 많습니다."],
+  antique: ["대사체(앤틱)", "일본 만화의 말풍선 대사에 흔히 쓰는 글씨입니다."],
+  mincho: ["명조", "가로획이 가는 글씨입니다. 말풍선 안의 속마음이나 회상, 인용에 많습니다."],
+  heavy: ["굵은 글씨", "강조하거나 외치는 글입니다."],
+  unknown: ["판정 못 함", "너무 짧거나 손글씨·장식 글씨라 확실하지 않은 글입니다."],
+};
+// 서버 source_font_match.py의 STYLE_CHOICES와 같다.
+const STYLE_CHOICES = ["normal", "bold", "impact", "serif_bold", "gungseo", "handwritten"];
+
+// 원본 서체를 종류별로 묶어 보여 주고, 묶음마다 한글 글꼴을 정해 프로젝트 전체에 적용한다.
+export default function SourceFontDialog({ sessionId, onApply, onClose }) {
+  const dialogRef = useDialogFocus(true);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [result, setResult] = useState(null);
+  const [styles, setStyles] = useState({});
+  const [error, setError] = useState("");
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    let complete = false;
+    apiStream(`/api/session/${encodeURIComponent(sessionId)}/source-fonts`, { method: "POST" }, (event) => {
+      if (!aliveRef.current) return;
+      if (event.type === "start") setProgress({ done: 0, total: event.total });
+      if (event.type === "progress") setProgress({ done: event.done, total: event.total });
+      if (event.type === "complete") { complete = true; setStyles(event.styles); setResult(event); }
+    })
+      .then(() => { if (aliveRef.current && !complete) setError("서버 연결이 끊겨 끝까지 읽지 못했습니다. 창을 다시 여세요."); })
+      .catch((reason) => { if (aliveRef.current) setError(reason?.message || String(reason)); });
+    return () => { aliveRef.current = false; };
+  }, [sessionId]);
+
+  const groups = (result?.groups || []).filter((group) => group.count);
+  return (
+    <div className="ai-erase-backdrop font-candidates-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div ref={dialogRef} className="ai-erase-dialog wide font-candidates" role="dialog" aria-modal="true" aria-labelledby="source-font-title"
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
+        <h2 id="source-font-title">원본 글꼴 맞추기</h2>
+        <p>원본 글자의 서체와 굵기를 종류별로 묶었습니다. 종류마다 한글 글꼴을 정하면 프로젝트 전체에 적용합니다. 직접 고른 글꼴은 바뀌지 않으며 AI 비용이 들지 않습니다.</p>
+        <div role="status">
+          {!result && !error ? <>
+            <progress className="redraw-progress" value={progress.done} max={progress.total || 1} aria-label="원본 서체 읽기 진행" />
+            <p>{progress.total ? `${progress.done} / ${progress.total}쪽의 원본 서체를 읽었습니다.` : "번역한 쪽을 확인하고 있습니다."}</p>
+          </> : null}
+          {error ? <p className="ai-erase-note">{error}</p> : null}
+          {result?.failed ? <p className="ai-erase-note">{result.failed}쪽은 서체를 읽지 못해 기존 글꼴로 둡니다.</p> : null}
+          {result && !groups.length ? <p className="ai-erase-note">번역한 글이 없습니다.</p> : null}
+        </div>
+        {groups.map(({ kind, count, samples }) => (
+          <section key={kind} className="source-font-group">
+            <div>
+              <h3>{KIND_TEXT[kind][0]} <small>{count}개</small></h3>
+              <p>{KIND_TEXT[kind][1]}</p>
+              <select aria-label={`${KIND_TEXT[kind][0]}에 쓸 글꼴`} value={styles[kind]} onChange={(event) => setStyles({ ...styles, [kind]: event.target.value })}>
+                {kind === "unknown" ? <option value="auto">기존 자동 판정</option> : null}
+                {STYLE_CHOICES.map((id) => <option key={id} value={id}>{FONT_STYLES.find((item) => item[0] === id)[2]}</option>)}
+              </select>
+            </div>
+            <div className="source-font-samples">
+              {samples.map((item, index) => <img key={index} src={item.image} alt={`${item.image_id}쪽 원본`} title={`${item.image_id}쪽`} />)}
+            </div>
+          </section>
+        ))}
+        <div className="ai-erase-actions">
+          <button type="button" onClick={onClose}>닫기</button>
+          <button type="button" className="primary" disabled={!groups.length} onClick={() => onApply(styles)}>적용하고 전체 다시 그리기</button>
+        </div>
+      </div>
+    </div>
+  );
+}

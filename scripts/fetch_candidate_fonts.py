@@ -28,8 +28,14 @@ FILES = (
 )
 
 
+# 원본 서체 판정(pipeline/source_font_match.py)에 쓰는 일본어 기준 글꼴. 편집기 글꼴 목록에 나오지 않게 따로 둔다.
+REFERENCE_FILES = ("shipporiantique/ShipporiAntique-Regular.ttf",)
+
+
 def fetch(relative: str) -> str:
-    target = FONTS_DIR / Path(relative).name
+    folder = FONTS_DIR / "reference" if relative in REFERENCE_FILES else FONTS_DIR
+    folder.mkdir(exist_ok=True)
+    target = folder / Path(relative).name
     if target.exists():
         return f"있음  {target.name}"
     partial = target.with_suffix(".part")
@@ -48,7 +54,7 @@ def fetch(relative: str) -> str:
 
 def main() -> int:
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(fetch, FILES))
+        results = list(pool.map(fetch, FILES + REFERENCE_FILES))
     print("\n".join(results))
     return 1 if any(line.startswith("실패") for line in results) else 0
 

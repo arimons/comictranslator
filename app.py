@@ -624,6 +624,7 @@ class SessionFontScaleRequest(BaseModel):
     preset: str = ""  # 비우면 프리셋은 그대로 둔다
     body_font_pt: int | None = None  # 대표 글자 크기. None이면 그대로 두고, 0이면 끈다
     font_set: str | None = None  # 프로젝트 폰트 세트 id. None/빈 값이면 그대로 둔다
+    source_fonts: dict[str, str] | None = None  # 원본 서체 종류 → 글자 스타일. None이면 그대로 둔다
     redraw: bool = False  # 바꿀 설정이 없어도 지금 설정으로 모두 다시 그린다(홈의 전체 다시 그리기)
     font_path: str | None = None
 
@@ -2839,7 +2840,42 @@ def wordless_page_has_output(record: dict[str, Any], integrated: Any) -> bool:
     return bool(_restore_state(record).get("patches")) or Path(record["final_jpg"]).exists()
 
 
-def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tracking_offset: int | None = None, log_callback=None) -> None:
+def write_integrated_keeping_time(path: str | Path, integrated: dict[str, Any]) -> None:
+    """번역 내용이 아닌 표시(서체 종류·자동 스타일)만 바꿔 저장한다.
+
+    글자 편집이 최신인지는 이 파일과의 수정 시각 비교로 정한다. 새 시각으로 저장하면 사용자의 편집이 옛것으로 밀리므로
+    원래 시각에서 1마이크로초만 옮긴다(화면이 바뀐 것을 알아볼 만큼만).
+    """
+    stat = Path(path).stat()
+    write_json(path, integrated)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000))
+
+
+def apply_source_fonts(record: dict[str, Any], new_page: bool) -> None:
+    """원본 서체 판정에 맞춰 자동 스타일을 정한다. 새로 번역한 쪽과, 대응표를 적용한 프로젝트의 쪽에만 쓴다."""
+    from pipeline import source_font_match as matcher
+
+    try:
+        saved = load_session(Path(record["integrated_json"]).parents[2].name).get("overlay_source_fonts")
+        if not (new_page or saved) or not matcher.reference_fonts():
+            return
+        integrated = load_json(record["integrated_json"], default={})
+        clusters = integrated.get("clusters") if isinstance(integrated, dict) else None
+        if not clusters:
+            return
+        matched = False
+        if matcher.needs_match(integrated):
+            fonts = matcher.match_page(record["input_path"], load_json(record["text_groups_json"], default=[]), clusters)
+            for cluster, font in zip(clusters, fonts):
+                cluster["source_font"] = font
+                matched = True
+        if matcher.apply_styles(integrated, matcher.styles_for(saved)) or matched:
+            write_integrated_keeping_time(record["integrated_json"], integrated)
+    except Exception:  # 서체 판정이 실패해도 글자는 기존 자동 스타일로 그린다
+        logger.warning("원본 서체 판정 실패: %s", record.get("id"), exc_info=True)
+
+
+def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tracking_offset: int | None = None, log_callback=None, new_page: bool = False) -> None:
     if record.get("processing_excluded"):
         return
     if not Path(record["integrated_json"]).exists():
@@ -2851,6 +2887,7 @@ def render_overlay_for_record(record: dict[str, Any], font_path: str | None, tra
     if not Path(record["masked_jpg"]).exists():
         raise HTTPException(status_code=400, detail="Masked image is missing. Apply analysis first.")
     font = font_path or DEFAULT_FONT
+    apply_source_fonts(record, new_page)
     if log_callback is not None:
         log_callback("  ✍️ overlay 직접 렌더")
     count = apply_text_overlay(
@@ -2923,7 +2960,7 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
     font_set = (req.font_set or "").strip()
     if font_set and font_set not in FONT_SETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 폰트 세트입니다: {font_set}")
-    nothing_to_do = req.body_font_pt is None and not font_set and not req.redraw
+    nothing_to_do = req.body_font_pt is None and not font_set and not req.redraw and req.source_fonts is None
     if (req.preset or nothing_to_do) and req.preset not in FONT_SCALE_PRESETS:
         raise HTTPException(status_code=400, detail=f"알 수 없는 글자 크기 프리셋입니다: {req.preset}")
     if req.session_id in _OVERLAY_REDRAW_SESSIONS:
@@ -2935,6 +2972,10 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
         data["overlay_body_font_pt"] = req.body_font_pt
     if font_set:
         data["overlay_font_set"] = font_set
+    if req.source_fonts is not None:
+        from pipeline.source_font_match import styles_for
+
+        data["overlay_source_fonts"] = styles_for(req.source_fonts)
     save_session(data)
     items = load_session(req.session_id).get("images", [])
     effective_req_font = None if (font_set and is_builtin_set_normal_font(req.font_path)) else req.font_path
@@ -2980,6 +3021,86 @@ def stream_overlay_font_scale(req: "SessionFontScaleRequest"):
             _OVERLAY_REDRAW_SESSIONS.discard(req.session_id)
 
     return events()
+
+
+def stream_source_font_match(session_id: str):
+    """프로젝트에서 번역한 글의 원본 서체를 판정하고, 종류별 개수와 원본 예시를 돌려준다. 화면의 스타일은 아직 바꾸지 않는다."""
+    from pipeline import source_font_match as matcher
+
+    if not matcher.reference_fonts():
+        raise HTTPException(status_code=409, detail="비교할 일본어 글꼴이 없습니다. 서버에서 scripts/fetch_candidate_fonts.py를 실행하세요. macOS에서만 쓸 수 있습니다.")
+    session = load_session(session_id)
+
+    def events():
+        records = {}
+        for item in session.get("images", []):
+            record = image_record(session_id, Path(item["input_path"]), item.get("image_sha256"))
+            if not record.get("processing_excluded") and all(Path(record[key]).exists() for key in ("integrated_json", "text_groups_json", "input_path")):
+                records[item["id"]] = record
+        jobs = [
+            {"id": key, "image": str(record["input_path"]), "groups": str(record["text_groups_json"]), "integrated": str(record["integrated_json"])}
+            for key, record in records.items() if matcher.needs_match(load_json(record["integrated_json"], default={}))
+        ]
+        yield json.dumps({"type": "start", "total": len(jobs)}) + "\n"
+        failed = 0
+        if jobs:
+            process = subprocess.Popen([PYTHON, "-m", "pipeline.source_font_match"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+            try:
+                process.stdin.write(json.dumps(jobs, ensure_ascii=False))
+                process.stdin.close()
+                for done, line in enumerate(process.stdout, start=1):
+                    result = json.loads(line)
+                    path = records[result["id"]]["integrated_json"]
+                    integrated = load_json(path, default={})
+                    clusters = integrated.get("clusters") or []
+                    # 판정하는 사이에 다시 번역한 쪽은 건너뛴다.
+                    if result.get("fonts") and [c.get("text") for c in clusters] == result["texts"]:
+                        for cluster, font in zip(clusters, result["fonts"]):
+                            cluster["source_font"] = font
+                        write_integrated_keeping_time(path, integrated)
+                    elif result.get("error") or clusters:
+                        failed += 1
+                        logger.warning("원본 서체 판정 실패: %s %s", result["id"], result.get("error"))
+                    yield json.dumps({"type": "progress", "done": done, "total": len(jobs)}) + "\n"
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait()
+        yield json.dumps({"type": "complete", "failed": failed, "styles": matcher.styles_for(session.get("overlay_source_fonts")),
+                          "applied": bool(session.get("overlay_source_fonts")), "groups": source_font_groups(records)}, ensure_ascii=False) + "\n"
+
+    return events()
+
+
+def source_font_groups(records: dict[str, dict[str, Any]], samples: int = 5) -> list[dict[str, Any]]:
+    """서체 종류별 글 수와 원본에서 잘라 낸 예시."""
+    import cv2
+
+    from pipeline.source_font_match import KINDS
+
+    found: dict[str, list[tuple[str, dict[str, Any]]]] = {kind: [] for kind in KINDS}
+    for image_id, record in records.items():
+        for cluster in load_json(record["integrated_json"], default={}).get("clusters") or []:
+            kind = (cluster.get("source_font") or {}).get("kind")
+            if kind in found:
+                found[kind].append((image_id, cluster))
+    groups = []
+    for kind, items in found.items():
+        # 긴 글이 서체를 알아보기 쉽다. 한 장면에 몰리지 않게 권 전체에서 고르게 뽑는다.
+        shown = [item for item in items if len(item[1].get("text") or "") >= 5 and item[1].get("bounding_rect")] or [item for item in items if item[1].get("bounding_rect")]
+        tiles = []
+        for image_id, cluster in shown[:: max(1, len(shown) // samples)][:samples]:
+            x, y, w, h = [int(value) for value in cluster["bounding_rect"]]
+            image = _read_bgr(records[image_id]["input_path"])[max(0, y):y + h, max(0, x):x + w]
+            if image.size == 0:
+                continue
+            scale = min(1.0, 260 / max(image.shape[:2]))
+            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if ok:
+                tiles.append({"image_id": image_id, "image": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")})
+        groups.append({"kind": kind, "count": len(items), "samples": tiles})
+    return groups
 
 
 def rerender_final_after_analysis(session_id: str, image_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
@@ -3271,7 +3392,7 @@ def _translate_and_render(
         integrated["glossary"] = {"work_id": context.get("work_id"), "version": context.get("version"), "speakers": speakers, "region_contexts": region_contexts}
         write_json(record["integrated_json"], integrated)
     sync_overlay_guidance_for_record(record, log_callback=log_callback)
-    render_overlay_for_record(record, font, tracking_offset, log_callback=log_callback)
+    render_overlay_for_record(record, font, tracking_offset, log_callback=log_callback, new_page=True)
     mark_ocr_status(record, "done", "OCR/번역 완료", "integrated.json 생성 완료")
     return image_record(session_id, Path(item["input_path"]))
 

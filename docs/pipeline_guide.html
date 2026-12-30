@@ -1217,6 +1217,10 @@ python3 run_pipeline.py \
     </div>
   </div>
 
+  <h4>원본 서체 판정</h4>
+  <p><code>pipeline/source_font_match.py</code>는 OCR이 읽은 글자를 일본어 기준 글꼴(히라기노 각고딕·둥근고딕·명조, Shippori Antique)로 그려 원본의 같은 글자와 겹쳐 봅니다. AI에게 서체를 묻는 방식은 자주 틀려서 쓰지 않습니다. 가장 닮은 서체와 획 두께로 고딕, 대사체(앤틱), 명조, 굵은 글씨를 나누고, 점수 차이가 작거나 글자가 모자라면 판정하지 않습니다. 결과는 integrated의 <code>source_font</code>에 남고, 프로젝트의 대응표(<code>overlay_source_fonts</code>)에 따라 <code>render_hint_final</code>을 정합니다. 처음의 자동 판정은 <code>render_hint_auto</code>에 보존합니다.</p>
+  <p>새로 번역한 쪽과 대응표를 적용한 프로젝트에만 쓰므로, 이미 끝낸 프로젝트의 글꼴이 저절로 바뀌지 않습니다. 기준 글꼴이 macOS에 들어 있어 다른 운영체제에서는 기존 자동 판정을 그대로 씁니다.</p>
+
   <h4>폰트 선택 로직 (render_hint_final 기준)</h4>
   <div class="tbl-wrap"><table>
     <tr><th>render_hint_final</th><th>사용 폰트 (기본 세트 <code>editorial_kopub</code>)</th></tr>

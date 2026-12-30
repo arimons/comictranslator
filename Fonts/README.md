@@ -103,6 +103,8 @@
 
 편집기의 글꼴 후보 창은 `Fonts/`에 있는 글꼴만 보여 줍니다. 새 기기에서는 `python3 scripts/fetch_candidate_fonts.py`를 실행해 Google Fonts 저장소의 고정된 판에서 SIL OFL 글꼴 33개(약 120MB)를 받습니다. 용량이 커서 Git에는 올리지 않으며, 받지 않아도 편집기는 있는 글꼴만으로 동작합니다.
 
+같은 스크립트가 원본 서체 판정에 쓰는 Shippori Antique(SIL OFL)도 `Fonts/reference/`에 받습니다. 이 파일이 없으면 원본 서체를 판정하지 않고 기존 자동 스타일을 씁니다.
+
 ## Git / Syncthing 주의
 
 - 2026-11-10부터 재배포가 허용된 폰트 18개만 Git으로 추적한다(아래 "Git으로 추적하는 폰트"). 그 밖의 폰트는 여전히 `.gitignore`로 제외되며, pull만으로는 다른 기기에 설치되지 않는다.

@@ -152,6 +152,10 @@ def build_router(app_module) -> APIRouter:
         # 프리셋·폰트 세트를 먼저 저장하고(잘못된 값이면 여기서 400), 이미 그린 페이지를 다시 그리며 진행을 줄 단위로 보낸다.
         return StreamingResponse(app_module.stream_overlay_font_scale(req), media_type="application/x-ndjson")
 
+    @router.post("/api/session/{session_id}/source-fonts")
+    def match_source_fonts(session_id: str) -> StreamingResponse:
+        return StreamingResponse(app_module.stream_source_font_match(session_id), media_type="application/x-ndjson")
+
     @router.post("/api/session/overlay-font-set")
     def update_session_font_set(req: app_module.SessionFontScaleRequest) -> StreamingResponse:
         return StreamingResponse(app_module.stream_overlay_font_scale(req), media_type="application/x-ndjson")
