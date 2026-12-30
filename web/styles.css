@@ -5812,6 +5812,7 @@ body:has(.ocr-batch-toast:not(.image-gen-toast)) .ai-progress-stack { right: 372
 
 .stroke-width-row { display: flex; align-items: center; gap: 4px; }
 .stroke-width-row button { min-height: 30px; padding: 3px 8px; font-size: 12px; }
+.stroke-width-row .step { flex: 0 0 auto; min-width: 30px; font-size: 14px; }
 
 /* 내보내기의 고른 페이지 목록에는 썸네일이 없으므로 이름이 첫 칸을 쓴다. */
 .app.export-mode .image-status { grid-template-columns: minmax(0, 1fr) auto; min-height: 34px; }
@@ -5912,6 +5913,7 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
   html.touch-ui .overlay-mode .tools .overlay-style-fields .compact-field label { margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--text); }
   html.touch-ui .overlay-mode .tools .overlay-style-fields :is(.color-field, .stroke-width-row) { gap: 8px; }
   html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields button:not(.swatch) { min-height: 46px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+  html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields .stroke-width-row .step { width: 52px; font-size: 20px; }
   html.touch-ui .app.workspace-mode.overlay-mode .tools .overlay-style-fields .swatch { width: 46px; min-width: 46px; height: 46px; min-height: 46px; }
   html.touch-ui .overlay-mode .tools .overlay-style-fields input[type="color"] { flex: 0 0 64px; width: 64px; height: 46px; }
   html.touch-ui .overlay-mode .tools .overlay-style-fields .compact-field input[type="number"] { width: 100px; min-height: 46px; text-align: center; }

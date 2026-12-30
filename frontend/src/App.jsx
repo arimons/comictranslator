@@ -1606,6 +1606,19 @@ export default function App() {
     setStatus(`${groupKeys.length}개 박스 글자 크기 ${delta > 0 ? "+" : ""}${delta}pt`);
   }
 
+  // 외곽선 두께를 1pt씩 바꾼다(0-16). 여러 박스를 골랐으면 각자의 두께에서 같은 만큼 바꾼다.
+  function adjustOverlayStrokeWidth(delta) {
+    const next = (px) => strokeInputPx(px, Math.min(16, Math.max(0, strokePxToPt(px, selected) + delta)), selected);
+    if (!isGroupSelection) {
+      updateOverlayStyle({ stroke_width: next(selectedStrokeWidth) }, "stroke");
+      return;
+    }
+    updateOverlayRegions(groupKeys, (current, key) => ({
+      stroke_width: next(strokeWidthOf(current, overlayRegions.find((item) => overlayItemKey(item) === key))),
+    }), "stroke:group");
+    setStatus(`${groupKeys.length}개 박스 외곽선 두께 ${delta > 0 ? "+" : ""}${delta}pt`);
+  }
+
   function setOverlayStyleFontSize(value) {
     const size = normalizedFontSize(value);
     if (!size) return;
@@ -5336,6 +5349,7 @@ export default function App() {
                 <div className="field compact-field">
                   <label>외곽선 두께</label>
                   <span className="stroke-width-row">
+                  <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(-1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && !(selectedStrokeWidth > 0))} aria-label="외곽선 얇게">−</button>
                   <LiveNumberInput
                     min={0}
                     max={16}
@@ -5346,6 +5360,7 @@ export default function App() {
                     onCommit={(value) => updateOverlayStyle({ stroke_width: strokeInputPx(isGroupSelection ? groupValue(strokeWidthOf) : selectedStrokeWidth, value, selected) }, "stroke")}
                     disabled={!selectedRegionRefValue()}
                   />
+                  <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && strokePxToPt(selectedStrokeWidth, selected) >= 16)} aria-label="외곽선 굵게">+</button>
                   <button type="button" onClick={() => updateOverlayStyle({ stroke_width: "" })} disabled={!selectedRegionRefValue()} title="지정을 지우고 자동 두께로 되돌립니다">기본</button>
                   </span>
                 </div>
