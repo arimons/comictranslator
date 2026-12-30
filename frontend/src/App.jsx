@@ -30,6 +30,7 @@ import PagePreparation from "./PagePreparation.jsx";
 import GlossaryPanel from "./GlossaryPanel.jsx";
 import SpeakerPicker from "./SpeakerPicker.jsx";
 import DialogueList, { dialogueFilterMatches } from "./DialogueList.jsx";
+import DialogueDock from "./DialogueDock.jsx";
 import FloatingPanel from "./FloatingPanel.jsx";
 import OcrJobsDrawer from "./OcrJobsDrawer.jsx";
 import ProjectSettingsDialog from "./ProjectSettingsDialog.jsx";
@@ -519,8 +520,21 @@ export default function App() {
   const [overlayEditVersion, setOverlayEditVersion] = useState(0);
   const [overlayApplyRequest, setOverlayApplyRequest] = useState(0);
   // 오른쪽 패널. 터치 화면의 글자 입히기에서는 접어 두고(박스 팝업과 아래 막대로 편집), 내보내기와 휴대폰 폭에서는 펴 둔다.
-  const [toolsOpenState, setToolsOpenState] = useState(() => ({ all: true, overlay: !TOUCH_UI || window.innerWidth <= 600, export: true }));
-  const toolsOpenKey = TOUCH_UI && toolsOpenState[activeTab] !== undefined ? activeTab : "all";
+  const [toolsOpenState, setToolsOpenState] = useState(() => ({ all: true, overlay: !TOUCH_UI || window.innerWidth <= 600, export: true, overlayFocus: false }));
+  // 데스크톱 글자 입히기의 배치. panel은 원본·캔버스·도구 패널, focus는 캔버스와 박스 옆 여백에 뜨는 도구 창만 둔다.
+  const [overlayLayout, setOverlayLayoutState] = useState(() => readStored("ct.overlayLayout", "panel", (v) => v === "panel" || v === "focus"));
+  const [focusSource, setFocusSourceState] = useState(() => readStored("ct.overlayFocusSource", true, (v) => typeof v === "boolean"));
+  const deskOverlay = activeTab === "overlay" && !TOUCH_UI && wideViewport;
+  const focusLayout = deskOverlay && overlayLayout === "focus";
+  function changeOverlayLayout(next) {
+    writeStored("ct.overlayLayout", next);
+    setOverlayLayoutState(next);
+  }
+  function changeFocusSource(next) {
+    writeStored("ct.overlayFocusSource", next);
+    setFocusSourceState(next);
+  }
+  const toolsOpenKey = focusLayout ? "overlayFocus" : TOUCH_UI && toolsOpenState[activeTab] !== undefined ? activeTab : "all";
   const toolsOpen = toolsOpenState[toolsOpenKey];
   const setToolsOpen = (open) => setToolsOpenState((current) => ({ ...current, [toolsOpenKey]: open }));
   const [guidanceUndoStack, setGuidanceUndoStack] = useState([]);
@@ -1434,6 +1448,12 @@ export default function App() {
     });
     persistDialogueReviewEntry(key, nextEntry);
     return true;
+  }
+
+  function selectDialogueRow(rid, event) {
+    if (event && (event.shiftKey || event.metaKey || event.ctrlKey)) { toggleRegionInGroup(rid); return; }
+    setSelectedRegionTracked(rid);
+    overlayCanvasRef.current?.ensureRegionVisible(rid);
   }
 
   function jumpToNextNeedsReviewPage() {
@@ -3715,6 +3735,168 @@ export default function App() {
     );
   }
 
+  // 고른 박스의 크기·정렬·굵기·쓰기 방향. 오른쪽 패널과 집중 배치의 여백 창이 함께 쓴다.
+  function renderRegionPane() {
+    return (
+      <div className="selected-overlay-pane overlay-region-section">
+        <div className="side-section-head">
+          <h2>선택한 영역</h2>
+        </div>
+        {isGroupSelection ? (
+          <div className="overlay-group-card">
+            <strong>{groupKeys.length}개 선택됨</strong>
+            <span className="overlay-group-hint">글꼴·크기 같은 공통 스타일만 바꿉니다. 글자 내용은 그대로 둡니다.</span>
+            <div className="overlay-group-chips">
+              {groupRegions.map((region) => <span key={overlayItemKey(region)} className="overlay-group-chip">{overlayItemLabel(region)}</span>)}
+            </div>
+            {renderFontSizeControl()}
+            {bodyFontPt ? <div className="project-size-row">{renderProjectSizeButton()}</div> : null}
+            <div className="overlay-box-actions">
+              {renderHideButton()}
+              {renderAlignButtons()}
+              {renderEmphasisButtons()}
+              {renderWritingModeButtons()}
+            </div>
+            <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
+          </div>
+        ) : selectedRegion ? (
+          <div className="overlay-single-size-bar">
+            <strong>{overlayItemLabel(selectedRegion)}</strong>
+            {renderFontSizeControl()}
+            {selectedFontSize > 0 ? (
+              <button
+                type="button"
+                className="size-match-all-button"
+                onClick={() => matchAllOverlayFontSize(selectedFontSize)}
+                title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${pxToPt(selectedFontSize, selected)}pt로 맞춥니다 (Ctrl+Z로 되돌리기)`}
+              >전체 맞춤</button>
+            ) : null}
+            {selectedFontSize > 0 ? (
+              <div className="project-size-row">
+                <button
+                  type="button"
+                  onClick={() => applyBodyFontPt(pxToPt(selectedFontSize, selected))}
+                  disabled={fontScaleBusy || Math.round(pxToPt(selectedFontSize, selected)) === Number(bodyFontPt)}
+                  title="이 박스의 크기를 프로젝트 대표 크기로 저장합니다. 모든 페이지와 앞으로 번역할 페이지에서 비슷한 크기(±20%)의 대사를 이 크기로 맞추고, 이미 그린 페이지는 다시 그립니다"
+                >이 크기를 프로젝트 기준으로</button>
+                {renderProjectSizeButton() || (deskOverlay ? null : <small>아직 기준 크기가 없습니다</small>)}
+                {deskOverlay ? renderFontCandidatesButton() : null}
+              </div>
+            ) : null}
+            <div className="overlay-box-actions">
+              {renderHideButton()}
+              {renderAlignButtons()}
+              {renderEmphasisButtons()}
+              {renderWritingModeButtons()}
+            </div>
+          </div>
+        ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
+      </div>
+    );
+  }
+
+  // 기본 세트 밖의 글꼴 비교 창을 연다.
+  function renderFontCandidatesButton() {
+    return (
+      <button type="button" className="font-candidates-button" disabled={!selectedRegionRefValue()} onClick={() => setFontCandidateKey(selectedRegionRefValue())}
+        title="이 박스의 대사를 기본 세트에 없는 여러 글꼴로 그려 비교합니다">글꼴 후보 보기</button>
+    );
+  }
+
+  // 글꼴 스타일 9개와 기타 글꼴 선택
+  function renderFontStylePart() {
+    return (
+      <>
+      <div className="font-style-toolbar">
+        {FONT_STYLES.map(([id, _short, label, sample]) => (
+          <button
+            key={id}
+            className={(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === id ? "active" : ""}
+            onClick={() => updateOverlayStyle(overlayFontStylePatch(id))}
+            disabled={!selectedRegionRefValue()}
+            title={`${label} (${shortcutById(`overlay.style.${id}`)})`}
+          >
+            <span className={`font-style-sample sample-${id}`}>{sample}</span>
+            <span className="font-style-name">{label}</span>
+            <kbd className="font-style-key">{shortcutById(`overlay.style.${id}`)}</kbd>
+          </button>
+        ))}
+      </div>
+      {deskOverlay ? null : renderFontCandidatesButton()}
+      {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === "etc" ? (
+        <div className="overlay-etc-inline-row">
+          <div className="field compact-field">
+            <label>기타 글꼴</label>
+            <select
+              value={(isGroupSelection ? groupValue((o) => o.font_path || "") : selectedOverlayOverride.font_path) || ""}
+              onChange={(e) => updateOverlayStyle({ font_path: e.target.value })}
+              disabled={!selectedRegionRefValue()}
+            >
+              <option value="">기본</option>
+              {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
+            </select>
+          </div>
+          <div className="field compact-field">
+            <label>굵기</label>
+            <select
+              value={(isGroupSelection ? groupValue((o) => o.font_weight || "") : selectedOverlayOverride.font_weight) || ""}
+              onChange={(e) => updateOverlayStyle({ font_weight: e.target.value })}
+              disabled={!selectedRegionRefValue()}
+            >
+              <option value="">기본</option>
+              {[100, 200, 300, 400, 500, 600, 700, 800, 900].map((weight) => (
+                <option key={weight} value={weight}>{weight}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      ) : null}
+      </>
+    );
+  }
+
+  // 프로젝트 전체에 적용하는 글꼴 맞추기·다시 그리기
+  function renderProjectActions() {
+    return (
+      <div className="project-actions">
+      <button type="button" className="font-candidates-button" onClick={() => setSourceFontOpen(true)} disabled={fontScaleBusy || !sessionId}
+        title="원본 일본어 글자의 서체와 굵기를 읽어, 종류별로 한글 글꼴을 한 번에 정합니다">원본 글꼴 맞추기</button>
+      <button type="button" className="redraw-all-button" onClick={() => redrawAllPages()} disabled={fontScaleBusy}
+        title="이 프로젝트에서 이미 그린 페이지를 지금 폰트 세트·글자 크기 기준으로 모두 다시 그립니다. 직접 고친 글과 크기·위치는 그대로이고 AI 비용은 들지 않습니다">
+        {fontScaleBusy ? "다시 그리는 중…" : "프로젝트 전체 다시 그리기"}
+      </button>
+      </div>
+    );
+  }
+
+  // 글자색·외곽선색·외곽선 두께
+  function renderStyleFields() {
+    return (
+      <div className="overlay-style-fields">
+        {renderColorField("글자색", "font_color", "#000000", "글자색. 기본은 검정입니다")}
+        {renderColorField("외곽선색", "stroke_color", "#ffffff", "외곽선색. 기본은 흰색입니다")}
+        <div className="field compact-field">
+          <label>외곽선 두께</label>
+          <span className="stroke-width-row">
+          <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(-1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && !(selectedStrokeWidth > 0))} aria-label="외곽선 얇게">−</button>
+          <LiveNumberInput
+            min={0}
+            max={16}
+            key={groupKeys.join(",") || selectedRegionRefValue()}
+            placeholder={isGroupSelection ? "혼합" : "자동"}
+            title="pt 단위(세로 1920px 페이지 기준). 정하지 않으면 배경에 맞춰 자동으로 정합니다"
+            value={isGroupSelection ? (groupValue((o, region) => strokePxToPt(strokeWidthOf(o, region), selected)) ?? "") : strokePxToPt(selectedStrokeWidth, selected)}
+            onCommit={(value) => updateOverlayStyle({ stroke_width: strokeInputPx(isGroupSelection ? groupValue(strokeWidthOf) : selectedStrokeWidth, value, selected) }, "stroke")}
+            disabled={!selectedRegionRefValue()}
+          />
+          <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && strokePxToPt(selectedStrokeWidth, selected) >= 16)} aria-label="외곽선 굵게">+</button>
+          <button type="button" onClick={() => updateOverlayStyle({ stroke_width: "" })} disabled={!selectedRegionRefValue()} title="지정을 지우고 자동 두께로 되돌립니다">기본</button>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // 글자 크기 조절. 텍스트 편집 영역 아래에 두며, 여러 박스를 골랐으면 모두에 적용된다.
   function renderHideButton() {
     const allHidden = groupKeys.length > 0 && groupKeys.every((key) => isOverlayItemHidden(overlayRegionValue(overlayGuidance, key)));
@@ -4333,7 +4515,7 @@ export default function App() {
   ) : null;
 
   return (
-    <div className={`app workspace-mode ${toolsOpen ? "" : "tools-collapsed"} ${activeTab === "overlay" ? "overlay-mode" : ""} ${activeTab === "export" ? "export-mode" : ""} ${activeTab === "guidance" ? "guidance-mode" : ""} ${guidanceDocked ? "guidance-docked" : ""}`}>
+    <div className={`app workspace-mode ${toolsOpen ? "" : "tools-collapsed"} ${activeTab === "overlay" ? "overlay-mode" : ""} ${deskOverlay ? "overlay-desk" : ""} ${focusLayout ? "overlay-focus" : ""} ${activeTab === "export" ? "export-mode" : ""} ${activeTab === "guidance" ? "guidance-mode" : ""} ${guidanceDocked ? "guidance-docked" : ""}`}>
       <header className="workspace-global-topbar">
         <div className="workspace-brand-group">
           <button className="workspace-brand" type="button" onClick={returnToStartPage} title="홈으로 돌아가기">Comic Translator</button>
@@ -4937,7 +5119,7 @@ export default function App() {
         ) : null}
 
         {activeTab === "overlay" ? (
-          <div className={`overlay-grid${secondaryPanes.original === false ? " secondary-collapsed" : ""}`}>
+          <div className={`overlay-grid${focusLayout || secondaryPanes.original === false ? " secondary-collapsed" : ""}`}>
             <section className="viewer-card overlay-stage-card overlay-final-card">
               <div className="card-head editor-head">
                 <div className="editor-title">
@@ -4952,11 +5134,17 @@ export default function App() {
             <section className="viewer-card overlay-stage-card overlay-source-card">
               <div className="card-head editor-head">
                 <div className="editor-title">
-                  <button type="button" className="secondary-pane-toggle" onClick={() => toggleSecondaryPane("original")} aria-pressed={secondaryPanes.original !== false}
-                    title={secondaryPanes.original === false ? "원본 이미지 펼치기" : "원본 이미지 접기 · 캔버스를 넓게"}>{secondaryPanes.original === false ? "원본 ▸" : "◂ 원본"}</button>
+                  {focusLayout ? null : <button type="button" className="secondary-pane-toggle" onClick={() => toggleSecondaryPane("original")} aria-pressed={secondaryPanes.original !== false}
+                    title={secondaryPanes.original === false ? "원본 이미지 펼치기" : "원본 이미지 접기 · 캔버스를 넓게"}>{secondaryPanes.original === false ? "원본 ▸" : "◂ 원본"}</button>}
                   <span>글자 입히기 편집</span>
                   {selectedRegion ? <strong>{overlayItemLabel(selectedRegion)}</strong> : null}
                 </div>
+                {deskOverlay ? (
+                  <div className="overlay-layout-switch" role="group" aria-label="화면 배치">
+                    <button type="button" className={focusLayout ? "" : "active"} aria-pressed={!focusLayout} onClick={() => changeOverlayLayout("panel")} title="원본 · 캔버스 · 도구 패널을 나란히 봅니다">나란히</button>
+                    <button type="button" className={focusLayout ? "active" : ""} aria-pressed={focusLayout} onClick={() => changeOverlayLayout("focus")} title="캔버스만 넓게 보고, 박스를 고르면 옆 여백에 도구가 뜹니다. 더블클릭하면 확대해서 고칩니다">집중</button>
+                  </div>
+                ) : null}
               </div>
               {pageAiTranslated ? <div className="ai-translated-strip" role="status">
                 <span><strong>AI 통번역 이미지</strong> · 이 이미지가 그대로 최종 출력입니다. 대사를 고치려면 편집으로 전환하세요.</span>
@@ -4992,6 +5180,18 @@ export default function App() {
                     fontSet={fontSet}
                     sessionId={sessionId}
                     fontPath={fontPath}
+                    focusLayout={focusLayout}
+                    focusSource={focusSource}
+                    focusPanel={focusLayout && !toolsOpen && !pageAiTranslated && selectedRegionRefValue() ? (
+                      <>
+                        <label className="overlay-focus-source-toggle"><input type="checkbox" checked={focusSource} onChange={(event) => changeFocusSource(event.target.checked)} />원본 함께 보기</label>
+                        {renderRegionPane()}
+                        <div className="overlay-style-section">
+                          {renderFontStylePart()}
+                          {renderStyleFields()}
+                        </div>
+                      </>
+                    ) : null}
                     quickStyle={selectedRegionRefValue() ? {
                       label: isGroupSelection ? `${groupKeys.length}개 박스` : selectedRegion ? overlayItemLabel(selectedRegion) : "",
                       pt: pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected),
@@ -5220,6 +5420,7 @@ export default function App() {
             <button className="icon-button" onClick={() => stepOverlayHistory(-1)} disabled={!overlayHistoryRef.current.undo.length} aria-label="글자 입히기 실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
             <button className="icon-button" onClick={() => stepOverlayHistory(1)} disabled={!overlayHistoryRef.current.redo.length} aria-label="글자 입히기 다시 실행" title={`다시 실행 (${shortcutById("edit.redo")})`}>↷</button>
           </div>
+          <div className="auto-preview-row">
           <label className="auto-preview-toggle" title="끄면 '글자 입히기 적용'을 누르거나 다른 페이지로 옮길 때 저장합니다">
             <input
               type="checkbox"
@@ -5229,143 +5430,24 @@ export default function App() {
             <span>편집하면 자동 저장·다시 그리기</span>
             {hasUnsavedOverlay() ? <em className="overlay-unsaved">{overlayBusy ? "저장 중…" : "저장 안 됨"}</em> : null}
           </label>
+          {deskOverlay ? <button type="button" className="icon-button" onClick={() => setToolsOpen(false)} title="패널 접기" aria-label="패널 접기">›</button> : null}
+          </div>
         </div>
         <div className="section selected-overlay-section">
           <div className="selected-overlay-grid">
-            <div className="selected-overlay-pane overlay-region-section">
-              <div className="side-section-head">
-                <h2>선택한 영역</h2>
-              </div>
-              {isGroupSelection ? (
-                <div className="overlay-group-card">
-                  <strong>{groupKeys.length}개 선택됨</strong>
-                  <span className="overlay-group-hint">글꼴·크기 같은 공통 스타일만 바꿉니다. 글자 내용은 그대로 둡니다.</span>
-                  <div className="overlay-group-chips">
-                    {groupRegions.map((region) => <span key={overlayItemKey(region)} className="overlay-group-chip">{overlayItemLabel(region)}</span>)}
-                  </div>
-                  {renderFontSizeControl()}
-                  {bodyFontPt ? <div className="project-size-row">{renderProjectSizeButton()}</div> : null}
-                  <div className="overlay-box-actions">
-                    {renderHideButton()}
-                    {renderAlignButtons()}
-                    {renderEmphasisButtons()}
-                    {renderWritingModeButtons()}
-                  </div>
-                  <button type="button" onClick={() => setExtraSelectedIds([])}>추가 선택 해제</button>
-                </div>
-              ) : selectedRegion ? (
-                <div className="overlay-single-size-bar">
-                  <strong>{overlayItemLabel(selectedRegion)}</strong>
-                  {renderFontSizeControl()}
-                  {selectedFontSize > 0 ? (
-                    <button
-                      type="button"
-                      className="size-match-all-button"
-                      onClick={() => matchAllOverlayFontSize(selectedFontSize)}
-                      title={`이 페이지의 모든 박스(${overlayRegions.length}개)를 ${pxToPt(selectedFontSize, selected)}pt로 맞춥니다 (Ctrl+Z로 되돌리기)`}
-                    >전체 맞춤</button>
-                  ) : null}
-                  {selectedFontSize > 0 ? (
-                    <div className="project-size-row">
-                      <button
-                        type="button"
-                        onClick={() => applyBodyFontPt(pxToPt(selectedFontSize, selected))}
-                        disabled={fontScaleBusy || Math.round(pxToPt(selectedFontSize, selected)) === Number(bodyFontPt)}
-                        title="이 박스의 크기를 프로젝트 대표 크기로 저장합니다. 모든 페이지와 앞으로 번역할 페이지에서 비슷한 크기(±20%)의 대사를 이 크기로 맞추고, 이미 그린 페이지는 다시 그립니다"
-                      >이 크기를 프로젝트 기준으로</button>
-                      {renderProjectSizeButton() || <small>아직 기준 크기가 없습니다</small>}
-                    </div>
-                  ) : null}
-                  <div className="overlay-box-actions">
-                    {renderHideButton()}
-                    {renderAlignButtons()}
-                    {renderEmphasisButtons()}
-                    {renderWritingModeButtons()}
-                  </div>
-                </div>
-              ) : <div className="empty compact-empty">영역을 선택하세요. Shift/Cmd+클릭으로 여러 개를 고를 수 있습니다.</div>}
-            </div>
-            <div className={`selected-overlay-pane overlay-style-section${overlayStyleOpen ? "" : " collapsed"}`}>
-              <div className="font-style-toolbar">
-                {FONT_STYLES.map(([id, _short, label, sample]) => (
-                  <button
-                    key={id}
-                    className={(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === id ? "active" : ""}
-                    onClick={() => updateOverlayStyle(overlayFontStylePatch(id))}
-                    disabled={!selectedRegionRefValue()}
-                    title={`${label} (${shortcutById(`overlay.style.${id}`)})`}
-                  >
-                    <span className={`font-style-sample sample-${id}`}>{sample}</span>
-                    <span className="font-style-name">{label}</span>
-                    <kbd className="font-style-key">{shortcutById(`overlay.style.${id}`)}</kbd>
-                  </button>
-                ))}
-              </div>
-              <button type="button" className="font-candidates-button" disabled={!selectedRegionRefValue()} onClick={() => setFontCandidateKey(selectedRegionRefValue())}
-                title="이 박스의 대사를 기본 세트에 없는 여러 글꼴로 그려 비교합니다">글꼴 후보 보기</button>
-              {(isGroupSelection ? groupFontStyle : selectedEffectiveFontStyle) === "etc" ? (
-                <div className="overlay-etc-inline-row">
-                  <div className="field compact-field">
-                    <label>기타 글꼴</label>
-                    <select
-                      value={(isGroupSelection ? groupValue((o) => o.font_path || "") : selectedOverlayOverride.font_path) || ""}
-                      onChange={(e) => updateOverlayStyle({ font_path: e.target.value })}
-                      disabled={!selectedRegionRefValue()}
-                    >
-                      <option value="">기본</option>
-                      {fonts.map((font) => <option key={font.path} value={font.path}>{font.name}</option>)}
-                    </select>
-                  </div>
-                  <div className="field compact-field">
-                    <label>굵기</label>
-                    <select
-                      value={(isGroupSelection ? groupValue((o) => o.font_weight || "") : selectedOverlayOverride.font_weight) || ""}
-                      onChange={(e) => updateOverlayStyle({ font_weight: e.target.value })}
-                      disabled={!selectedRegionRefValue()}
-                    >
-                      <option value="">기본</option>
-                      {[100, 200, 300, 400, 500, 600, 700, 800, 900].map((weight) => (
-                        <option key={weight} value={weight}>{weight}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : null}
-              <button type="button" className="font-candidates-button" onClick={() => setSourceFontOpen(true)} disabled={fontScaleBusy || !sessionId}
-                title="원본 일본어 글자의 서체와 굵기를 읽어, 종류별로 한글 글꼴을 한 번에 정합니다">원본 글꼴 맞추기</button>
-              <button type="button" className="redraw-all-button" onClick={() => redrawAllPages()} disabled={fontScaleBusy}
-                title="이 프로젝트에서 이미 그린 페이지를 지금 폰트 세트·글자 크기 기준으로 모두 다시 그립니다. 직접 고친 글과 크기·위치는 그대로이고 AI 비용은 들지 않습니다">
-                {fontScaleBusy ? "다시 그리는 중…" : "프로젝트 전체 다시 그리기"}
-              </button>
-              <div className="side-section-head overlay-style-head">
+            {renderRegionPane()}
+            <div className={`selected-overlay-pane overlay-style-section${overlayStyleOpen || deskOverlay ? "" : " collapsed"}`}>
+              {renderFontStylePart()}
+              {deskOverlay ? null : renderProjectActions()}
+              {deskOverlay ? null : <div className="side-section-head overlay-style-head">
                 <button type="button" className="overlay-style-toggle" onClick={toggleOverlayStyleOpen} aria-expanded={overlayStyleOpen}
                   title={overlayStyleOpen ? "색·외곽선·프로젝트 글자 크기·글꼴 접기" : "색·외곽선·프로젝트 글자 크기·글꼴 펼치기"}>
                   <span aria-hidden="true">{overlayStyleOpen ? "▾" : "▸"}</span><h2>색 · 외곽선 · 프로젝트 글자 크기·글꼴</h2>
                 </button>
-              </div>
-              {overlayStyleOpen ? <>
-              <div className="overlay-style-fields">
-                {renderColorField("글자색", "font_color", "#000000", "글자색. 기본은 검정입니다")}
-                <div className="field compact-field">
-                  <label>외곽선 두께</label>
-                  <span className="stroke-width-row">
-                  <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(-1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && !(selectedStrokeWidth > 0))} aria-label="외곽선 얇게">−</button>
-                  <LiveNumberInput
-                    min={0}
-                    max={16}
-                    key={groupKeys.join(",") || selectedRegionRefValue()}
-                    placeholder={isGroupSelection ? "혼합" : "자동"}
-                    title="pt 단위(세로 1920px 페이지 기준). 정하지 않으면 배경에 맞춰 자동으로 정합니다"
-                    value={isGroupSelection ? (groupValue((o, region) => strokePxToPt(strokeWidthOf(o, region), selected)) ?? "") : strokePxToPt(selectedStrokeWidth, selected)}
-                    onCommit={(value) => updateOverlayStyle({ stroke_width: strokeInputPx(isGroupSelection ? groupValue(strokeWidthOf) : selectedStrokeWidth, value, selected) }, "stroke")}
-                    disabled={!selectedRegionRefValue()}
-                  />
-                  <button type="button" className="step" onClick={() => adjustOverlayStrokeWidth(1)} disabled={!selectedRegionRefValue() || (!isGroupSelection && strokePxToPt(selectedStrokeWidth, selected) >= 16)} aria-label="외곽선 굵게">+</button>
-                  <button type="button" onClick={() => updateOverlayStyle({ stroke_width: "" })} disabled={!selectedRegionRefValue()} title="지정을 지우고 자동 두께로 되돌립니다">기본</button>
-                  </span>
-                </div>
-                {renderColorField("외곽선색", "stroke_color", "#ffffff", "외곽선색. 기본은 흰색입니다")}
-              </div>
+              </div>}
+              {overlayStyleOpen || deskOverlay ? <>
+              {renderStyleFields()}
+              {deskOverlay ? <div className="project-settings-head"><span>프로젝트 전체</span><small>바꾸면 전체 다시 그림</small></div> : null}
               <div className="project-default-font-row">
                 <label>폰트 세트 <small>전체 다시 그림</small></label>
                 <select value={fontSet} disabled={fontScaleBusy} onChange={(e) => changeFontSet(e.target.value)}
@@ -5399,26 +5481,23 @@ export default function App() {
                   </select>
                 </div>
               ) : null}
+              {deskOverlay ? renderProjectActions() : null}
               </> : null}
             </div>
           </div>
         </div>
-        <div className="section compact-section dialogue-section">
+        {deskOverlay ? null : <div className="section compact-section dialogue-section">
           <DialogueList
             rows={dialogueRows()}
             selectedKey={selectedRegionRefValue()}
             extraKeys={extraSelectedIds}
             filter={dialogueFilter}
             onFilter={setDialogueFilter}
-            onSelect={(rid, event) => {
-              if (event && (event.shiftKey || event.metaKey || event.ctrlKey)) { toggleRegionInGroup(rid); return; }
-              setSelectedRegionTracked(rid);
-              overlayCanvasRef.current?.ensureRegionVisible(rid);
-            }}
+            onSelect={selectDialogueRow}
             onStatus={setDialogueStatus}
             onNextUnreviewedPage={jumpToNextNeedsReviewPage}
           />
-        </div>
+        </div>}
         </> : null}
         {activeTab === "export" ? <>
         <div className="section export-primary-section">
@@ -5583,13 +5662,27 @@ export default function App() {
             brushWidth={maskBrushWidth}
           />
         ) : null}
-        <span className="status-bar-meta">
-          {activeTab === "overlay"
+        {deskOverlay ? (
+          <DialogueDock
+            rows={dialogueRows()}
+            selectedKey={selectedRegionRefValue()}
+            extraKeys={extraSelectedIds}
+            filter={dialogueFilter}
+            onFilter={setDialogueFilter}
+            onSelect={selectDialogueRow}
+            onStatus={setDialogueStatus}
+            onNextUnreviewedPage={jumpToNextNeedsReviewPage}
+          />
+        ) : null}
+        {!deskOverlay || overlayBusy || bgOcr.running ? <span className="status-bar-meta">
+          {deskOverlay
+            ? [overlayBusy ? "그리는 중" : "", bgOcr.running ? `번역 ${bgOcr.done}/${bgOcr.total}` : ""].filter(Boolean).join(" · ")
+            : activeTab === "overlay"
             ? `상태: ${overlayBusy ? "그리는 중" : "대기"} | 파일: ${selected?.name || "-"}${selectedRegion ? ` | 영역: ${overlayItemLabel(selectedRegion)}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`
             : activeTab === "export"
               ? `상태: ${anyBusy ? "실행 중" : "대기"} | 결과: ${finalImages.length}/${images.length} | 프로젝트: ${projectName || "이름 없음"}`
               : `상태: ${guidanceBusy || analyzeBusy ? "실행 중" : "대기"} | 도구: ${TOOL_LABELS.find(([id]) => id === tool)?.[1] || tool} | 파일: ${selected?.name || "-"}${prefetchingName ? ` | 미리 분석: ${prefetchingName}` : ""}${bgOcr.running ? ` | 백그라운드 번역: ${bgOcr.done}/${bgOcr.total}` : ""}`}
-        </span>
+        </span> : null}
         {activeTab === "guidance" ? (
           <span className="status-bar-pills">
             <button

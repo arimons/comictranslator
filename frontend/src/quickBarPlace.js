@@ -57,3 +57,23 @@ export function placeQuickBar({ box, size, area, gaps, blocks = [], others = [] 
   if (overlapArea([best.left, best.top, w, h], box) > 0) return { left: Math.round(clampX((area[0] - w) / 2)), top: Math.round(clampY(area[1])) };
   return { left: best.left, top: best.top };
 }
+
+// 집중 배치의 도구 창 자리. 박스와 가까운 쪽 쪽 바깥 여백에 놓아 다른 말풍선을 가리지 않는다.
+// page: 화면에 보이는 쪽 [x, y, w, h], insetLeft: 왼쪽 세로 도구 자리, sourceWidth는 옆에 둘 원본 조각의 폭(0이면 창 위에 쌓는다)
+export function placeFocusPanel({ box, page, area, width, height, insetLeft = 0, insetBottom = EDGE, gap = 8, sourceMin = 84, sourceMax = 200 }) {
+  const boxCenter = box[0] + box[2] / 2;
+  const rooms = { left: page[0] - gap - insetLeft, right: area[0] - EDGE - (page[0] + page[2] + gap) };
+  const near = boxCenter < page[0] + page[2] / 2 ? "left" : "right";
+  const far = near === "left" ? "right" : "left";
+  const side = [near, far].find((name) => rooms[name] >= width);
+  const maxTop = Math.max(EDGE, area[1] - height - insetBottom);
+  const top = Math.round(Math.max(EDGE, Math.min(box[1] + (box[3] - height) / 2, maxTop)));
+  if (!side) {
+    // 확대했거나 창이 좁아 여백이 없으면 박스 반대편 화면 끝에 둔다.
+    const edge = boxCenter < area[0] / 2 ? "right" : "left";
+    return { side: edge, left: Math.round(edge === "left" ? insetLeft : Math.max(EDGE, area[0] - EDGE - width)), top, sourceWidth: 0 };
+  }
+  const spare = Math.min(sourceMax, Math.floor(rooms[side] - width));
+  const sourceWidth = spare >= sourceMin ? spare : 0;
+  return { side, left: Math.round(side === "right" ? page[0] + page[2] + gap : page[0] - gap - width), top, sourceWidth };
+}

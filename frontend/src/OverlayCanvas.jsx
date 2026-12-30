@@ -42,7 +42,7 @@ import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
-import { placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.js";
+import { placeFocusPanel, placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.js";
 import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
@@ -328,6 +328,11 @@ function verticalAdvances(familyCss, weight) {
   return verticalAdvanceCache.get(key);
 }
 
+// 집중 배치의 도구 창(CSS .overlay-focus-panel의 폭과 같다)
+const FOCUS_PANEL_WIDTH = 346;
+const FOCUS_PANEL_HEIGHT_GUESS = 400;
+const FOCUS_PANEL_INSET_LEFT = 50; // 왼쪽 세로 도구 막대 자리
+const FOCUS_PANEL_INSET_BOTTOM = 52; // 오른쪽 아래 배율 조작 자리
 const FOCUS_ON_CLICK_KEY = "comic-translator-overlay-focus-on-click";
 // 선택한 박스 옆에 원문 조각을 띄울지(일본어를 함께 보고 싶은 사람용, 기본 끔). 브라우저에 저장한다.
 const SOURCE_PEEK_KEY = "comic-translator-overlay-source-peek";
@@ -357,7 +362,7 @@ const KEYBOARD_MIN_HEIGHT = 120;
 // 렌더 이미지와 글자를 지운 배경의 채널 차이가 이 값 이상이면 글자 픽셀로 본다(JPEG 잡음은 넘지 않는 값).
 const TEXT_INK_DIFF = 40;
 
-const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, onOpenFontCandidates, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", sessionId = "", fontPath = "", onUndo = null, quickStyle = null }, ref) {
+const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance, setOverlayGuidance, selectedRegionId, setSelectedRegionId, extraSelectedIds = [], onToggleRegion, onSelectRegions, onFocusRect, onMatchAllFontSize, onOpenFontCandidates, setStatus, onRequestApply, tool = "select", setTool, readOnly = false, fontSet = "editorial_light", sessionId = "", fontPath = "", onUndo = null, quickStyle = null, focusLayout = false, focusPanel = null, focusSource = false }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -403,8 +408,11 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     img.src = sheetUrl;
     return () => { cancelled = true; };
   }, [sheetUrl]);
-  const focusOnClickRef = useRef(focusOnClick);
-  focusOnClickRef.current = focusOnClick;
+  const focusOnClickRef = useRef(focusOnClick && !focusLayout);
+  // 집중 배치에서는 한 번 누르면 여백에 도구 창을 띄우고, 확대는 더블클릭으로만 한다.
+  focusOnClickRef.current = focusOnClick && !focusLayout;
+  const focusPanelRef = useRef(null);
+  const [focusPanelHeight, setFocusPanelHeight] = useState(FOCUS_PANEL_HEIGHT_GUESS);
   const overlayLayerRef = useRef(null);
   const previewNodeRef = useRef(null);
   const imageRef = useRef(image);
@@ -1634,6 +1642,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const height = toolbarRef.current?.offsetHeight;
     const isSide = toolbarRef.current?.classList.contains("side");
     if (height && Math.abs(height - (isSide ? sideToolbarHeight : toolbarHeight)) > 1) (isSide ? setSideToolbarHeight : setToolbarHeight)(height);
+    const panelHeight = focusPanelRef.current?.offsetHeight;
+    if (panelHeight && panelHeight !== focusPanelHeight) setFocusPanelHeight(panelHeight);
     const bar = quickBarRef.current;
     if (bar?.offsetWidth && (bar.offsetWidth !== quickBarSize[0] || bar.offsetHeight !== quickBarSize[1])) setQuickBarSize([bar.offsetWidth, bar.offsetHeight]);
   });
@@ -2602,7 +2612,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           {!zoomHud.isFit ? <button type="button" className="zoom-fit-btn" onClick={() => vpRef.current?.fit()} title="화면 맞춤 (Shift+1 / ⌘0)">맞춤</button> : null}
         </div>
       ) : null}
-      <label className="focus-on-click" title="켜면 박스를 한 번 눌렀을 때 그 박스로 확대합니다. 끄면 선택만 합니다. 글 편집은 더블클릭이나 Enter입니다.">
+      {focusLayout ? null : <><label className="focus-on-click" title="켜면 박스를 한 번 눌렀을 때 그 박스로 확대합니다. 끄면 선택만 합니다. 글 편집은 더블클릭이나 Enter입니다.">
         <input
           type="checkbox"
           checked={focusOnClick}
@@ -2626,8 +2636,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           }}
         />
         원문 함께 보기
-      </label>
-      {sourcePeek ? (() => {
+      </label></>}
+      {sourcePeek && !focusLayout ? (() => {
         // OCR에 보낸 조각(인덱스 시트에서 그 영역 칸, 왼쪽 R 번호 라벨 칸은 뺌)을 선택한 박스 옆에 원본과 같은 배율로 보여 준다.
         // 시트가 없거나 영역 칸 정보가 없으면 원본 페이지에서 영역 사각형+여백을 잘라 보여 준다.
         if (selectedRegionId == null || !hostRef.current) return null;
@@ -2745,6 +2755,47 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               {FONT_STYLES.map(([id, _short, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
             {quickStyle.emphasis}
+          </div>
+        );
+      })() : null}
+      {focusPanel && !floatingEditor && !eraserActive && !textBoxActive && selectedRegionId != null && hostRef.current && imageObjRef.current ? (() => {
+        void viewTick; // 확대·이동 때마다 다시 계산한다
+        const region = overlayControlItems(image, overlayGuidance).find((item) => overlayItemKey(item) === String(selectedRegionId));
+        const rect = region ? selectedBoxRect(region, overlayRegionValue(overlayGuidance, selectedRegionId)) : null;
+        if (!rect) return null;
+        const host = hostRef.current;
+        const wrap = host.parentElement;
+        const { width: pageW, height: pageH } = imageObjRef.current;
+        const toWrap = (imageRect) => {
+          const box = toStageRect(imageRect);
+          return [box.x + host.offsetLeft, box.y + host.offsetTop, box.width, box.height];
+        };
+        const spot = placeFocusPanel({
+          box: toWrap(rect),
+          page: toWrap([0, 0, pageW, pageH]),
+          area: [wrap.clientWidth, wrap.clientHeight],
+          width: FOCUS_PANEL_WIDTH,
+          height: focusPanelHeight,
+          insetLeft: FOCUS_PANEL_INSET_LEFT,
+          insetBottom: FOCUS_PANEL_INSET_BOTTOM,
+        });
+        const outline = region.ocr_crop_rect || region.region_outline_rect || region.unboxed_rect || regionDisplayRect(region);
+        let crop = null;
+        if (focusSource && image?.input_url && outline?.[2] > 0 && outline?.[3] > 0) {
+          const pad = Math.max(SOURCE_PEEK_PAD_MIN, Math.round(Math.max(outline[2], outline[3]) * SOURCE_PEEK_PAD_RATIO));
+          crop = [outline[0] - pad, outline[1] - pad, outline[2] + pad * 2, outline[3] + pad * 2];
+        }
+        const beside = crop && spot.sourceWidth > 0;
+        const left = beside && spot.side === "left" ? spot.left - spot.sourceWidth : spot.left;
+        return (
+          <div ref={focusPanelRef} className={`overlay-focus-panel ${spot.side}${beside ? " beside" : ""}`} role="group" aria-label={`${overlayItemLabel(region)} 글자 도구`}
+            style={{ left, top: spot.top, maxHeight: wrap.clientHeight - 12 }}>
+            {crop ? (
+              <svg className="overlay-focus-source" viewBox={crop.join(" ")} preserveAspectRatio="xMidYMid meet" style={beside ? { width: spot.sourceWidth } : undefined} role="img" aria-label="원본">
+                <image href={image.input_url} width={pageW} height={pageH} />
+              </svg>
+            ) : null}
+            <div className="overlay-focus-tools">{focusPanel}</div>
           </div>
         );
       })() : null}

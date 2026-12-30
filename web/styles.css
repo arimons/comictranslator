@@ -5978,3 +5978,74 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 .source-font-samples { display: flex; gap: 8px; overflow-x: auto; }
 .source-font-samples img { height: 130px; width: auto; max-width: 220px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 @media (max-width: 760px) { .source-font-group { grid-template-columns: 1fr; gap: 8px; } }
+
+/* ── 데스크톱 글자 입히기(.overlay-desk) ──
+   대사 목록은 상태 줄에서 위로 열고, 오른쪽 패널은 박스 설정과 프로젝트 설정을 스크롤 없이 모두 보인다.
+   만화는 화면 높이에 맞춰지므로 줄을 새로 넣지 않고 상태 줄을 함께 쓴다. */
+.overlay-desk .overlay-source-card > .card-head { display: flex; justify-content: space-between; align-items: center; }
+.overlay-layout-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: 0 0 auto; }
+.overlay-layout-switch button { min-height: 26px; padding: 2px 12px; border: 0; border-radius: 0; font-size: 11px; background: var(--panel); color: var(--text); }
+.overlay-layout-switch button.active { background: var(--blue); color: #fff; }
+
+.app.workspace-mode.overlay-desk .tools.open > .tools-head { display: none; }
+.app.workspace-mode.overlay-desk .tools.open > .selected-overlay-section { flex: 1 1 auto; }
+.auto-preview-row { display: flex; align-items: center; gap: 8px; }
+.overlay-desk .auto-preview-row { margin-top: 6px; }
+.overlay-desk .auto-preview-row > .auto-preview-toggle { margin: 0; }
+.overlay-desk .selected-overlay-grid { align-content: start; }
+.auto-preview-row > .auto-preview-toggle { flex: 1 1 auto; }
+.auto-preview-row > .icon-button { flex: 0 0 28px; width: 28px; min-height: 26px; padding: 0; }
+
+.overlay-desk .overlay-single-size-bar { gap: 5px 6px; padding: 0; }
+.overlay-desk .project-size-row button, .overlay-desk .overlay-hide-button { min-height: 28px; padding: 3px 9px; font-size: 11px; }
+.overlay-desk .project-size-row .font-candidates-button { width: auto; margin: 0 0 0 auto; }
+.app.workspace-mode.overlay-desk .overlay-style-fields { display: grid; gap: 4px; }
+.overlay-desk .overlay-style-fields .compact-field, .overlay-desk .overlay-style-fields .compact-field:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; }
+.overlay-desk .overlay-style-fields .compact-field > label { flex: 0 0 62px; margin: 0; }
+.overlay-desk .overlay-style-fields :is(.color-field, .stroke-width-row) :is(button:not(.swatch), input) { min-height: 28px; height: 28px; }
+.overlay-desk .overlay-style-fields .color-field button.swatch { width: 24px; min-width: 24px; height: 24px; min-height: 24px; }
+.project-settings-head { display: flex; justify-content: space-between; margin: 7px 0 5px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; color: var(--muted); }
+.project-settings-head small { font-weight: 400; }
+.overlay-desk .project-default-font-row { grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0 0 4px; padding: 0; border: 0; }
+.overlay-desk .project-default-font-row label { margin: 0; }
+.overlay-desk .project-default-font-row label small { display: none; }
+.overlay-desk .project-default-font-row :is(select, input, button) { min-height: 28px; height: 28px; padding-top: 2px; padding-bottom: 2px; }
+.overlay-desk .project-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.overlay-desk .project-actions button { width: auto; margin: 0; min-height: 28px; padding: 3px 6px; font-size: 11px; }
+
+.dialogue-dock { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-family: inherit; font-size: 12px; }
+.dialogue-dock button { flex: 0 0 auto; min-height: 24px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
+.dialogue-dock-trigger { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 10px; }
+.dialogue-dock-toggle.active { border-color: var(--blue); color: var(--ink-blue); }
+.dialogue-dock-current { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.dialogue-dock-current > * { margin-right: 8px; }
+.dialogue-dock-current > strong { color: var(--ink-blue); }
+.dialogue-dock-translation { color: var(--text); }
+.dialogue-dock > .dialogue-status-actions { flex: 0 0 auto; margin-left: 0; }
+.overlay-desk .status-bar { font-family: inherit; }
+.overlay-desk .status-bar-message { flex: 0 1 auto; max-width: 28%; }
+/* 상태 줄 바로 위, 작업 칸 폭만큼만 덮어 오른쪽 도구는 그대로 쓸 수 있게 한다. */
+.dialogue-drawer { position: absolute; z-index: var(--z-floating); grid-area: 2 / 1 / 3 / 2; left: 0; right: 0; bottom: 0; padding: 6px 12px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -10px 26px rgba(15, 23, 42, 0.16); }
+.dialogue-list.horizontal { display: block; max-height: none; overflow: visible; padding: 0; }
+.dialogue-list.horizontal .dialogue-list-head { position: static; flex-wrap: nowrap; padding: 0 0 6px; }
+.dialogue-list.horizontal .dialogue-list-head::before { display: none; }
+.dialogue-cards { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.dialogue-cards > .dialogue-row { flex: 0 0 210px; box-sizing: border-box; height: 124px; overflow-y: auto; align-content: start; }
+.dialogue-cards > .dialogue-row .region-type-badge { display: none; }
+
+/* 집중 배치: 캔버스 여백에 뜨는 도구 창. 폭은 OverlayCanvas의 FOCUS_PANEL_WIDTH와 같다. */
+.overlay-focus-panel { position: absolute; z-index: 6; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.18); }
+.overlay-focus-panel.beside { flex-direction: row; }
+.overlay-focus-panel.beside.left { flex-direction: row-reverse; }
+.overlay-focus-tools { flex: 0 0 auto; width: 344px; box-sizing: border-box; padding: 8px 10px 10px; overflow-y: auto; }
+.overlay-focus-panel:not(.beside) .overlay-focus-tools { flex: 0 1 auto; min-height: 0; }
+.overlay-focus-source { display: block; flex: 0 0 auto; width: 100%; height: 150px; box-sizing: border-box; background: #fff; border-bottom: 1px solid var(--line); }
+.overlay-focus-panel.beside .overlay-focus-source { height: auto; align-self: stretch; border-bottom: 0; border-right: 1px solid var(--line); }
+.overlay-focus-panel.beside.left .overlay-focus-source { border-right: 0; border-left: 1px solid var(--line); }
+.overlay-focus-source-toggle { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
+.overlay-focus-source-toggle input { width: auto; min-height: 0; margin: 0; }
+.overlay-focus-tools .region-size-control { gap: 4px; }
+.overlay-focus-tools .overlay-single-size-bar { gap: 5px 4px; }
+.overlay-focus-tools .overlay-box-actions { gap: 5px; }
+.overlay-focus-tools .font-style-toolbar { margin-top: 6px; }
+.overlay-canvas-wrap.peeking .overlay-focus-panel { display: none; }

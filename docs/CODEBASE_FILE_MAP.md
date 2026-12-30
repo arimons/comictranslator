@@ -67,6 +67,7 @@ NEW_COMIC_TRANSLATOR/
 │       ├── OverlayCanvas.jsx     # Step 5 텍스트 오버레이 편집 캔버스 (Konva)
 │       ├── FloatingPanel.jsx     # 캔버스 위 드래그·접기·선택영역 자동 회피 플로팅 패널
 │       ├── DialogueList.jsx      # 글자 입히기 탭 대사 리스트 (원문·번역·검수 상태·필터) 세로 태블릿에서는 스스로 스크롤하지 않고 패널 스크롤을 따른다
+│       ├── DialogueDock.jsx      # 데스크톱 상태 줄의 대사 줄과 위로 열리는 가로 목록
 │       ├── AiErasePanel.jsx      # AI 글자 지우기: 확인 창 + 진행·후보·적용 카드 (이미지 편집 모델, 영역 모드와 쪽 전체 모드)
 │       ├── ImageGenerationPanel.jsx # 이미지 생성 권장 배지·미검토 생성 후보 비교 대화상자
 │       ├── PageJump.jsx          # 상단의 [쪽 번호] / 전체 쪽수 입력 이동
@@ -322,6 +323,7 @@ guidance(수동 보정)가 있는 이미지는 `guidance_digest`(guidance 내용
 | `frontend/src/SourceLinks.jsx` | 프로젝트 원본 폴더 연결 상태 확인 및 해시 기반 재연결 미리보기·적용 컨트롤 |
 | `frontend/src/PageJump.jsx` | 상단 파일 이동의 `[쪽 번호] / 전체 쪽수` 입력. Enter나 포커스 이탈 때 이동하고, 범위 밖 번호는 가까운 쪽으로 맞춘다 |
 | `frontend/src/DialogueList.jsx` | 글자 입히기 탭 오른쪽 패널의 대사 리스트 — 읽는 순서, 원문·번역, 확인/질문 상태, 빈 번역 경고, 필터. Shift/Cmd+클릭으로 여러 박스를 고르면 `extraKeys`에 든 행을 `grouped`로 강조하고, 클릭 이벤트를 `onSelect(rid, event)`로 넘긴다. 상태 계산과 J/K/Y/Q 동작, 다중 선택 처리는 `App.jsx`가 맡는다 |
+| `frontend/src/DialogueDock.jsx` | 데스크톱(폭 1320px 이상) 글자 입히기의 상태 줄 대사 줄. 마우스를 올리면 `DialogueList`를 가로로 열고, 누르면 고정한다 |
 | `frontend/src/App.jsx` | 세션 관리, 이미지 목록·페이지 선택, 워크플로우 탭(분석/OCR/오버레이/내보내기)의 편집 상태와 화면 조립. 탭끼리 함께 쓰는 상태(선택 페이지, guidance·overlayGuidance, 편집 버전, 단축키 디스패처)는 여기 두고, 따로 떼어 낼 수 있는 상태 묶음은 아래 `hooks/` 훅이 맡는다. Action History의 텍스트 기반 줄에서 LaMa 강제 토글(`manual_regions[].inpaint_engine = "lama"`). 선택한 텍스트 기반 영역(자동·수동 모두)은 도구 모음 LaMa 버튼·오른쪽 패널로 영역 키에 고정하며(`guidance.inpaint_engine_overrides = [{target_key, engine: "lama"}]`), 분석 적용 때 Step 3가 반영한다 |
 | `frontend/src/main.jsx` | React 엔트리포인트 |
 | `frontend/src/hooks/useRecentSessions.js` | 홈 최근 프로젝트 목록: 정렬(브라우저에 기억), 12개씩 이어 받기, 프로젝트 메뉴 열림 상태 |

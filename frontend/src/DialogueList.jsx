@@ -17,7 +17,13 @@ export function dialogueFilterMatches(row, filter) {
   return row.status === filter;
 }
 
-export default function DialogueList({ rows, selectedKey, extraKeys = [], filter, onFilter, onSelect, onStatus, onNextUnreviewedPage = null }) {
+// 가로로 놓는 카드는 폭이 좁으므로 말풍선 모양에 맞춘 줄바꿈을 풀어 한 문장으로 잇는다.
+export function joinDialogueLines(text, separator = " ") {
+  return String(text || "").split(/\s*\n\s*/).filter(Boolean).join(separator);
+}
+
+// horizontal이면 카드를 가로로 놓고 머리줄은 그 위에 고정한다(데스크톱의 아래쪽 대사 목록).
+export default function DialogueList({ horizontal = false, rows, selectedKey, extraKeys = [], filter, onFilter, onSelect, onStatus, onNextUnreviewedPage = null }) {
   const activeRef = useRef(null);
   // 원문은 번역 검수에만 쓰고 글자 입히기 편집에서는 가치가 낮아 기본으로 숨긴다. 켠 상태는 브라우저에 기억한다.
   const [showOriginal, setShowOriginal] = useState(() => {
@@ -41,6 +47,14 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
   // 목록이 스스로 스크롤하지 않는 배치(세로로 든 태블릿)에서는 패널을 굴리지 않아 편집 양식이 그대로 보인다.
   useEffect(() => {
     const row = activeRef.current;
+    if (row && horizontal) {
+      const cards = row.parentElement;
+      const cardsRect = cards.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
+      if (rect.left < cardsRect.left) cards.scrollLeft -= cardsRect.left - rect.left;
+      else if (rect.right > cardsRect.right) cards.scrollLeft += rect.right - cardsRect.right;
+      return;
+    }
     const box = row?.closest(".dialogue-list");
     if (!box || box.scrollHeight <= box.clientHeight) return;
     const overflowY = getComputedStyle(box).overflowY;
@@ -51,8 +65,41 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
     else if (rowRect.bottom > boxRect.bottom) box.scrollTop += rowRect.bottom - boxRect.bottom;
   }, [selectedKey]);
 
+  const cards = visible.length ? visible.map((row) => {
+    const active = row.rid === selectedKey;
+    const grouped = extraKeys.includes(row.rid);
+    return (
+      <div
+        key={row.rid}
+        ref={active ? activeRef : null}
+        className={`dialogue-row status-${row.status} ${active ? "active" : ""} ${grouped ? "grouped" : ""}`}
+        onClick={(event) => onSelect(row.rid, event)}
+      >
+        <div className="dialogue-row-head">
+          <strong>{row.label}</strong>
+          <RegionTypeBadge region={row.region} />
+          {row.fontSize ? (
+            <span
+              className={`dialogue-size${row.fontSizeManual ? " manual" : ""}`}
+              title={row.fontSizeManual ? `수동 지정 글자 크기: ${row.fontSize}pt` : `자동 배치 글자 크기: ${row.fontSize}pt`}
+            >
+              {row.fontSize}pt
+            </span>
+          ) : null}
+          {row.warnings.map((warning) => <span key={warning} className="dialogue-warning">{warning}</span>)}
+          <span className="dialogue-status-actions" onClick={(event) => event.stopPropagation()}>
+            <button type="button" className={row.status === "ok" ? "active ok" : ""} onClick={() => onStatus(row.rid, "ok")} title="확인 (Y)">확인</button>
+            <button type="button" className={row.status === "ask" ? "active ask" : ""} onClick={() => onStatus(row.rid, "ask")} title="질문 표시 (Q)">질문</button>
+          </span>
+        </div>
+        {showOriginal ? <p className="dialogue-original" lang="ja">{(horizontal ? joinDialogueLines(row.original, "") : row.original) || "원문 없음"}</p> : null}
+        <p className="dialogue-translation">{(horizontal ? joinDialogueLines(row.translation) : row.translation) || "번역 없음"}</p>
+      </div>
+    );
+  }) : <div className="empty compact-empty">{rows.length ? "조건에 맞는 대사가 없습니다" : "이 페이지에는 아직 번역한 대사가 없습니다"}</div>;
+
   return (
-    <div className="dialogue-list">
+    <div className={`dialogue-list${horizontal ? " horizontal" : ""}`}>
       <div className="dialogue-list-head">
         <strong>대사 {okCount}/{rows.length}</strong>
         {askCount ? <span className="dialogue-ask-count">질문 {askCount}</span> : null}
@@ -67,38 +114,7 @@ export default function DialogueList({ rows, selectedKey, extraKeys = [], filter
           <button type="button" className="dialogue-next-page-btn" onClick={onNextUnreviewedPage} title="질문 표시가 있거나 아직 수동 검토 완료되지 않은 다음 페이지로 이동합니다">다음 검수 →</button>
         ) : null}
       </div>
-      {visible.length ? visible.map((row) => {
-        const active = row.rid === selectedKey;
-        const grouped = extraKeys.includes(row.rid);
-        return (
-          <div
-            key={row.rid}
-            ref={active ? activeRef : null}
-            className={`dialogue-row status-${row.status} ${active ? "active" : ""} ${grouped ? "grouped" : ""}`}
-            onClick={(event) => onSelect(row.rid, event)}
-          >
-            <div className="dialogue-row-head">
-              <strong>{row.label}</strong>
-              <RegionTypeBadge region={row.region} />
-              {row.fontSize ? (
-                <span
-                  className={`dialogue-size${row.fontSizeManual ? " manual" : ""}`}
-                  title={row.fontSizeManual ? `수동 지정 글자 크기: ${row.fontSize}pt` : `자동 배치 글자 크기: ${row.fontSize}pt`}
-                >
-                  {row.fontSize}pt
-                </span>
-              ) : null}
-              {row.warnings.map((warning) => <span key={warning} className="dialogue-warning">{warning}</span>)}
-              <span className="dialogue-status-actions" onClick={(event) => event.stopPropagation()}>
-                <button type="button" className={row.status === "ok" ? "active ok" : ""} onClick={() => onStatus(row.rid, "ok")} title="확인 (Y)">확인</button>
-                <button type="button" className={row.status === "ask" ? "active ask" : ""} onClick={() => onStatus(row.rid, "ask")} title="질문 표시 (Q)">질문</button>
-              </span>
-            </div>
-            {showOriginal ? <p className="dialogue-original" lang="ja">{row.original || "원문 없음"}</p> : null}
-            <p className="dialogue-translation">{row.translation || "번역 없음"}</p>
-          </div>
-        );
-      }) : <div className="empty compact-empty">{rows.length ? "조건에 맞는 대사가 없습니다" : "이 페이지에는 아직 번역한 대사가 없습니다"}</div>}
+      {horizontal ? <div className="dialogue-cards">{cards}</div> : cards}
     </div>
   );
 }
