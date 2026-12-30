@@ -88,6 +88,12 @@
 }
 
 @font-face {
+  font-family: "YEONGJUSeonbi";
+  src: url("/fonts/YEONGJUSeonbi.ttf") format("truetype");
+  font-display: swap;
+}
+
+@font-face {
   font-family: "EastSeaDokdo-Regular";
   src: url("/fonts/EastSeaDokdo-Regular.ttf") format("truetype");
   font-display: swap;
@@ -1515,7 +1521,7 @@ button.wide {
 }
 
 .sample-serif_emphasis {
-  font-family: "EastSeaDokdo-Regular", "a트랙터", "a트랙터", fantasy;
+  font-family: "YEONGJUSeonbi", "EastSeaDokdo-Regular", "a트랙터", "a트랙터", fantasy;
   font-weight: 400;
 }
 

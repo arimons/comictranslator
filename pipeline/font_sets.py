@@ -84,7 +84,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("KpBatangT-Medium.ttf", "SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "handwritten": ("NanumGiBbeumBarkEum.ttf",),
-            "serif_emphasis": ("EastSeaDokdo-Regular.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
+            "serif_emphasis": ("YEONGJUSeonbi.ttf", "EastSeaDokdo-Regular.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
 }

@@ -77,7 +77,9 @@ class FontStyleAnalyzerTest(unittest.TestCase):
 
         self.assertEqual(efx_path, emphasis_path)
         self.assertTrue(efx_path.exists())
-        self.assertEqual(efx_path.name, "EastSeaDokdo-Regular.ttf")
+        # 영주선비체는 Git에 없으므로, 없는 기기에서는 함께 배포하는 동해독도로 그린다.
+        expected = "YEONGJUSeonbi.ttf" if Path("Fonts/YEONGJUSeonbi.ttf").exists() else "EastSeaDokdo-Regular.ttf"
+        self.assertEqual(efx_path.name, expected)
 
     def test_overlay_manual_handwritten_maps_to_nanum_gibbeum_font(self) -> None:
         font_path = font_path_for_style("handwritten", Path("Fonts/Freesentation-5Medium.ttf"))

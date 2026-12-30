@@ -43,7 +43,7 @@
 - `6 Serif` (`serif_bold`): `SourceHanSerifKCond-SemiBold.otf` (본명조 SemiBold 가로 88% 장체, `B` 켬 시 `SourceHanSerifKCond-Bold.otf`; `legacy_freesentation` 세트는 `SqRoundCondB.ttf`)
 - `B` (굵게) / `I` (기울임): 진짜 Bold 형제 파일이 있는 폰트(`SCoreDreamCond`, `SqRoundCond`, `SourceHanSerifKCond`, `Freesentation` 등)는 한 단계 굵은 폰트로 교체하고, 단일 웨이트 폰트(`ChosunGs`, `NanumGiBbeumBarkEum`, `Cafe24Dongdong`, `a트랙터` 등)는 4배 슈퍼샘플링 소프트 볼드로 보정한다. `I`는 모든 폰트에 11° 우측 기울임(Affine Shear)을 적용한다.
 - `7 Hand` (`handwritten`): `NanumGiBbeumBarkEum.ttf` (글꼴 본래의 얇은 획으로 그리고, 굵게 쓰려면 `B`를 켠다)
-- `8 EFX` (`serif_emphasis`, 호환 `sfx`/`efx`): 기본 세트(`editorial_kopub`)는 `EastSeaDokdo-Regular.ttf`(동해독도, 꺾임이 강한 붓글씨. 2026-12-29 사용자 선택), 다른 세트는 `a트랙터.ttf`, 없을 때 해당 세트의 `impact`
+- `8 EFX` (`serif_emphasis`, 호환 `sfx`/`efx`): 기본 세트(`editorial_kopub`)는 `YEONGJUSeonbi.ttf`(영주선비체, 끝이 둥근 굵은 붓펜 글씨. 2026-12-30 사용자 선택), 없으면 `EastSeaDokdo-Regular.ttf`(동해독도), 다른 세트는 `a트랙터.ttf`, 없을 때 해당 세트의 `impact`
 - `9 Etc` (`etc`): 수동 지정 경로. UI의 최초 후보는 `Cafe24Dongdong` (`Fonts/Cafe24Dongdong.ttf`)
 
 ### 폰트별 시각 크기 자동 정규화 (`pipeline/font_sets.py`)
@@ -95,6 +95,7 @@
 
 - Freesentation, Pretendard, SUIT의 라이선스 파일은 각 폰트 파일에 내장된 저작권 문구와 OFL 1.1 표준 전문으로 만들었다. 공식 배포처는 각 파일 첫 줄에 적었다.
 - 클로바 나눔손글씨는 공식 배포 페이지가 유상 제공·판매만 금지하고, 나눔글꼴과 같은 라이선스라는 안내는 2차 출처에서만 확인했다. 무료 공개 저장소에 두는 것은 이 조건 안이라고 판단해 포함했다. 네이버가 다른 조건을 밝히면 추적에서 뺀다.
+- 영주선비체는 상업적 이용이 가능한 무료 글꼴이지만(영주시, 유료 판매와 변형 금지) 재배포 조건을 확인하지 못해 추적하지 않는다. 눈누(https://noonnu.cc/font_page/1355)의 웹 글꼴(woff2)을 모양 변경 없이 ttf로 풀어 `Fonts/YEONGJUSeonbi.ttf`에 두었다.
 - 추적하지 않는 폰트와 이유: KoPub Dotum Pro, Griun_PolSensibility, a트랙터는 재배포 허용 문구가 없거나 상용이다. RIDIBatang, Nanum-Rose는 공식 문구를 확인하지 못했다. NanumBarunpen, KCC-Ahnjunggeun, 본명조의 나머지 굵기는 재배포는 가능하지만 테스트에 필요하지 않아 올리지 않았다.
 - 추적하지 않는 폰트가 없으면 해당 스타일은 대체 폰트로 그려진다(기본 세트가 아닌 세트의 EFX는 Pretendard Black, Serif는 나눔스퀘어라운드가 없으면 본명조).
 
