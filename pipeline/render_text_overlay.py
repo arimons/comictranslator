@@ -2828,6 +2828,22 @@ def vertical_units(text: str) -> list[str]:
     return chars
 
 
+def join_vertical_marks(units: list[str]) -> list[str]:
+    """줄이 갈려 따로 들어온 종결부호를 모아 한 칸에 나란히 놓을 단위로 다시 묶는다(「!」「!」 → 「!!」)."""
+    joined: list[str] = []
+    run = ""
+    for unit in [*units, None]:
+        if unit is not None and re.fullmatch(r"[!！?？]+", unit.strip()):
+            run += unit.strip()
+            continue
+        if run:
+            joined.extend(vertical_units(run))
+            run = ""
+        if unit is not None:
+            joined.append(unit)
+    return joined
+
+
 # 예전 세로쓰기 저장 형식(글자마다 한 줄)의 줄: 한 글자, 또는 점·종결부호만 있는 줄.
 _LEGACY_VERTICAL_ROW_RE = re.compile(r"[.．・…‥·!?！？]+")
 # 여러 열 세로쓰기의 열 사이 간격(글자 크기 대비)
@@ -2852,7 +2868,7 @@ def vertical_text_columns(text: str) -> list[list[str]] | None:
             continue
         # 점·종결부호만 있는 줄은 앞 열의 끝에 붙인다(「죽어도/싫어/./././!」가 열 6개가 되지 않게).
         if columns and _LEGACY_VERTICAL_ROW_RE.fullmatch(re.sub(r"\s+", "", line)):
-            columns[-1].extend(units)
+            columns[-1] = join_vertical_marks(columns[-1] + units)
         else:
             columns.append(units)
     return columns if len(columns) >= 2 else None
@@ -5852,7 +5868,7 @@ def prepare_page_layouts(
             raw = layout_from_manual_lines_with_font_size(
                 draw,
                 # 공백 줄(세로쓰기 띄어쓰기 칸)을 살리도록 원래 줄을 넘긴다. 빈 줄은 함수 안에서 거른다.
-                text.splitlines(),
+                join_vertical_marks(text.splitlines()) if force_vertical else text.splitlines(),
                 manual_inner,
                 cluster_font_path,
                 font_size_override,

@@ -147,19 +147,21 @@ def vertical_carets(text: str, lines: list[dict], font_size: int, center: tuple[
 
     single_column = rto.vertical_text_columns(text) is None
     carets: list[list[float]] = []
-    column, base = -1, 0
+    column = -1
+    placed: list[str] = []  # 지금 열에 앞줄까지 놓인 칸
     for line in text.split("\n"):
         compact = re.sub(r"\s+", "", line)
         joins = column >= 0 and (single_column or rto._LEGACY_VERTICAL_ROW_RE.fullmatch(compact))
         if compact and not joins:
-            column, base = column + 1, 0
+            column, placed = column + 1, []
         for offset in range(len(line) + 1):
-            count = len(rto.vertical_units(line[:offset]))
-            after_space = count > 0 and line[offset - 1].isspace()
-            place = spot(column, base + count, after_space) if compact else spot(column + 1, 0, False)
+            typed = rto.vertical_units(line[:offset])
+            count = len(rto.join_vertical_marks(placed + typed))
+            after_space = bool(typed) and line[offset - 1].isspace()
+            place = spot(column, count, after_space) if compact else spot(column + 1, 0, False)
             carets.extend([place] * (1 if offset == 0 else len(line[offset - 1].encode("utf-16-le")) // 2))
         if compact:
-            base += len(rto.vertical_units(line))
+            placed = rto.join_vertical_marks(placed + rto.vertical_units(line))
     return carets
 
 
