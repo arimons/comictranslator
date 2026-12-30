@@ -5449,6 +5449,22 @@ SPLIT_SIBLING_GAP_RATIOS = (0.8, 0.6, 0.4, 0.2)
 SPLIT_SIBLING_MIN_FONT_RATIO = 0.7
 
 
+# 왼쪽·오른쪽 정렬한 가로쓰기 글을 박스 경계에서 띄우는 거리(글자 크기 대비)
+TEXT_ALIGN_INDENT = {"left": 0.35, "right": 0.6}
+
+
+def inset_for_text_align(layout: Layout, text_align: str) -> Layout:
+    """정렬한 쪽에 여백을 둔다. 남는 폭 안에서만 띄우므로 글자 크기와 줄은 바뀌지 않는다."""
+    ratio = TEXT_ALIGN_INDENT.get(text_align)
+    if not ratio or layout_columns(layout) or layout_uses_vertical_dot_runs(layout):
+        return layout
+    ix, iy, iw, ih = layout.inner_rect
+    indent = min(int(round(layout.font_size * ratio)), int(iw - layout.measured_width))
+    if indent <= 0:
+        return layout
+    return replace(layout, inner_rect=(ix + indent if text_align == "left" else ix, iy, iw - indent, ih))
+
+
 def layout_line_boxes(
     draw: ImageDraw.ImageDraw,
     layout: Layout,
@@ -6082,6 +6098,10 @@ def prepare_page_layouts(
                                  src_lc_i, fp_i, is_split_i, so_i, mc_i, rs_i, fvs_i, fvt_i,
                                  font_size_delta_i, split_cap_font_size_i, manual_layout_override_i)
 
+    for idx, item in enumerate(prepared):
+        if item[4] is not None:
+            align = overlay_override_text_align(overlay_override_for_cluster(item[0], flood_info_by_anchor, overlay_overrides))
+            prepared[idx] = (*item[:4], inset_for_text_align(item[4], align), *item[5:])
     separate_split_siblings(draw, prepared, image, region_info_by_ref, flood_info_by_anchor, overlay_overrides)
     set_stroke_tracking(0)
     return prepared

@@ -332,3 +332,18 @@ def test_medium_style_is_one_step_above_normal():
     finally:
         rto.set_active_font_set(None)
     assert path == bold_normal != explicit_normal
+
+
+def test_side_alignment_keeps_text_off_the_box_edge():
+    from pipeline.render_text_overlay import Layout, inset_for_text_align
+
+    def inner(align, width=200, lines=("가나다", "라마")):
+        layout = Layout(font_size=40, lines=list(lines), inner_rect=(100, 50, 300, 100), line_height=46, measured_width=width, measured_height=86, target_lines=2)
+        return inset_for_text_align(layout, align).inner_rect
+
+    assert inner("center") == (100, 50, 300, 100)
+    assert inner("right") == (100, 50, 276, 100)
+    assert inner("left") == (114, 50, 286, 100)
+    assert inner("right", width=290) == (100, 50, 290, 100)  # 남는 폭만큼만 띄운다
+    assert inner("right", width=320) == (100, 50, 300, 100)
+    assert inner("right", lines=("가", "나")) == (100, 50, 300, 100)  # 세로쓰기의 정렬은 위아래다
