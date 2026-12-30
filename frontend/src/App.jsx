@@ -1624,7 +1624,7 @@ export default function App() {
     const current = pxToPt(isGroupSelection ? groupFontSize : selectedFontSize, selected);
     return (
       <button type="button" onClick={applyProjectFontSize} disabled={current === Number(bodyFontPt)}
-        title="고른 박스의 글자 크기를 프로젝트 기준 크기로 바꿉니다. 다른 박스와 페이지는 그대로입니다">
+        title="고른 박스의 글자 크기를 프로젝트 기준 크기로 바꿉니다 (단축키 0). 다른 박스와 페이지는 그대로입니다">
         기준 {bodyFontPt}pt로 맞추기
       </button>
     );
@@ -2275,6 +2275,10 @@ export default function App() {
       // 여러 박스를 골랐으면 모두에 적용한다.
       updateOverlayStyle(overlayFontStylePatch(style));
       setStatus(`${isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(rid)} 글꼴 스타일 ${fontStyleName(style)}`);
+    },
+    "overlay.fontBase": () => {
+      if (bodyFontPt) applyProjectFontSize();
+      else setStatus("프로젝트 대표 글자 크기가 꺼져 있습니다. 오른쪽 패널의 '대표 글자 크기'를 먼저 정하세요");
     },
     "overlay.fontSize": (event, sign) => {
       // 일반 키보드의 + 는 Shift+= 라 1 step, 숫자패드 +/- 는 3 step
