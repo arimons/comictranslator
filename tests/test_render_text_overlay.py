@@ -3538,6 +3538,13 @@ class VerticalColumnsTest(unittest.TestCase):
         # 점·종결부호만 있는 줄은 앞 열에 붙는다(사망플래그 2권 00127).
         self.assertEqual(vertical_text_columns("죽어도\n싫어\n.\n.\n.\n!"), [["죽", "어", "도"], ["싫", "어", ".", ".", ".", "!"]])
 
+    def test_mark_runs_share_one_cell(self) -> None:
+        from pipeline.render_text_overlay import vertical_units
+
+        for text, last in (("저기!!", ["!!"]), ("제발！！", ["!!"]), ("뭐?!", ["?!"]), ("헉!!!", ["!!!"]), ("야!!!!", ["!!", "!!"]), ("어!", ["!"])):
+            self.assertEqual(vertical_units(text)[-len(last):], last)
+        self.assertEqual(vertical_units("저\n기\n!\n!"), ["저", "기", "!!"])
+
     def test_vertical_space_is_half_step_gap(self) -> None:
         from pipeline.render_text_overlay import VERTICAL_SPACE_RATIO, vertical_line_offsets, vertical_units
 

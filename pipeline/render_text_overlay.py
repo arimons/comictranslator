@@ -2801,8 +2801,12 @@ def wrap_tokens(
     return best[1] if best else None
 
 
+# 세로쓰기에서 한 칸에 가로로 나란히 놓는 종결부호: !!! 와 두 글자 조합(!!, !?, ?!, ??)
+_VERTICAL_MARK_RUN_RE = re.compile(r"([!！]{3}(?![!！?？])|[!！?？]{2})")
+
+
 def vertical_units(text: str) -> list[str]:
-    """세로쓰기 한 열에 위에서 아래로 놓을 글자 단위. 말줄임표·종결부호도 각각 한 칸이다.
+    """세로쓰기 한 열에 위에서 아래로 놓을 글자 단위. 말줄임표 점은 각각 한 칸이고, 이어진 종결부호(!!, !?)는 함께 한 칸이다.
 
     줄바꿈은 버리고, 띄어쓰기는 " " 한 칸으로 남긴다(연속 공백은 하나, 앞뒤 공백은 버림).
     " " 칸은 그리지 않고 vertical_line_offsets가 반 칸 간격으로 둔다.
@@ -2812,19 +2816,15 @@ def vertical_units(text: str) -> list[str]:
     # U+2015 HORIZONTAL BAR → U+2014 EM DASH (폰트에서 h=0으로 보이지 않음)
     text = text.replace("―", "—")
     text = re.sub(r"[—-]{2,}", "｜", text)
-    # !? / ！？ 조합은 한 칸으로 묶는다 (원본 느낌 유지).
+    # !! · !? 같은 종결부호 조합은 한 칸에 나란히 둔다(일본어 세로쓰기와 같은 모양).
     text = re.sub(r"\s+", " ", text.replace("\r", "").replace("\n", "")).strip()
-    raw_chars = list(text)
     chars: list[str] = []
-    i = 0
-    while i < len(raw_chars):
-        ch = raw_chars[i]
-        if ch in {"!", "！"} and i + 1 < len(raw_chars) and raw_chars[i + 1] in {"?", "？"}:
-            chars.append(ch + raw_chars[i + 1])
-            i += 2
+    for part in _VERTICAL_MARK_RUN_RE.split(text):
+        if len(part) >= 2 and _VERTICAL_MARK_RUN_RE.fullmatch(part):
+            # 전각 부호를 그대로 붙이면 두 칸 너비가 되므로 반각으로 바꿔 한 칸에 넣는다.
+            chars.append(part.replace("！", "!").replace("？", "?"))
         else:
-            chars.append(ch)
-            i += 1
+            chars.extend(part)
     return chars
 
 
