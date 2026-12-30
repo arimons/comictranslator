@@ -7,6 +7,8 @@
           마지막으로 쪽을 겹치는 6조각으로 확대하고 대비를 올려, 옅은 글·칠판 글씨·구석의 작은 글을 한 번 더 찾는다.
   left    지금 완성본에 남은 일본어만 6조각으로 다시 찾아 work/json/<id>_sfx_left.json에 따로 저장한다(그린 뒤 점검용).
           확인을 마친 _sfx.json은 바꾸지 않는다. 직접 실행할 때만 돈다.
+  typed   앱이 대사로 잡아 앱 글꼴로 넣은 글 가운데 그림의 일부인 글씨(칠판·간판·옷·손그림 효과음)를 골라
+          work/json/<id>_sfx_typed.json에 저장한다. screen에서는 _sfx.json의 from_dialogue에 함께 들어간다.
   sheet   work/sfx_screen/index.html에 쪽 그림과 목록을 모은다(모델 호출 없음).
   learn   확인을 마친 목록(json의 reviewed_by가 채워진 쪽)의 효과음을 작품 공통 어휘집 pipeline/sfx_lexicon.json에 더한다.
           직접 실행할 때만 돈다(all에는 들어가지 않는다).
@@ -80,6 +82,67 @@ Return JSON only:
 {"items": [{"image": 1, "kind": "sfx|text", "reading": "<Japanese exactly as written>", "korean": "<natural Korean>", "place": "<where, in Korean, short>",
  "scene": "<in Korean, max 15 characters>", "big": false, "box_2d": [ymin, xmin, ymax, xmax]}]}
 box_2d is normalized to 0-1000 on the image named in "image"."""
+
+TYPED = """Image 1 is an untouched Japanese manga page. Image 2 is the same page with numbered boxes around texts that were typeset as dialogue in a plain font.
+The texts: {texts}
+Pick the numbers whose Japanese lettering is part of the ARTWORK, so a plain font looks wrong and an artist should redraw it in Korean:
+- hand-drawn sound effects and mimetic words (also small ones, also inside a balloon-like shape)
+- writing on things in the scene: blackboard, sign, poster, clothes, book, screen, package
+- handwritten labels, arrows with notes and captions drawn onto the picture
+Do NOT pick speech, thoughts or narration set in type, whether in balloons, boxes or directly on the picture, chapter headers, or spoken lines in a
+handwriting style such as mumbled asides.
+Return JSON only: {"items": [{"n": 1, "reading": "<Japanese>", "korean": "<natural Korean; for sounds a Korean onomatopoeia fitting this scene>",
+ "place": "<where and what it looks like, in Korean, short>", "big": false}]}"""
+
+
+def typed_texts(project: Path, image_id: str) -> list[dict]:
+    """앱이 대사로 넣은 글과 원문 자리. 번역이 없거나 이미 숨긴 글은 뺀다."""
+    def load(name: str) -> object:
+        path = project / f"work/json/{image_id}_{name}.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    regions = {region.get("region_ref"): region for region in (load("regions") or {}).get("regions", [])}
+    groups = {int(group.get("cluster_id", index)): group for index, group in enumerate(load("text_groups") or [], 1)}
+    manual = (load("overlay_guidance") or {}).get("regions_by_ref") or {}
+    found = []
+    for cluster in (load("integrated") or {}).get("clusters", []):
+        ref = cluster.get("source_region_ref")
+        region = regions.get(ref)
+        override = (manual.get(ref) or {}).get("text_override")
+        if not region or not str(cluster.get("text_translated") or "").strip() or (isinstance(override, str) and not override.strip()):
+            continue
+        rect = region.get("unboxed_rect") if region.get("type") == "unboxed" else None
+        if not rect:
+            boxes = [line["bbox"][:4] for anchor in region.get("anchor_ids", []) for line in groups.get(int(anchor), {}).get("lines") or []]
+            if not boxes:
+                continue
+            x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            rect = [x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y]
+        found.append({"hide": ref, "reading": str(cluster.get("text") or "").replace("\n", ""), "korean": str(cluster["text_translated"]).replace("\n", " "),
+                      "rect": [int(v) for v in rect]})
+    # 한 영역을 여러 대사가 나눠 쓰면 하나만 숨길 수 없다
+    refs = [item["hide"] for item in found]
+    return [item for item in found if refs.count(item["hide"]) == 1]
+
+
+def find_typed(project: Path, image_id: str, original: np.ndarray, model: str, retries: list[str]) -> list[dict]:
+    texts = typed_texts(project, image_id)
+    if not texts:
+        return []
+    listed = [{"n": n, "japanese": text["reading"], "korean": text["korean"]} for n, text in enumerate(texts, 1)]
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [str(Path(tmp) / name) for name in ("original.jpg", "boxes.jpg")]
+        for path, image in zip(paths, (original, draw_boxes(original, [{**text, "kind": "sfx"} for text in texts]))):
+            cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        data = ask_model(paths, TYPED.replace("{texts}", json.dumps(listed, ensure_ascii=False)), model, retries)
+    picked = []
+    for item in (data.get("items") if isinstance(data, dict) else data) or []:
+        number = item.get("n") if isinstance(item, dict) else None
+        if isinstance(number, int) and 1 <= number <= len(texts):
+            text = texts[number - 1]
+            picked.append({"group": 900 + number, "kind": "sfx", "reading": text["reading"], "full": text["reading"], "korean": str(item.get("korean") or text["korean"]).strip(),
+                           "typed_korean": text["korean"], "place": str(item.get("place") or ""), "scene": "", "big": bool(item.get("big")), "rect": text["rect"], "hide": text["hide"]})
+    return picked
 
 
 def tile_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:
@@ -289,7 +352,8 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
         path = project / f"work/json/{image_id}_sfx.json"
         if not path.exists():
             continue
-        items = json.loads(path.read_text(encoding="utf-8"))["items"]
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        items = saved["items"] + (saved.get("from_dialogue") or [])
         sfx_pages += bool(items)
         total += len(items)
         if not items:
@@ -297,7 +361,7 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
         cv2.imwrite(str(out / f"{image_id}.jpg"), draw_boxes(cv2.imread(str(page_path(project, image_id))), items), [cv2.IMWRITE_JPEG_QUALITY, 85])
         rows = "".join(
             f"<tr><td>{n}</td><td>{html.escape(i['reading'])}{' <small>(' + html.escape(i['full']) + ')</small>' if i['full'] != i['reading'] else ''}</td>"
-            f"<td><b>{html.escape(i['korean'])}</b></td><td>{'놓친 글' if i['kind'] == 'text' else '큰 효과음' if i['big'] else '효과음'}</td>"
+            f"<td><b>{html.escape(i['korean'])}</b></td><td>{'대사로 들어간 그림 글씨' if i.get('hide') else '놓친 글' if i['kind'] == 'text' else '큰 효과음' if i['big'] else '효과음'}</td>"
             f"<td>{html.escape(i['place'])}</td><td>{html.escape(', '.join(i.get('presets', [])))}</td></tr>" for n, i in enumerate(items, 1))
         cards.append(f"<section><img src='{html.escape(image_id)}.jpg' loading='lazy'><div><h2>{html.escape(image_id)}</h2><table><tr><th>번호</th><th>일본어</th>"
                      f"<th>그릴 한국어</th><th>종류</th><th>자리</th><th>대응표 후보</th></tr>{rows}</table></div></section>")
@@ -312,7 +376,7 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path, help="프로젝트 폴더")
-    parser.add_argument("--stage", choices=("all", "screen", "left", "sheet", "learn"), default="all")
+    parser.add_argument("--stage", choices=("all", "screen", "left", "typed", "sheet", "learn"), default="all")
     parser.add_argument("--ids", nargs="*", help="쪽 ID. 비우면 모든 쪽")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--workers", type=int, default=6)
@@ -334,6 +398,10 @@ def main() -> None:
         started = time.time()
 
         def run(image_id: str) -> str:
+            if args.stage == "typed":
+                items = find_typed(project, image_id, cv2.imread(str(original_path(project, image_id))), args.model, retries)
+                (project / f"work/json/{image_id}_sfx_typed.json").write_text(json.dumps({"model": args.model, "from_dialogue": items}, ensure_ascii=False, indent=2), encoding="utf-8")
+                return " / ".join(f"{i['reading']}→{i['korean']}(앱: {i['typed_korean']})" for i in items) or "없음"
             if args.stage == "left":
                 items = find_left(cv2.imread(str(page_path(project, image_id))), cv2.imread(str(original_path(project, image_id))), args.model, retries)
                 (project / f"work/json/{image_id}_sfx_left.json").write_text(json.dumps({"model": args.model, "items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -342,9 +410,10 @@ def main() -> None:
             if target.exists() and not args.force:
                 return "이미 있음"
             result = screen_page(page_path(project, image_id), original_path(project, image_id), args.model, retries)
+            result["from_dialogue"] = find_typed(project, image_id, cv2.imread(str(original_path(project, image_id))), args.model, retries)
             with lock:
                 target.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-            return " / ".join(f"{i['reading']}→{i['korean']}" for i in result["items"]) or "없음"
+            return " / ".join(f"{i['reading']}→{i['korean']}" for i in result["items"] + result["from_dialogue"]) or "없음"
 
         with ThreadPoolExecutor(max(1, args.workers)) as pool:
             jobs = {pool.submit(run, image_id): image_id for image_id in ids}
@@ -356,7 +425,7 @@ def main() -> None:
                     print(jobs[job], "실패", type(exc).__name__, str(exc)[:200], flush=True)
         limited = sum("429" in line or "RESOURCE_EXHAUSTED" in line for line in retries)
         print(f"{len(ids)}쪽, {time.time() - started:.0f}초, 다시 보낸 요청 {len(retries)}번(429는 {limited}번), 실패 {failed}쪽")
-    if args.stage not in ("screen", "left"):
+    if args.stage not in ("screen", "left", "typed"):
         print("확인 화면:", write_sheet(project, ids))
     if failed:
         raise SystemExit(1)

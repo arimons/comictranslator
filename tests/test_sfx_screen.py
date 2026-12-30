@@ -75,3 +75,19 @@ def test_tiles_cover_page_and_map_back_without_duplicates():
                                   {"image": 9, "reading": "x", "box_2d": [0, 0, 9, 9]}]}, tiles)
     assert len(found) == 1
     assert all(abs(a - b) <= 1 for a, b in zip(found[0]["rect"], [480, 100, 50, 30]))
+
+
+def test_typed_texts_skip_hidden_and_shared_regions(tmp_path):
+    from scripts.sfx_screen import typed_texts
+
+    folder = tmp_path / "work/json"
+    folder.mkdir(parents=True)
+    def save(name, data):
+        (folder / f"p_{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    cluster = lambda ref, text: {"source_region_ref": ref, "text": text, "text_translated": "글"}  # noqa: E731
+    save("regions", {"regions": [{"region_ref": "tg:1", "type": "unboxed", "unboxed_rect": [1, 2, 3, 4]}, {"region_ref": "tg:2", "type": "bubble", "anchor_ids": [2]},
+                                 {"region_ref": "tg:3", "type": "unboxed", "unboxed_rect": [5, 5, 5, 5]}, {"region_ref": "tg:4", "type": "unboxed", "unboxed_rect": [9, 9, 9, 9]}]})
+    save("text_groups", [{"cluster_id": 2, "lines": [{"bbox": [10, 10, 5, 20]}, {"bbox": [20, 15, 5, 25]}]}])
+    save("integrated", {"clusters": [cluster("tg:1", "a"), cluster("tg:2", "b"), cluster("tg:3", "c"), cluster("tg:4", "d"), cluster("tg:4", "e")]})
+    save("overlay_guidance", {"regions_by_ref": {"tg:3": {"text_override": ""}}})
+    assert [(t["hide"], t["rect"]) for t in typed_texts(tmp_path, "p")] == [("tg:1", [1, 2, 3, 4]), ("tg:2", [10, 10, 15, 30])]

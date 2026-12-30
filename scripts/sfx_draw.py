@@ -127,14 +127,16 @@ def art_texts(record: dict, original: np.ndarray, items: list[dict]) -> list[dic
 
 def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list[np.ndarray]:
     """그림 위 글마다 원본으로 되돌려 보내고 결과를 가져올 자리. 옆 말풍선은 뺀다."""
-    pad = round(max(shape) * ERASE_PAD_RATIO)
-    balloons = np.zeros(shape, np.uint8)
-    for region in json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", []):
-        if region.get("type") != "unboxed" and region.get("polygon"):
-            cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
-    balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
+    regions = json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", [])
     zones = []
     for text in texts:
+        balloons = np.zeros(shape, np.uint8)
+        for region in regions:
+            # 그림 글씨가 말풍선으로 잘못 잡힌 경우 그 영역 자신은 빼지 않는다
+            if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") != (text.get("hide") or ""):
+                cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
+        balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
+        pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO))
         x, y, w, h = text["rect"]
         zone = np.zeros(shape, np.uint8)
         zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
@@ -213,15 +215,19 @@ def draw_page(comic_app, session_id: str, image_id: str, page: dict, model: str,
     job_dir.mkdir(parents=True, exist_ok=True)
     original = comic_app._read_bgr(record["input_path"])
     texts: list[dict] = []
+    # 대사로 잡혀 앱 글꼴로 들어간 그림 글씨(칠판·옷·간판·큰 효과음). 원본으로 되돌려 보내 모델이 그리게 하고 앱 글자는 숨긴다
+    redraw = [{**text, "erase": True} for text in page.get("from_dialogue") or []]
+    if redraw and original.shape[:2] != before.shape[:2]:
+        raise ValueError("원본과 완성본의 크기가 달라 대사로 잡힌 글씨를 다시 그릴 수 없습니다")
     if original.shape[:2] == before.shape[:2]:
-        read_styles(original, items, job_dir)
-        texts = art_texts(record, original, items)
+        read_styles(original, items + redraw, job_dir)
+        texts = redraw + ([] if page.get("only_listed") else art_texts(record, original, items + redraw))
         for zone in erase_zones(record, texts, (height, width)):
             before[zone > 0] = original[zone > 0]
     if not items and not texts:
         raise ValueError("그릴 효과음도 지울 글도 없습니다")
     page["art_texts"] = texts
-    prompt = build_prompt(items, width, height, texts)
+    prompt = build_prompt(items + redraw, width, height, [text for text in texts if not text["korean"]])
     (job_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     for turn, wait in enumerate(RATE_WAITS):
         time.sleep(wait)
@@ -314,6 +320,13 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     comic_app._accept_finished_restore_job(job, record)
     if texts:
         detach_erase_patches(comic_app, record, job_id, kept)
+    hidden = {text["hide"]: {"text_override": ""} for text in texts if text.get("hide")}
+    if hidden:
+        from pipeline.region_refs import legacy_digest
+
+        # 확인값이 없으면 영역 참조 값이 버려진다
+        comic_app.store_overlay_guidance(record, {"key_scheme": comic_app.REGION_REF_SCHEME, "regions": {}, "legacy_digest": legacy_digest({}),
+                                                  "regions_by_ref": hidden}, replace=False)
     info = {"final_rerender": comic_app.rerender_final_after_restore(record)}
     if info.get("final_rerender") != "rendered":
         missed.append(f"최종 출력 갱신 안 됨({info.get('final_rerender')})")
@@ -332,6 +345,7 @@ def main() -> None:
     parser.add_argument("--skip", nargs="*", default=[], help="빼놓을 쪽 ID(통째로 통번역할 표지 등)")
     parser.add_argument("--quality", choices=("low", "medium", "high"), default="medium", help="1K / 2K / 4K")
     parser.add_argument("--recompose", action="store_true", help="새로 그리지 않고 받아 둔 그림으로 합성만 다시 한다")
+    parser.add_argument("--left", action="store_true", help="그린 뒤 점검 목록(_sfx_left.json)에서 확인을 마친 것만 추가로 그린다")
     parser.add_argument("--force", action="store_true", help="이미 그린 쪽도 다시 그린다")
     args = parser.parse_args()
     import app as comic_app
@@ -339,12 +353,15 @@ def main() -> None:
 
     folder = comic_app.session_dir(args.session_id) / "work/json"
     total, failed, started = 0.0, 0, time.time()
-    for path in sorted(folder.glob("*_sfx.json")):
-        image_id = path.name.removesuffix("_sfx.json")
+    suffix = "_sfx_left.json" if args.left else "_sfx.json"
+    for path in sorted(folder.glob(f"*{suffix}")):
+        image_id = path.name.removesuffix(suffix)
         page = json.loads(path.read_text(encoding="utf-8"))
+        if args.left:  # 앞서 그린 결과 위에 목록의 것만 더한다. 그림 위 글을 새로 찾아 지우지 않는다
+            page["only_listed"] = True
         if (args.ids and image_id not in args.ids) or image_id in args.skip:
             continue
-        if page["items"] and not page.get("reviewed_by"):
+        if (page["items"] or page.get("from_dialogue")) and not page.get("reviewed_by"):
             print(image_id, "확인 전이라 건너뜀", flush=True)
             continue
         if args.recompose:
@@ -352,7 +369,7 @@ def main() -> None:
                 notes = compose_page(comic_app, args.session_id, image_id, page)
                 print(image_id, "다시 합성", "안 바뀜: " + ", ".join(notes) if notes else "", flush=True)
             continue
-        if not page["items"] and not has_art_text(comic_app, args.session_id, image_id):
+        if not page["items"] and not page.get("from_dialogue") and (args.left or not has_art_text(comic_app, args.session_id, image_id)):
             continue
         if page.get("drawn_at") and not args.force:
             print(image_id, "이미 그림", flush=True)
