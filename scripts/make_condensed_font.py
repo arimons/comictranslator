@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -81,7 +82,36 @@ def _tighten_glyf(font: TTFont, tracking: float) -> None:
         hmtx[name] = (advance + delta, lsb)
 
 
-def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str, tracking: float = 0.0) -> None:
+def _thicken_dashes(font: TTFont) -> None:
+    """대시(— ―)를 하이픈만큼 굵게, 한글 「가」의 세로 가운데에 다시 그린다(본고딕 Heavy의 대시는 가늘고 위로 떠 있다)."""
+    glyph_set, cmap, hmtx = font.getGlyphSet(), font.getBestCmap(), font["hmtx"]
+
+    def bounds(char: str) -> tuple[float, float, float, float]:
+        pen = BoundsPen(glyph_set)
+        glyph_set[cmap[ord(char)]].draw(pen)
+        return pen.bounds
+
+    hyphen, hangul = bounds("-"), bounds("가")
+    half, middle = (hyphen[3] - hyphen[1]) / 2, (hangul[1] + hangul[3]) / 2
+    charstrings = font["CFF "].cff.topDictIndex[0].CharStrings
+    for name in {cmap[code] for code in (0x2014, 0x2015) if code in cmap}:
+        advance = hmtx[name][0]
+        pen = T2CharStringPen(width=advance, glyphSet=None)
+        pen.moveTo((0, round(middle - half)))
+        for point in ((advance, middle - half), (advance, middle + half), (0, middle + half)):
+            pen.lineTo((round(point[0]), round(point[1])))
+        pen.closePath()
+        old = charstrings[name]
+        new = pen.getCharString(private=old.private)
+        if hasattr(old, "fdSelectIndex"):
+            new.fdSelectIndex = old.fdSelectIndex
+        charstrings[name] = new
+        hmtx[name] = (advance, 0)
+
+
+def condense(
+    src: Path, dst: Path, scale: float, family: str, family_ko: str, style: str, tracking: float = 0.0, thick_dash: bool = False
+) -> None:
     font = TTFont(str(src))
     hmtx = font["hmtx"]
     ps_name = f"{family.replace(' ', '')}-{style.replace(' ', '')}"
@@ -110,6 +140,8 @@ def condense(src: Path, dst: Path, scale: float, family: str, family_ko: str, st
             _tighten_glyf(font, tracking)
     elif "CFF " in font:
         _condense_cff(font, scale, ps_name, family, style, tracking)
+        if thick_dash:
+            _thicken_dashes(font)
     else:
         raise ValueError(f"지원하지 않는 글꼴 윤곽 형식: {src}")
 
@@ -164,11 +196,12 @@ def main() -> None:
     parser.add_argument("dst", type=Path)
     parser.add_argument("--scale", type=float, default=0.9, help="가로 배율(0.9 = 글자 폭 90%%)")
     parser.add_argument("--tracking", type=float, default=0.0, help="글자 폭에 더할 자간(em 비율, -0.04 = 4%% 좁힘)")
+    parser.add_argument("--thick-dash", action="store_true", help="대시(— ―)를 하이픈 굵기로 다시 그린다(CFF 글꼴)")
     parser.add_argument("--family", required=True)
     parser.add_argument("--family-ko", required=True)
     parser.add_argument("--style", default="Regular")
     args = parser.parse_args()
-    condense(args.src, args.dst, args.scale, args.family, args.family_ko, args.style, args.tracking)
+    condense(args.src, args.dst, args.scale, args.family, args.family_ko, args.style, args.tracking, args.thick_dash)
     print(f"{args.dst} (가로 {args.scale:g}배)")
 
 

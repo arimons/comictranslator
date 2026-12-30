@@ -3545,6 +3545,15 @@ class VerticalColumnsTest(unittest.TestCase):
             self.assertEqual(vertical_units(text)[-len(last):], last)
         self.assertEqual(vertical_units("저\n기\n!\n!"), ["저", "기", "!!"])
 
+    def test_dash_rule_sits_at_hangul_middle(self) -> None:
+        from pipeline.render_text_overlay import horizontal_rule_metrics, load_font
+
+        font = load_font(FONT_PATH, 40)
+        box = font.getbbox("가")
+        middle, width = horizontal_rule_metrics(font)
+        self.assertTrue(box[1] < middle < box[3])
+        self.assertEqual(width, 3)
+
     def test_marks_on_separate_lines_share_one_cell(self) -> None:
         from pipeline.render_text_overlay import join_vertical_marks, vertical_text_columns
 

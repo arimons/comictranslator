@@ -2125,8 +2125,8 @@ def draw_tracked_text(
     if leading_line:
         prefix, suffix = leading_line
         prefix_w = horizontal_rule_width(draw, font, prefix)
-        line_width = max(2, int(round(getattr(font, "size", MIN_FIT_FONT_SIZE) * 0.08)))
-        mid_y = int(round(y + getattr(font, "size", MIN_FIT_FONT_SIZE) * 0.55))
+        middle, line_width = horizontal_rule_metrics(font)
+        mid_y = int(round(y + middle))
         draw.line((int(round(x)), mid_y, int(round(x + prefix_w)), mid_y), fill=fill, width=line_width)
         x += prefix_w + max(tracking, 0)
         if suffix:
@@ -2139,8 +2139,8 @@ def draw_tracked_text(
             draw_tracked_text(draw, (x, y), prefix, font, fill, stroke_width, stroke_fill, vertical_dot_run=vertical_dot_run)
             x += text_size(draw, font, prefix, vertical_dot_run=vertical_dot_run)[0] + max(tracking, 0)
         suffix_w = horizontal_rule_width(draw, font, suffix)
-        line_width = max(2, int(round(getattr(font, "size", MIN_FIT_FONT_SIZE) * 0.08)))
-        mid_y = int(round(y + getattr(font, "size", MIN_FIT_FONT_SIZE) * 0.55))
+        middle, line_width = horizontal_rule_metrics(font)
+        mid_y = int(round(y + middle))
         draw.line((int(round(x)), mid_y, int(round(x + suffix_w)), mid_y), fill=fill, width=line_width)
         return
     for ch in text:
@@ -2247,6 +2247,20 @@ def horizontal_rule_width(draw: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFon
     box = font_text_bbox(draw, font, dash_run)
     glyph_w = max(0, int(round(box[2] - box[0] + tracking_for_font(font) * max(0, len(dash_run) - 1))))
     return max(int(round(getattr(font, "size", MIN_FIT_FONT_SIZE) * 0.9)), glyph_w)
+
+
+def horizontal_rule_metrics(font: ImageFont.FreeTypeFont) -> tuple[float, int]:
+    """앞/뒤 dash를 그릴 (줄 위에서 선 가운데까지 px, 선 굵기 px).
+
+    글꼴마다 글자 위 여백이 달라(본고딕·본명조는 크다) 높이는 한글 「가」의 세로 가운데에 맞춘다."""
+    size = getattr(font, "size", MIN_FIT_FONT_SIZE)
+    try:
+        box = font.getbbox("가")
+        middle = (box[1] + box[3]) / 2.0
+        heavy = Path(font.path).stem == "HanGothicCond-Heavy"
+    except Exception:
+        middle, heavy = size * 0.55, False
+    return middle, max(2, int(round(size * (0.13 if heavy else 0.08))))
 
 
 def decorative_line_text_width(
