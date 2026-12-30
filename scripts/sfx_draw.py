@@ -188,7 +188,7 @@ def change_masks(before: np.ndarray, after: np.ndarray, rects: list[list[int]]) 
     for x, y, w, h in rects:
         spot = diff[y:y + h, x:x + w]
         # 글씨 전체가 옅으면 획마다 차이가 들쭉날쭉해 옛 글자 조각이 남는다. 상자를 통째로 가져온다
-        if spot.size and (spot > DIFF_LEVEL).mean() < 0.05 and (spot > FAINT_LEVEL).mean() > 0.1:
+        if spot.size and (spot > DIFF_LEVEL).mean() < 0.05 and (spot > FAINT_LEVEL).mean() > 0.04:
             whole[max(0, y - edge):y + h + edge, max(0, x - edge):x + w + edge] = True
     changed = (whole | (diff > DIFF_LEVEL) | (beside & (diff > WEAK_LEVEL)) | (inside & (diff > FAINT_LEVEL))).astype(np.uint8)
     size = max(3, round(long_side / 60))
