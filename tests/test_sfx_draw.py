@@ -92,3 +92,12 @@ def test_unchanged_pixels_of_an_erased_area_come_from_the_original():
     blend_erased(before, after, [changed], [zone])
     assert after[50, 50, 0] == 110 and after[25, 25, 0] == 90
     assert after[5, 5, 0] == 110
+
+
+def test_faint_lettering_inside_listed_box_is_kept():
+    before = np.full((960, 700, 3), 215, np.uint8)
+    after = before.copy()
+    after[300:340, 200:230] = 240  # 회색 바탕의 흰 글씨
+    after[700:740, 200:230] = 240  # 목록에 없는 옅은 변화
+    mask = change_masks(before, after, [[190, 290, 60, 70]])[0]
+    assert mask[320, 215] == 255 and mask[720, 215] == 0

@@ -30,6 +30,7 @@ load_dotenv(ROOT / ".env")
 
 RATE_WAITS = (0, 30, 45, 60, 60, 90, 90, 120)  # 429는 건너뛰지 않고 기다렸다가 같은 쪽을 다시 보낸다
 DIFF_LEVEL = 40        # 흐린 밝기 차이가 이보다 크면 바뀐 곳으로 본다(0-255)
+FAINT_LEVEL = 14       # 목록의 상자 안에서는 회색 바탕의 흰 글씨처럼 옅은 변화도 살린다
 MIN_AREA_RATIO = 0.0002  # 쪽 넓이 대비 이보다 작은 변화는 버린다
 WEAK_LEVEL, WEAK_AREA_RATIO = 18, 0.00005  # 상자 바로 곁(SLACK_RATIO)에서는 숨소리 같은 작은 글자도 잡도록 기준을 낮춘다
 SLACK_RATIO = 0.03
@@ -177,10 +178,19 @@ def change_masks(before: np.ndarray, after: np.ndarray, rects: list[list[int]]) 
 
     diff = np.abs(soft(before) - soft(after)).max(axis=2)
     beside = np.zeros((height, width), bool)
+    inside = np.zeros((height, width), bool)
+    edge = round(long_side / 200)
     slack = round(long_side * SLACK_RATIO)
     for x, y, w, h in rects:
         beside[max(0, y - slack):y + h + slack, max(0, x - slack):x + w + slack] = True
-    changed = ((diff > DIFF_LEVEL) | (beside & (diff > WEAK_LEVEL))).astype(np.uint8)
+        inside[max(0, y - edge):y + h + edge, max(0, x - edge):x + w + edge] = True
+    whole = np.zeros((height, width), bool)
+    for x, y, w, h in rects:
+        spot = diff[y:y + h, x:x + w]
+        # 글씨 전체가 옅으면 획마다 차이가 들쭉날쭉해 옛 글자 조각이 남는다. 상자를 통째로 가져온다
+        if spot.size and (spot > DIFF_LEVEL).mean() < 0.05 and (spot > FAINT_LEVEL).mean() > 0.1:
+            whole[max(0, y - edge):y + h + edge, max(0, x - edge):x + w + edge] = True
+    changed = (whole | (diff > DIFF_LEVEL) | (beside & (diff > WEAK_LEVEL)) | (inside & (diff > FAINT_LEVEL))).astype(np.uint8)
     size = max(3, round(long_side / 60))
     changed = cv2.morphologyEx(changed, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
     count, labels, stats, _centers = cv2.connectedComponentsWithStats(changed)
