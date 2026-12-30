@@ -297,3 +297,24 @@ def test_source_sizes_are_saved_and_can_be_turned_off(tmp_path, monkeypatch):
     assert apply_sizes(page, 31.0) and page["clusters"][0]["source_size"] == {"px": 62.0, "body_px": 62.0}
     assert not apply_sizes(page, 31.0)
     assert apply_sizes(page, 0) and "source_size" not in page["clusters"][0]
+
+
+def test_auto_size_keeps_the_rows_a_person_typed():
+    import numpy as np
+
+    from pipeline.render_text_overlay import prepare_page_layouts
+
+    image = np.full((1920, 1350, 3), 255, np.uint8)
+    rect = [100, 100, 320, 700]
+
+    def lines(text, **override):
+        cluster = {"matched_cluster": [1], "text_translated": "번역", "location": "bubble", "source_target_px": 30,
+                   "matched_cluster_details": [{"bounding_rect": rect, "lines": [{"bbox": rect}]}]}
+        flood = {1: {"region_id": 1, "anchor_ids": [1], "safe_text_rect": rect, "bubble_rect": rect, "is_valid": True, "region_type_guess": "bubble"}}
+        guidance = {"regions": {"1": {"text_override": text, **override}}}
+        [item] = prepare_page_layouts(image, [cluster], flood_info_by_anchor=flood, overlay_guidance=guidance)
+        return item[4].lines, item[4].font_size
+
+    assert lines("때\n는\n \n왔\n다", force_vertical=True) == (["때", "는", " ", "왔", "다"], 30)
+    assert lines("제\n발\n!\n!", force_vertical=True) == (["제", "발", "!!"], 30)
+    assert lines("이런\n세련된 길에", force_horizontal=True) == (["이런", "세련된 길에"], 30)

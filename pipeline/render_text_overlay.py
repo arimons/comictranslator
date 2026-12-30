@@ -5967,6 +5967,14 @@ def prepare_page_layouts(
                     raw = unified
                 if raw.font_size < unify_px and "safe_text_rect" in bbox_source:
                     raw = grow_into_safe_rect(draw, raw, cluster_font_path, unify_px, bbox) or raw
+            if source_target and has_text_override and explicit_override_lines:
+                # 크기만 자동으로 정하고 사용자가 정한 줄과 세로쓰기 띄어쓰기 칸은 그대로 쓴다.
+                manual_rows = join_vertical_marks(text.splitlines()) if force_vertical else text.splitlines()
+                kept = layout_from_manual_lines_with_font_size(
+                    draw, manual_rows, raw.inner_rect, cluster_font_path, raw.font_size, target_lines=len(explicit_override_lines),
+                )
+                if kept.lines != raw.lines and not (force_vertical and len(explicit_override_lines) == 1):
+                    raw = kept
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size
         else:
