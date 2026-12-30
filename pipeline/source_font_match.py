@@ -21,14 +21,16 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pipeline.font_sets import FONTS_DIR
 
-VERSION = 2  # 2: 글자 크기(glyph_px)도 남긴다
-KINDS = ("gothic", "antique", "mincho", "heavy", "unknown")
+VERSION = 3  # 2: 글자 크기(glyph_px)도 남긴다. 3: 고딕을 가는 것과 중간 굵기로 나눈다
+KINDS = ("gothic", "gothic_medium", "antique", "mincho", "heavy", "unknown")
 SYSTEM_FONT_DIR = Path("/System/Library/Fonts")
 MAX_CHARS = 14  # 한 글에서 비교할 글자 수
 MIN_CHARS = 3  # 고딕·앤틱을 가르는 데 필요한 글자 수. 굵기는 한두 글자로도 잰다
 # 글자 칸 대비 획 두께. 보통 글은 0.09, 굵은 글은 0.145 부근에 모인다. 고딕은 그 사이(0.115)에 "조금 굵은" 대사가 있어 기준을 낮춘다.
 HEAVY_STROKE = 0.123
 HEAVY_STROKE_GOTHIC = 0.113
+# 네모칸 독백에 쓰는 중간 굵기 고딕은 0.095-0.10, 메신저 글 같은 가는 고딕은 0.085 아래에 모인다.
+MEDIUM_STROKE_GOTHIC = 0.088
 MIN_SCORE = 0.78
 MIN_MARGIN = 0.03
 _COMPARABLE = re.compile("[ぁ-んァ-ヶ一-龠]")
@@ -226,12 +228,15 @@ def classify(measured: dict[str, Any] | None) -> dict[str, Any]:
     ranked = sorted(families.items(), key=lambda item: -item[1])
     margin = ranked[0][1] - ranked[1][1]
     sure = measured["chars"] >= MIN_CHARS and ranked[0][1] >= MIN_SCORE and margin >= MIN_MARGIN
-    return {**result, "kind": ranked[0][0] if sure else "unknown", "score": round(ranked[0][1], 3), "margin": round(margin, 3)}
+    kind = ranked[0][0] if sure else "unknown"
+    if kind == "gothic" and measured["stroke"] >= MEDIUM_STROKE_GOTHIC:
+        kind = "gothic_medium"
+    return {**result, "kind": kind, "score": round(ranked[0][1], 3), "margin": round(margin, 3)}
 
 
 # 종류 → 글자 스타일. "auto"는 기존 자동 판정을 따른다. Round는 자동 스타일에서 Serif로 바뀌므로 고를 수 없다.
-STYLE_CHOICES = ("normal", "bold", "impact", "serif_bold", "gungseo", "handwritten")
-DEFAULT_STYLES = {"gothic": "normal", "antique": "normal", "mincho": "serif_bold", "heavy": "bold", "unknown": "auto"}
+STYLE_CHOICES = ("normal", "medium", "bold", "impact", "serif_bold", "gungseo", "handwritten")
+DEFAULT_STYLES = {"gothic": "normal", "gothic_medium": "medium", "antique": "normal", "mincho": "serif_bold", "heavy": "bold", "unknown": "auto"}
 
 
 def styles_for(saved: Any) -> dict[str, str]:

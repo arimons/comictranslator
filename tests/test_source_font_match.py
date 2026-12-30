@@ -40,7 +40,7 @@ class SourceFontMatchTest(unittest.TestCase):
         return matcher.classify(matcher.measure_cluster(gray, cluster, groups))["kind"]
 
     def test_tells_families_and_weight_apart(self) -> None:
-        for name, kind in (("gothic5", "gothic"), ("antique", "antique"), ("mincho3", "mincho"), ("gothic8", "heavy")):
+        for name, kind in (("gothic5", "gothic_medium"), ("gothic3", "gothic"), ("antique", "antique"), ("mincho3", "mincho"), ("gothic8", "heavy")):
             self.assertEqual(self.kind(name), kind, name)
 
     def test_finds_lines_when_boxes_are_out_of_order_or_extra(self) -> None:

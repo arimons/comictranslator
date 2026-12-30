@@ -3,14 +3,15 @@ import useDialogFocus from "./hooks/useDialogFocus.js";
 import { apiStream, FONT_SCALE_PRESETS, FONT_STYLES } from "./lib.js";
 
 const KIND_TEXT = {
-  gothic: ["고딕", "획 굵기가 고른 글씨입니다. 독백이나 설명에 많습니다."],
+  gothic: ["가는 고딕", "획이 가는 고딕입니다. 메신저나 화면 속 글에 많습니다."],
+  gothic_medium: ["중간 굵기 고딕", "대사보다 조금 굵어 보이는 고딕입니다. 네모칸 독백이나 설명에 많습니다."],
   antique: ["대사체(앤틱)", "일본 만화의 말풍선 대사에 흔히 쓰는 글씨입니다."],
   mincho: ["명조", "가로획이 가는 글씨입니다. 말풍선 안의 속마음이나 회상, 인용에 많습니다."],
   heavy: ["굵은 글씨", "강조하거나 외치는 글입니다."],
   unknown: ["판정 못 함", "너무 짧거나 손글씨·장식 글씨라 확실하지 않은 글입니다."],
 };
 // 서버 source_font_match.py의 STYLE_CHOICES와 같다.
-const STYLE_CHOICES = ["normal", "bold", "impact", "serif_bold", "gungseo", "handwritten"];
+const STYLE_CHOICES = ["normal", "medium", "bold", "impact", "serif_bold", "gungseo", "handwritten"];
 
 // 원본 서체를 종류별로 묶어 보여 주고, 묶음마다 한글 글꼴을 정하고, 원본 크기에 곱할 배율을 골라 프로젝트 전체에 적용한다.
 export default function SourceFontDialog({ sessionId, projectPt, preset, onApply, onClose }) {
@@ -78,7 +79,7 @@ export default function SourceFontDialog({ sessionId, projectPt, preset, onApply
               <p>{KIND_TEXT[kind][1]}</p>
               <select aria-label={`${KIND_TEXT[kind][0]}에 쓸 글꼴`} value={styles[kind]} onChange={(event) => setStyles({ ...styles, [kind]: event.target.value })}>
                 {kind === "unknown" ? <option value="auto">기존 자동 판정</option> : null}
-                {STYLE_CHOICES.map((id) => <option key={id} value={id}>{FONT_STYLES.find((item) => item[0] === id)[2]}</option>)}
+                {STYLE_CHOICES.map((id) => <option key={id} value={id}>{id === "medium" ? "Medium (Normal에 B)" : FONT_STYLES.find((item) => item[0] === id)[2]}</option>)}
               </select>
             </div>
             <div className="source-font-samples">

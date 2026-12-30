@@ -987,6 +987,10 @@ def font_path_for_cluster(cluster: dict, default_font_path: Path, font_set: str 
     if should_force_serif_for_large_title_style(cluster):
         render_hint = "serif_emphasis"
 
+    if render_hint == "medium":  # Normal보다 한 단계 굵게. Normal에 B를 켠 것과 같은 글꼴이다
+        normal_path = _resolve_normal_font_path(default_font_path, font_set=font_set)
+        return true_bold_variant_for_path(normal_path) or normal_path
+
     if render_hint in {"impact", "memory_serif", "serif_bold", "semibold", "bold", "serif_emphasis", "light", "gungseo", "handwritten"}:
         render_hint = auto_style_for_set(font_set if font_set is not None else _ACTIVE_FONT_SET, render_hint)
         return font_path_for_style(render_hint, default_font_path, font_set=font_set)

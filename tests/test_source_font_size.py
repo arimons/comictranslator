@@ -319,3 +319,16 @@ def test_auto_size_keeps_the_rows_a_person_typed():
     assert lines("제\n발\n!\n!", force_vertical=True) == (["제", "발", "!!"], 30)
     assert lines("대답해!!", force_vertical=True) == (["대", "답", "해", "!!"], 30)
     assert lines("이런\n세련된 길에", force_horizontal=True) == (["이런", "세련된 길에"], 30)
+
+
+def test_medium_style_is_one_step_above_normal():
+    from pipeline import render_text_overlay as rto
+
+    rto.set_active_font_set("editorial_kopub")
+    try:
+        path = rto.font_path_for_cluster({"render_hint_final": "medium"}, rto.FONT_PATH)
+        bold_normal, _ = rto.resolve_overlay_font({"font_bold": True}, rto.FONT_PATH, {"render_hint_final": "normal"})
+        explicit_normal, _ = rto.resolve_overlay_font({"font_style": "normal"}, rto.FONT_PATH, {"render_hint_final": "medium"})
+    finally:
+        rto.set_active_font_set(None)
+    assert path == bold_normal != explicit_normal
