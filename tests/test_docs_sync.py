@@ -311,3 +311,45 @@ def test_keymap_entries_documented_in_manual() -> None:
     if stale:
         problems.append(f"keymap.js에 없는 매뉴얼 행: {stale}")
     assert not problems, "단축키 표가 keymap.js와 다릅니다:\n" + "\n".join(problems)
+
+
+# 매뉴얼의 화면 이름: <strong data-ui>이름</strong>은 화면에 보이는 버튼·메뉴 이름을 뜻한다.
+UI_SOURCE_DIR = ROOT / "frontend" / "src"
+UI_NAME_PATTERN = re.compile(r"<strong data-ui>(.*?)</strong>", flags=re.S)
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _strip_code_comments(text: str) -> str:
+    """주석에만 남은 옛 이름이 검사를 통과시키지 않게 주석을 뺀다. 주소의 `://`는 건드리지 않는다."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"(?m)(^|\s)//.*$", " ", text)
+
+
+def _missing_ui_names(names: list[str], source: str) -> list[str]:
+    return sorted({name for name in names if name not in source})
+
+
+def _ui_source_text() -> str:
+    files = [path for path in sorted(UI_SOURCE_DIR.rglob("*")) if path.suffix in {".js", ".jsx"}]
+    return _squash(" ".join(_strip_code_comments(path.read_text(encoding="utf-8")) for path in files))
+
+
+def test_manual_ui_names_exist_in_screen_code() -> None:
+    """매뉴얼에 화면 이름으로 적은 글자가 편집기 화면 코드에 그대로 있어야 한다."""
+    manual = EDITOR_MANUAL_PATH.read_text(encoding="utf-8")
+    names = [_squash(html_module.unescape(re.sub(r"<[^>]+>", "", raw))) for raw in UI_NAME_PATTERN.findall(manual)]
+    assert len(names) >= 60, f"매뉴얼에서 화면 이름을 {len(names)}개만 읽었습니다. <strong data-ui> 표시를 확인하세요."
+    missing = _missing_ui_names(names, _ui_source_text())
+    assert not missing, (
+        f"매뉴얼에 적힌 이름이 화면 코드에 없습니다: {missing}\n"
+        "버튼 이름을 바꿨다면 docs/editor_manual.html의 이름과 설명도 함께 고치세요."
+    )
+
+
+def test_missing_ui_names_detects_renamed_and_commented_labels() -> None:
+    """이름이 바뀌었거나 주석에만 남은 경우를 실제로 잡아내는지 확인한다."""
+    source = _squash(_strip_code_comments('<button>새 이름</button> // 옛 이름\n{/* 지운 이름 */}'))
+    assert _missing_ui_names(["새 이름", "옛 이름", "지운 이름"], source) == ["옛 이름", "지운 이름"]
