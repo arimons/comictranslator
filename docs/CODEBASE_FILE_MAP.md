@@ -38,6 +38,7 @@ NEW_COMIC_TRANSLATOR/
 │   ├── series_spend.py         # 프로젝트 누적 지출 추정·예산 한도 점검
 │   ├── series_translate.py     # 권 단위 LLM 스크리닝 및 선별 페이지 이미지 통번역
 │   ├── sfx_draw.py             # 확인한 목록대로 효과음만 다시 그려 대사 아래층에 얹기(유료)
+│   ├── running_title.py        # 쪽마다 되풀이되는 작품 제목을 찾아 한글 그림 하나로 통일
 │   ├── sfx_screen.py           # 그리기 전 효과음 스크리닝 목록(이미지 생성 없음)
 │   ├── series_triage.py        # 썸네일 시트 기반 특별 페이지(표지·컬러 등) 저비용 선별
 │   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기
@@ -377,6 +378,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/series_batch.py` | 권 단위 일괄 처리: 프로젝트 생성 → 스크리닝 → 대상 페이지를 편집기 흐름으로 처리 |
 | `scripts/series_translate.py` | 권 단위 LLM 스크리닝 및 선별 페이지 이미지 모델 통번역 |
 | `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고(속 빈 글자·외곽선 같은 글자 외형은 원본에서 읽어 지시문에 적음), 같은 요청으로 그림 위의 글(텍스트 기반)도 지워 배경을 잇는다. 한글 대사는 앱이 얹는다. 바뀐 곳만 효과음별 배경 복원 패치로 남긴다. 대사가 없는 쪽도 패치가 있으면 완성본을 만든다(`app.py`의 `wordless_page_has_output`) |
+| `scripts/running_title.py` | 쪽 위아래 가장자리에서 같은 자리에 되풀이되는 작품 제목을 찾는다(`find`: 찾기·판정·견본, `sample`: `title.json`을 고친 뒤 견본만 다시, `apply`: 모든 쪽에 붙이고 앱 글자는 숨김). 대사를 넣은 뒤, 효과음 스크리닝 전에 실행한다. 이미지 생성 없음 |
 | `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
 | `pipeline/background_restore.py`의 `lettering_over_bubbles` | 다시 그린 효과음은 말풍선 아래층에 놓이지만, 경계선 위에 걸친 글씨의 획(패치의 `ink_png`, `scripts/sfx_draw.py`의 `attach_ink`가 저장)은 말풍선 위에 올린다. PSD 내보내기도 같은 함수를 쓴다 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
