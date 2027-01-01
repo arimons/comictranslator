@@ -1,0 +1,52 @@
+import cv2
+import numpy as np
+
+from scripts import site_watermark as sw
+
+COLOR = np.array([133, 131, 246], np.float32)
+PLACE = (560, 740, 200, 40)  # x, y, w, h
+
+
+def backdrop(number: int) -> np.ndarray:
+    """쪽마다 밝기가 다른 바탕과 선. 글자 자리에도 선이 지나간다."""
+    rng = np.random.default_rng(number)
+    page = np.full((800, 800, 3), [255, 255, 200, 120, 40, 0][number % 6], np.uint8)
+    line = 0 if number % 6 < 3 else 255
+    if number % 6:
+        x = int(rng.integers(600, 720))
+        cv2.line(page, (x, 700), (x, 799), (line,) * 3, 2)
+    return page
+
+
+def stamp(page: np.ndarray, opacity: float = 0.35) -> np.ndarray:
+    ink = np.zeros(page.shape[:2], np.uint8)
+    cv2.putText(ink, "D L R A W", (PLACE[0], PLACE[1] + 30), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 6, cv2.LINE_AA)
+    alpha = ink[..., None] / 255 * opacity
+    return np.clip(page * (1 - alpha) + COLOR * alpha + 0.5, 0, 255).astype(np.uint8)
+
+
+def test_recovers_artwork_under_translucent_letters():
+    plain = [backdrop(n) for n in range(24)]
+    pages = [stamp(page) for page in plain]
+    marks = sw.find_marks(pages)
+    assert len(marks) == 1
+    mark = marks[0]
+    assert abs(float(mark["alpha"].max()) - 0.35) < 0.04
+    assert np.abs(mark["color"] - COLOR).max() < 15
+    x, y, w, h = mark["rect"]
+    for before, page in zip(plain, pages):
+        assert sw.has_mark(page, mark) and not sw.has_mark(before, mark)
+        error = np.abs(sw.restore(page[y:y + h, x:x + w], mark).astype(int) - before[y:y + h, x:x + w])
+        assert error.mean() < 3
+
+
+def test_nothing_to_find_without_repeated_colored_letters():
+    assert sw.find_marks([backdrop(n) for n in range(24)]) == []
+
+
+def test_marks_survive_saving(tmp_path):
+    marks = sw.find_marks([stamp(backdrop(n)) for n in range(24)])
+    sw.save_marks(tmp_path / "marks.npz", (800, 800), marks)
+    size, loaded = sw.load_marks(tmp_path / "marks.npz")
+    assert size == (800, 800) and loaded[0]["rect"] == marks[0]["rect"]
+    assert np.array_equal(loaded[0]["alpha"], marks[0]["alpha"])
