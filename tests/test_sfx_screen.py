@@ -112,3 +112,15 @@ def test_typed_texts_keep_auto_split_pieces(tmp_path):
     (folder / "p_regions.json").write_text(json.dumps({"regions": [{"region_ref": "tg:3/s0", "type": "bubble", "anchor_ids": []}]}), encoding="utf-8")
     (folder / "p_integrated.json").write_text(json.dumps({"clusters": [{"source_region_ref": "tg:3/s0", "text": "ふ……", "text_translated": "후……", "union_bbox": [9, 8, 7, 6]}]}), encoding="utf-8")
     assert [(t["reading"], t["rect"]) for t in typed_texts(tmp_path, "p")] == [("ふ……", [9, 8, 7, 6])]
+
+
+def test_typed_texts_cover_strokes_missing_from_lines(tmp_path):
+    """글자 줄이 일부 획만 잡혀도 묶음 전체를 글씨 자리로 쓴다(2권 31쪽 `ブーーッ`에서 `ッ`만 잡혀 `부우웅`이 잘림)."""
+    from scripts.sfx_screen import typed_texts
+
+    folder = tmp_path / "work/json"
+    folder.mkdir(parents=True)
+    (folder / "p_regions.json").write_text(json.dumps({"regions": [{"region_ref": "tg:3", "type": "bubble", "anchor_ids": [3]}]}), encoding="utf-8")
+    (folder / "p_text_groups.json").write_text(json.dumps([{"cluster_id": 3, "lines": [{"bbox": [1129, 1964, 33, 59]}], "tight_rect": [1110, 1677, 135, 354]}]), encoding="utf-8")
+    (folder / "p_integrated.json").write_text(json.dumps({"clusters": [{"source_region_ref": "tg:3", "text": "ブーーッ", "text_translated": "뿌ーー"}]}), encoding="utf-8")
+    assert typed_texts(tmp_path, "p")[0]["rect"] == [1110, 1677, 135, 354]

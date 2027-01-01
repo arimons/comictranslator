@@ -119,7 +119,10 @@ def typed_texts(project: Path, image_id: str) -> list[dict]:
             continue
         rect = region.get("unboxed_rect") if region.get("type") == "unboxed" else None
         if not rect:
-            boxes = [line["bbox"][:4] for anchor in region.get("anchor_ids", []) for line in groups.get(int(anchor), {}).get("lines") or []]
+            own = [groups.get(int(anchor), {}) for anchor in region.get("anchor_ids", [])]
+            # 큰 손글씨는 글자 줄이 일부 획(`ブーーッ`의 `ッ`)만 잡히기도 한다. 묶음 상자까지 합쳐야 다시 그린 글씨가 잘리지 않는다
+            boxes = [line["bbox"][:4] for group in own for line in group.get("lines") or []]
+            boxes += [group["tight_rect"][:4] for group in own if boxes and group.get("tight_rect")]
             if not boxes and cluster.get("union_bbox"):  # 자동으로 나뉜 조각(`…/s0`)에는 글자 줄이 따로 없다
                 boxes = [cluster["union_bbox"]]
             if not boxes:
