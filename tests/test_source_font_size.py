@@ -328,6 +328,11 @@ def test_medium_style_is_one_step_above_normal():
     try:
         path = rto.font_path_for_cluster({"render_hint_final": "medium"}, rto.FONT_PATH)
         bold_normal, _ = rto.resolve_overlay_font({"font_bold": True}, rto.FONT_PATH, {"render_hint_final": "normal"})
+        # 자동 Medium은 Normal에 B가 켜진 것이다: B를 다시 켜도 그대로고, 끄면 Normal로 돌아간다
+        medium = {"render_hint_final": "medium"}
+        assert rto.resolve_overlay_font({"font_bold": True}, rto.FONT_PATH, medium)[0] == path
+        assert rto.resolve_overlay_font({}, rto.FONT_PATH, medium)[0] == path
+        assert rto.resolve_overlay_font({"font_bold": False}, rto.FONT_PATH, medium) == rto.resolve_overlay_font({"font_style": "normal"}, rto.FONT_PATH, medium)
         explicit_normal, _ = rto.resolve_overlay_font({"font_style": "normal"}, rto.FONT_PATH, {"render_hint_final": "medium"})
     finally:
         rto.set_active_font_set(None)

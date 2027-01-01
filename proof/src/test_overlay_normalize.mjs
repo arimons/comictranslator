@@ -89,7 +89,10 @@ console.log("글자 입히기 수동값 정리: 범위 자르기·잘못된 값 
     { font_bold: true, font_italic: true },
   );
   assert.deepEqual(
-    normalizeOverlayRegionOverride({ font_bold: false, font_italic: 0 }),
+    normalizeOverlayRegionOverride({ font_bold: null, font_italic: 0 }),
     {},
   );
+  // B를 끈 값은 자동으로 켜진 B를 끄는 데 쓰므로 남기고, 글꼴을 직접 골랐으면 필요 없어 지운다
+  assert.deepEqual(normalizeOverlayRegionOverride({ font_bold: false }), { font_bold: false });
+  assert.deepEqual(normalizeOverlayRegionOverride({ font_style: "bold", font_bold: false }), { font_style: "bold" });
 }

@@ -65,6 +65,9 @@ import {
   baseRegionText,
   regionCluster,
   inferredRegionFontStyle,
+  inferredRegionBold,
+  regionBoldOn,
+  boldPatch,
   overlayWritingModeChoice,
   overlayLayoutEntry,
   overlayItemFontSize,
@@ -1613,6 +1616,18 @@ export default function App() {
     else if (selectedRegionRefValue()) updateOverlayRegion(selectedRegionRefValue(), patch, historyKey && `${historyKey}:${selectedRegionRefValue()}`);
   }
 
+  function overlayKeyAutoBold(key) {
+    return inferredRegionBold(selected, overlayRegions.find((item) => overlayItemKey(item) === String(key)));
+  }
+
+  function overlayKeyBold(key) {
+    return regionBoldOn(overlayRegionValue(overlayGuidance, key), overlayKeyAutoBold(key));
+  }
+
+  function setOverlayBold(keys, next) {
+    updateOverlayRegions(keys, (current, key) => boldPatch(current, overlayKeyAutoBold(key), next), `bold:${keys.length > 1 ? "group" : keys[0]}`);
+  }
+
   function adjustOverlayStyleFontSize(delta) {
     if (!isGroupSelection) {
       adjustOverlayFontSize(selectedRegionRefValue(), delta);
@@ -2328,9 +2343,8 @@ export default function App() {
     "overlay.boldToggle": () => {
       const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
       if (!keys.length) return;
-      const allBold = keys.every((k) => overlayRegionValue(overlayGuidance, k).font_bold === true);
-      const next = !allBold;
-      updateOverlayStyle({ font_bold: next }, "bold");
+      const next = !keys.every(overlayKeyBold);
+      setOverlayBold(keys, next);
       const label = isGroupSelection ? `${groupKeys.length}개 박스` : overlayKeyLabel(selectedRegionRefValue());
       showShortcutToast(`${label} 굵게 ${next ? "켬" : "끔"}`);
     },
@@ -3935,14 +3949,14 @@ export default function App() {
   // 굵게(B)·기울임(I) 토글. 여러 박스를 골랐으면 모두에 적용된다.
   function renderEmphasisButtons() {
     const keys = isGroupSelection ? groupKeys : (selectedRegionRefValue() ? [String(selectedRegionRefValue())] : []);
-    const allBold = keys.length > 0 && keys.every((k) => overlayRegionValue(overlayGuidance, k).font_bold === true);
+    const allBold = keys.length > 0 && keys.every(overlayKeyBold);
     const allItalic = keys.length > 0 && keys.every((k) => overlayRegionValue(overlayGuidance, k).font_italic === true);
     return (
       <span className="overlay-align-buttons overlay-emphasis-buttons" role="group" aria-label="굵게·기울임">
         <button
           type="button"
           className={allBold ? "active" : ""}
-          onClick={() => updateOverlayStyle({ font_bold: !allBold }, "bold")}
+          onClick={() => setOverlayBold(keys, !allBold)}
           disabled={!keys.length}
           title={isGroupSelection ? `선택한 ${groupKeys.length}개 박스 굵게 (B)` : "굵게 (B) — Bold 폰트 자동 교체 또는 보정"}
           aria-label="굵게 (B)"

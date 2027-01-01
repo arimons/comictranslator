@@ -724,6 +724,22 @@ export function inferredRegionFontStyle(image, region, fontSet = "") {
   return FONT_STYLE_IDS.includes(hint) ? hint : "normal";
 }
 
+// 원본이 중간 굵기 고딕이면 자동 글꼴이 "Normal에 B를 켠 것"이다(서버 resolve_overlay_font와 같은 기준).
+export function inferredRegionBold(image, region) {
+  const cluster = regionCluster(image, region);
+  return (cluster?.render_hint_final || cluster?.render_hint || "") === "medium";
+}
+
+// 박스의 B가 켜져 있는지. 글꼴을 직접 고르지 않았고 B도 만지지 않았으면 자동값을 따른다.
+export function regionBoldOn(override, autoBold) {
+  return override?.font_bold ?? Boolean(autoBold && !override?.font_style);
+}
+
+// B를 next로 바꿀 때 저장할 값. 자동값과 같으면 비운다.
+export function boldPatch(override, autoBold, next) {
+  return { font_bold: next === Boolean(autoBold && !override?.font_style) ? null : next };
+}
+
 export function inferredRegionWritingMode(image, region) {
   const cluster = regionCluster(image, region);
   const orientation = String(cluster?.orientation || region?.orientation || "").toLowerCase();

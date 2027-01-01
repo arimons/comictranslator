@@ -979,13 +979,17 @@ def _resolve_normal_font_path(default_font_path: Path | None, font_set: str | No
     return default_font_path or FONT_PATH
 
 
+def _cluster_font_hint(cluster: dict) -> str:
+    """자동 글꼴을 정하는 render_hint. 효과음과 큰 제목은 serif_emphasis로 본다."""
+    render_hint = cluster.get("render_hint_final") or cluster.get("render_hint", "")
+    if render_hint in {"sfx", "efx"} or should_force_serif_for_large_title_style(cluster):
+        return "serif_emphasis"
+    return render_hint
+
+
 def font_path_for_cluster(cluster: dict, default_font_path: Path, font_set: str | None = None) -> Path:
     """render_hint 단일 필드로 폰트를 결정한다."""
-    render_hint = cluster.get("render_hint_final") or cluster.get("render_hint", "")
-    if render_hint in {"sfx", "efx"}:
-        render_hint = "serif_emphasis"
-    if should_force_serif_for_large_title_style(cluster):
-        render_hint = "serif_emphasis"
+    render_hint = _cluster_font_hint(cluster)
 
     if render_hint == "medium":  # Normal보다 한 단계 굵게. Normal에 B를 켠 것과 같은 글꼴이다
         normal_path = _resolve_normal_font_path(default_font_path, font_set=font_set)
@@ -1036,7 +1040,11 @@ def resolve_overlay_font(override: dict | None, default_font_path: Path, cluster
     if isinstance(override, dict):
         font_style = override.get("font_style")
         if not font_style:
-            base_path = font_path_for_cluster(cluster, default_font_path)
+            if isinstance(override.get("font_bold"), bool) and _cluster_font_hint(cluster) == "medium":
+                # 자동 Medium은 "Normal에 B가 켜진 상태"다. B 값이 있으면 Normal에서 시작해야 두 단계 굵어지지 않는다.
+                base_path = _resolve_normal_font_path(default_font_path)
+            else:
+                base_path = font_path_for_cluster(cluster, default_font_path)
         elif font_style == "etc":
             raw_path = override.get("font_path") or override.get("custom_font_path")
             base_path = default_font_path

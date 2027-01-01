@@ -88,7 +88,8 @@ export function normalizeOverlayRegionOverride(value) {
       delete next.char_size_jitter;
     }
   }
-  if ("font_bold" in next && next.font_bold !== true) {
+  // false는 "자동으로 켜진 B를 껐다"는 뜻이라 남긴다. 글꼴을 직접 골랐으면 자동 B가 없으므로 지운다.
+  if ("font_bold" in next && (typeof next.font_bold !== "boolean" || (!next.font_bold && next.font_style))) {
     delete next.font_bold;
   }
   if ("font_italic" in next && next.font_italic !== true) {

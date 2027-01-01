@@ -32,6 +32,9 @@ import {
   overlayGuidancePayload,
   pinAutoLayoutOnFirstEdit,
   inferredRegionFontStyle,
+  inferredRegionBold,
+  regionBoldOn,
+  boldPatch,
   overlayLayoutEntry,
   defaultOverlayGuidance,
   FONT_STYLES,
@@ -1035,7 +1038,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     Object.keys(override || {}).sort().forEach((key) => {
       if (key.startsWith("_") || key === "text_override" || key === "text_spans" || key === "font_size") return;
       const value = override[key];
-      if (value === undefined || value === null || value === "" || value === false) return;
+      if (value === undefined || value === null || value === "" || (value === false && key !== "font_bold")) return;
       rest[key] = value;
     });
     // 구간 위치는 글을 칠 때마다 바뀌므로 부분 스타일이 있는지만 본다.
@@ -1050,13 +1053,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   }
 
   // 편집 글자를 렌더가 그린 자리·글꼴·크기·외곽선 그대로 DOM으로 그린다(편집 중 그 영역은 항상 마스크 위의 이 글자).
-  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg, vertical = false, spans = [], baseStyle = "" }) {
+  function editorTextGeometry({ snapshot, override, draft, box, innerFallback, fallbackFontImg, vertical = false, spans = [], baseStyle = "", autoBold = false }) {
     const t = transformRef.current;
     const s = t.scale || 1;
     const draw = snapshot?.draw || null;
     const rendered = snapshot?.renderedOverride || {};
     const styleFonts = editorStyleFontsForSet(fontSet);
-    const isBold = override.font_bold === true;
+    const isBold = regionBoldOn(override, autoBold);
+    const renderedBold = regionBoldOn(rendered, autoBold);
     const isItalic = override.font_italic === true;
     let fontPath = snapshot?.fontPath;
     const customFont = override.custom_font_path || override.font_path;
@@ -1064,13 +1068,13 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     const customChanged = Boolean(customFont && customFont !== (rendered.custom_font_path || rendered.font_path));
     if (customChanged) fontPath = customFont;
     else if (styleChanged) fontPath = styleFonts[override.font_style];
-    else if (!isBold && rendered.font_bold === true) {
+    else if (!isBold && renderedBold) {
       if (customFont) fontPath = customFont;
-      else if (override.font_style && styleFonts[override.font_style]) fontPath = styleFonts[override.font_style];
+      else if (styleFonts[override.font_style || baseStyle]) fontPath = styleFonts[override.font_style || baseStyle];
     }
     let fauxCssBold = false;
     if (isBold) {
-      const needsResolveBold = customChanged || styleChanged || rendered.font_bold !== true;
+      const needsResolveBold = customChanged || styleChanged || !renderedBold;
       const boldTarget = editorBoldNext?.[editorFontFilename(fontPath)];
       if (needsResolveBold && boldTarget) fontPath = boldTarget;
       else if (!boldTarget) fauxCssBold = true;
@@ -1191,7 +1195,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           path = style.font_style ? styleFonts[style.font_style] || fontPath : customFont || styleFonts[baseStyle] || fontPath;
           if (style.font_style) runWeight = null;
           faux = false;
-          if (style.font_bold ?? isBold) {
+          if (style.font_bold ?? (style.font_style ? override.font_bold === true : isBold)) {
             const boldTarget = editorBoldNext?.[editorFontFilename(path)];
             if (boldTarget) path = boldTarget;
             else faux = true;
@@ -2849,7 +2853,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           const storedSpans = normalizeSpans(override.text_spans, (storedDraft ?? "").length);
           if (storedDraft != null && (storedDraft !== floatingDraft || JSON.stringify(storedSpans) !== JSON.stringify(floatingSpans))) setEditorDraft(storedDraft, storedSpans);
         }
-        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical", spans: floatingSpans, baseStyle: style });
+        const geo = editorTextGeometry({ snapshot: editorSnapshotRef.current, override, draft: floatingDraft, box, innerFallback: liveRect, fallbackFontImg: floatingEditor.fontImg, vertical: choice === "vertical", spans: floatingSpans, baseStyle: style, autoBold: inferredRegionBold(image, editorRegion) });
         // 글자는 렌더러가 그린 그림이 보여 주고, 입력창은 투명하게 두어 입력·한글 조합·선택만 맡는다.
         const live = floatingEditor.editing && liveReady ? liveText : null;
         const waiting = floatingEditor.editing && !live && !liveShown;
@@ -2875,7 +2879,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const selectedStyle = selected ? stylesFromSpans(floatingSpans, floatingDraft.length)[selected.start] : {};
         const boxFontImg = geo.fontImg;
         const fontImg = Math.round(boxFontImg * (selectedStyle.font_scale || 1));
-        const boldNow = selectedStyle.font_bold ?? (override.font_bold === true);
+        const autoBold = inferredRegionBold(image, editorRegion);
+        const boxBold = regionBoldOn(override, autoBold);
+        const spanBold = selectedStyle.font_style ? override.font_bold === true : boxBold; // 고른 글자에 B를 따로 주지 않았을 때의 굵기
+        const boldNow = selectedStyle.font_bold ?? spanBold;
         const styleNow = selectedStyle.font_style || style;
         const patch = (value, key) => {
           commitEditorText();
@@ -3013,7 +3020,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 </span>
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="굵게·기울임">
-                  <button type="button" className={`icon ${boldNow ? "active" : ""}`} title="굵게 (B)" aria-label="굵게 (B)" aria-pressed={boldNow} onClick={() => patchText({ font_bold: !boldNow }, { font_bold: boldNow === (override.font_bold === true) ? !boldNow : null })}><strong style={{ fontWeight: 800 }}>B</strong></button>
+                  <button type="button" className={`icon ${boldNow ? "active" : ""}`} title="굵게 (B)" aria-label="굵게 (B)" aria-pressed={boldNow} onClick={() => patchText(boldPatch(override, autoBold, !boldNow), { font_bold: boldNow === spanBold ? !boldNow : null })}><strong style={{ fontWeight: 800 }}>B</strong></button>
                   <button type="button" className={`icon ${override.font_italic === true ? "active" : ""}`} title="기울임 (I)" aria-label="기울임 (I)" aria-pressed={override.font_italic === true} onClick={() => patch({ font_italic: override.font_italic !== true })}><em style={{ fontStyle: "italic", fontFamily: "Georgia, serif" }}>I</em></button>
                 </span>
                 <span className="inplace-sep" />
