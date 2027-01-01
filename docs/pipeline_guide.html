@@ -825,7 +825,7 @@ python3 run_pipeline.py \
     <div class="indent">
       <div class="module-box">
         <div class="mod-name">bubble_detector.py · build_ocr_region_sheet()</div>
-        <div class="mod-desc">FloodFill 4단계(Probe→Validation→Rescue→Finalize)로 말풍선 영역 검출. <code>flood_split.py</code>를 호출해 겹친 말풍선을 분리합니다.</div>
+        <div class="mod-desc">FloodFill 4단계(Probe→Validation→Rescue→Finalize)로 말풍선 영역 검출. <code>flood_split.py</code>를 호출해 겹친 말풍선을 분리합니다. 쪽 맨 아래의 가로로 긴 글은 각주로 보고 빼지만, 세로줄이 여러 개면 나란히 붙은 말풍선의 대사이므로 남깁니다.</div>
         <div class="mod-calls">
           <span>내부 호출:</span> <code>flood_split.split_mask_by_inflection_line()</code>, <code>split_mask_by_erosion_components()</code><br>
           <span>내부 호출:</span> <code>edge_barrier_flood_rescue.py</code> (구멍 난 말풍선 구제)
