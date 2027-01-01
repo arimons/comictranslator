@@ -7,7 +7,7 @@
           마지막으로 쪽을 겹치는 6조각으로 확대하고 대비를 올려, 옅은 글·칠판 글씨·구석의 작은 글을 한 번 더 찾는다.
   left    지금 완성본에 남은 일본어만 6조각으로 다시 찾아 work/json/<id>_sfx_left.json에 따로 저장한다(그린 뒤 점검용).
           확인을 마친 _sfx.json은 바꾸지 않는다. 직접 실행할 때만 돈다.
-  typed   앱이 대사로 잡아 앱 글꼴로 넣은 글 가운데 그림의 일부인 글씨(칠판·간판·옷·손그림 효과음)를 골라
+  typed   앱이 대사로 잡아 앱 글꼴로 넣은 글 가운데 인쇄체가 아닌 글씨(손글씨 대사·숨소리·효과음, 화 제목, 칠판·간판·옷)를 골라
           work/json/<id>_sfx_typed.json에 저장한다. screen에서는 _sfx.json의 from_dialogue에 함께 들어간다.
   sheet   work/sfx_screen/index.html에 쪽 그림과 목록을 모은다(모델 호출 없음).
   learn   확인을 마친 목록(json의 reviewed_by가 채워진 쪽)의 효과음을 작품 공통 어휘집 pipeline/sfx_lexicon.json에 더한다.
@@ -88,16 +88,15 @@ box_2d is normalized to 0-1000 on the image named in "image"."""
 
 TYPED = """Image 1 is an untouched Japanese manga page. Image 2 is the same page with numbered boxes around texts that were typeset as dialogue in a plain font.
 The texts: {texts}
-Pick the numbers whose Japanese lettering is part of the ARTWORK, so a plain font looks wrong and an artist should redraw it in Korean:
+Pick EVERY number whose Japanese lettering in image 1 is hand-lettered or drawn, so an artist should redraw it in Korean:
 - hand-drawn sound effects and mimetic words (also small ones, also inside a balloon-like shape)
-- writing on things in the scene: blackboard, sign, poster, clothes, book, screen, package
+- handwritten speech, mumbled asides, thoughts, sighs and breaths, long or short, wherever they are
+- writing on things in the scene, handwritten or printed: blackboard, sign, poster, clothes, book, screen, package
 - handwritten labels, arrows with notes and captions drawn onto the picture
-- one or two handwritten words sitting ON a balloon outline
 - a chapter number and chapter title laid over the picture on a chapter's opening page (one item; keep the whole title, natural Korean)
-- a short handwritten sigh, breath, laugh or gasp outside any balloon, with no other words in it (ふぅ…, はぁ, フフ, うっ…)
-Do NOT pick speech, thoughts or narration, whether set in type or handwritten, whether in a balloon, in a box or directly on the picture: mumbled
-asides and handwritten lines stay editable text. Do not pick the small running title printed at the
-page edge on many pages.
+Do NOT pick text set in a regular printed typeface (even-width mincho or gothic type, neatly aligned columns): dialogue in balloons, narration in
+boxes and printed narration directly on the picture stay editable text, also when the type is bold or large. Judge by the letter shapes, not by
+where the text sits. Do not pick the small running title printed at the page edge on many pages.
 Return JSON only: {"items": [{"n": 1, "reading": "<Japanese>", "korean": "<natural Korean; for sounds a Korean onomatopoeia fitting this scene>",
  "place": "<where and what it looks like, in Korean, short>", "big": false}]}"""
 
@@ -146,7 +145,7 @@ def is_textured(original: np.ndarray, polygon: list[list[int]]) -> bool:
 
 
 def painted_asides(texts: list[dict], original: np.ndarray, taken: set[int]) -> list[dict]:
-    """그림 위 손글씨인데 말풍선으로 잡혀 배경까지 하얗게 칠해진 글. AI로 글자만 지워 배경을 되살리고, 한국어는 앱 글자로 남긴다."""
+    """그림 위 인쇄체 내레이션인데 말풍선으로 잡혀 배경까지 하얗게 칠해진 글. AI로 글자만 지워 배경을 되살리고, 한국어는 앱 글자로 남긴다."""
     return [{"group": 900 + n, "kind": "aside", "reading": text["reading"], "full": text["reading"], "korean": "", "typed_korean": text["korean"], "place": "", "scene": "",
              "big": False, "rect": text["rect"], "own": text["hide"], "zone": text["balloon"], "pad": 0}
             for n, text in enumerate(texts, 1) if n not in taken and text.get("polygon") and any(c.isalnum() for c in text["reading"]) and is_textured(original, text["polygon"])]

@@ -2741,6 +2741,35 @@ def guidance_allows_unboxed_mask_reuse(previous: dict[str, Any], current: dict[s
     return True
 
 
+def swap_hidden_text_for_yielded(record: dict[str, Any], patches: list[dict], before: dict[str, Any], regions: list[dict]) -> None:
+    """AI 글씨를 끄면 그 자리에서 숨겨 둔 앱 글자를 다시 보이고, AI 글씨가 돌아오면 다시 숨긴다."""
+    from pipeline.ai_erase_region import overlap_ratio, region_erase_rect
+
+    path = Path(record["overlay_guidance_json"])
+    guidance = load_json(path, default={}) if path.exists() else {}
+    refs = guidance.get("regions_by_ref") if isinstance(guidance, dict) else None
+    if not isinstance(refs, dict):
+        return
+    for patch in patches:
+        was, now = before.get(str(patch.get("id"))), patch.get("yielded_to")
+        if now and not was:
+            target = patch.get("region_rect") or (patch.get("area_rects") or [None])[0]
+            shown = []
+            for region in regions:
+                ref = region.get("region_ref")
+                rect = region_erase_rect(region)
+                if ref in refs and refs[ref].get("text_override") == "" and rect and target and overlap_ratio(rect, target) >= 0.5:
+                    refs[ref].pop("text_override")
+                    shown.append(ref)
+            patch["shown_refs"] = shown
+        elif was and not now:
+            for ref in patch.pop("shown_refs", []):
+                refs.setdefault(ref, {})["text_override"] = ""
+    stat = path.stat()
+    write_json(path, guidance)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # 글자 편집이 최신인지는 수정 시각으로 정하므로 바꾸지 않는다
+
+
 def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidance: dict[str, Any]) -> dict[str, Any]:
     if page_processing_excluded(session_id, image_id):
         raise HTTPException(status_code=409, detail="처리 제외 페이지입니다. 처리 대상으로 복원한 뒤 편집하세요.")
@@ -2756,7 +2785,7 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
     clear_guidance_cleared_marker(record)
     guidance_path = Path(record["guidance_json"])
     previous_guidance = load_json(guidance_path, default={})
-    from pipeline.ai_erase_region import region_erase_rect
+    from pipeline.ai_erase_region import region_erase_rect, yield_to_new_regions
 
     prev_regions_raw = (load_json(record["regions_json"], default={}) or {}).get("regions", []) if Path(record["regions_json"]).exists() else []
     prev_region_rects = [rect for rect in (region_erase_rect(r) for r in prev_regions_raw if isinstance(r, dict)) if rect]
@@ -2803,6 +2832,13 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
     if isinstance(sheet_result, dict) and isinstance(sheet_result.get("manual_guidance_report"), dict):
         report["manual_guidance"] = sheet_result["manual_guidance_report"]
         write_json(record["guidance_report_json"], report)
+    with _RESTORE_STATE_LOCK:
+        state = _restore_state(record)
+        patches = state.get("patches", [])
+        hidden_before = {str(p.get("id")): p.get("yielded_to") for p in patches}
+        if yield_to_new_regions(patches, previous_guidance.get("manual_regions", []), guidance.get("manual_regions", [])):
+            swap_hidden_text_for_yielded(record, patches, hidden_before, prev_regions_raw)
+            write_json(record["restore_state_json"], state)
     removed_patches = prune_stale_region_ai_patches(record, prev_rects=prev_region_rects)
     if removed_patches:
         report["removed_ai_patches"] = removed_patches

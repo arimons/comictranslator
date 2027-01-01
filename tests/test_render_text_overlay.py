@@ -3649,3 +3649,13 @@ def test_dashes_are_rotated_in_vertical_text() -> None:
     for ch in ("—", "ー", "-", "－", "～"):
         assert is_vertical_rotated_glyph(ch), ch
     assert not is_vertical_rotated_glyph("ㅡ")  # 「ㅡㅡ」 이모티콘에도 쓰이는 한글 자모는 돌리지 않는다
+
+
+def test_split_piece_uses_its_own_safe_rect_not_the_tail_box():
+    from pipeline.render_text_overlay import safe_rect_for_split_piece
+
+    regions = {5: {"type": "bubble", "region_ref": "tg:3/s2", "bubble_rect": [402, 775, 500, 468], "safe_text_rect": [582, 936, 295, 269]}}
+    piece = {"source_region_id": 5, "source_region_ref": "tg:3/s2", "matched_cluster": []}
+    assert safe_rect_for_split_piece(piece, regions) == [582, 936, 295, 269]
+    assert safe_rect_for_split_piece({**piece, "source_region_ref": "tg:9/s0"}, regions) is None  # 번호만 같은 다른 영역
+    assert safe_rect_for_split_piece({**piece, "source_region_id": None}, regions) is None

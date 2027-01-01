@@ -263,6 +263,37 @@ def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[
     return stale
 
 
+YIELD_COVER, YIELD_SHARE = 0.5, 0.2
+
+
+def yield_to_new_regions(patches: list[dict], previous: list[dict], current: list[dict]) -> bool:
+    """AI가 그린 글씨 위에 사람이 텍스트 기반 영역을 새로 잡으면 그 그림을 끈다. 바뀐 것이 있으면 True.
+
+    그림이 마음에 안 들어 앱 글자로 바꾸려는 경우다. 그대로 두면 그림과 앱 글자가 겹친다. 그림은 지우지 않고
+    꺼 두므로 영역을 지우면 돌아온다. 영역이 먼저 있던 그림과, 큰 영역 안의 작은 효과음은 건드리지 않는다.
+    """
+    def rects(items: list[dict]) -> dict[str, list[int]]:
+        found = {str(i.get("id")): _valid_rect(i.get("unboxed_rect")) for i in items or [] if isinstance(i, dict) and i.get("type") == "unboxed"}
+        return {key: rect for key, rect in found.items() if rect}
+
+    before, now = rects(previous), rects(current)
+    changed = False
+    for patch in patches:
+        if patch.get("yielded_to") and patch["yielded_to"] not in now:
+            patch.pop("yielded_to")
+            patch.pop("enabled", None)
+            changed = True
+        target = _valid_rect((patch.get("region_rect") or (patch.get("area_rects") or [None])[0]))
+        if not patch.get("redraw_text") or patch.get("enabled") is False or not target:
+            continue
+        for key, rect in now.items():
+            if key not in before and overlap_ratio(target, rect) >= YIELD_COVER and overlap_ratio(rect, target) >= YIELD_SHARE:
+                patch["enabled"], patch["yielded_to"] = False, key
+                changed = True
+                break
+    return changed
+
+
 def _valid_rect(raw: object) -> list[int] | None:
     if isinstance(raw, (list, tuple)) and len(raw) >= 4:
         x, y, w, h = (int(round(float(v))) for v in raw[:4])

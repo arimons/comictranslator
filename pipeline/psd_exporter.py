@@ -256,6 +256,8 @@ def _build_restore_patches_rgba(
     applied = 0
     base_dir = restore_state_path.parent
     for patch in patches:
+        if patch.get("enabled") is False:
+            continue
         rect = patch.get("rect")
         if not isinstance(rect, list) or len(rect) != 4:
             continue

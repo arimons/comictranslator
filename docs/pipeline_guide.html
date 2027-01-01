@@ -1169,7 +1169,7 @@ python3 run_pipeline.py \
       <div class="sub-step-num">1</div>
       <div class="sub-step-body">
         <strong>bbox 결정 (overlay_bbox_for_cluster)</strong>
-        <p>우선순위: split 영역 rect → safe_text_rect 계열(가장자리 분할 앵커, 공유 세그먼트의 safe rect, TG 중심 sub-rect, 큰 말풍선의 단일 TG, 단독 safe_text_rect; 짧은 세로 원문이면 bubble_rect) → safe_text_rect가 없을 때만 bubble_rect → cluster bbox. 코드 주석대로 safe_text_rect를 기본 overlay rect로 씁니다.</p>
+        <p>우선순위: split 영역 rect → safe_text_rect 계열(가장자리 분할 앵커, 공유 세그먼트의 safe rect, TG 중심 sub-rect, 큰 말풍선의 단일 TG, 단독 safe_text_rect; 짧은 세로 원문이면 bubble_rect) → safe_text_rect가 없을 때만 bubble_rect → cluster bbox. 코드 주석대로 safe_text_rect를 기본 overlay rect로 씁니다. 자동으로 나뉜 조각(<code>tg:3/s2</code>)은 앵커가 없으므로 영역 번호로 자기 safe_text_rect를 찾습니다(<code>safe_rect_for_split_piece</code>). 외접 사각형을 쓰면 꼬리까지 포함되어 글이 몸통 밖으로 치우치기 때문입니다.</p>
         <p>같은 버블의 여러 TG가 공간적으로 붙어 있으면 <code>merge_unseparated_shared_segments()</code>로 먼저 합치고, 충분히 떨어져 있으면 <code>text_group_centered_sub_rect()</code>로 TG center 기준 sub-rect에 배치합니다.</p>
       </div>
     </div>

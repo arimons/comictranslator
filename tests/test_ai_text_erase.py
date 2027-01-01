@@ -735,3 +735,25 @@ def test_region_ai_erase_can_cover_several_regions_in_one_crop(tmp_path, monkeyp
     # 영역 2만 지워져도 R1이 남아 있으면 패치는 유지한다.
     _write_regions(record, [{"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 30, 40, 50]}])
     assert app.prune_stale_region_ai_patches(record) == []
+
+
+def test_drawn_lettering_steps_aside_for_a_new_text_region_and_comes_back():
+    from pipeline.ai_erase_region import yield_to_new_regions
+
+    def region(key, rect):
+        return {"id": key, "type": "unboxed", "unboxed_rect": rect}
+
+    patches = [
+        {"id": "a", "redraw_text": "후…", "region_rect": [100, 100, 60, 100]},
+        {"id": "b", "redraw_text": "쿵", "region_rect": [500, 500, 50, 50]},
+        {"id": "erase", "region_rect": [100, 100, 60, 100]},
+    ]
+    old = region("old", [500, 500, 50, 50])
+    new = region("new", [90, 95, 80, 110])
+    assert yield_to_new_regions(patches, [old], [old, new])
+    assert [p.get("enabled") for p in patches] == [False, None, None]  # 영역이 먼저 있던 그림과 지우기 패치는 그대로
+    assert not yield_to_new_regions(patches, [old, new], [old, new])
+    assert yield_to_new_regions(patches, [old, new], [old])
+    assert "enabled" not in patches[0]
+    # 큰 영역 안의 작은 효과음은 남긴다
+    assert not yield_to_new_regions(patches, [], [region("big", [0, 0, 400, 400])])

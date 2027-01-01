@@ -5236,6 +5236,25 @@ def merge_unseparated_shared_segments(
     return merged
 
 
+def safe_rect_for_split_piece(cluster: dict, region_info_by_id: dict[int, dict]) -> list[int] | None:
+    """자동으로 나뉜 말풍선 조각(`tg:3/s2`)의 글 자리.
+
+    조각에는 앵커가 없어 앵커로 찾는 safe_text_rect를 못 쓴다. 그대로 두면 꼬리까지 포함한 외접 사각형의
+    가운데에 글이 놓여 몸통 밖으로 치우친다.
+    """
+    try:
+        region = region_info_by_id.get(int(cluster.get("source_region_id")), {})
+    except (TypeError, ValueError):
+        return None
+    ref = cluster.get("source_region_ref")
+    rect = region.get("safe_text_rect")
+    if region.get("type") != "bubble" or (ref and region.get("region_ref") != ref):
+        return None
+    if not isinstance(rect, list) or len(rect) < 4 or min(rect[2], rect[3]) <= 0:
+        return None
+    return [int(v) for v in rect[:4]]
+
+
 def overlay_bbox_for_cluster(
     cluster: dict,
     represented_anchor_ids: set[int],
@@ -5778,6 +5797,10 @@ def prepare_page_layouts(
                 flood_info_by_anchor,
                 split_region_by_anchor,
             )
+            if bbox_source == "cluster_bbox" and not cluster.get("matched_cluster"):
+                piece_rect = safe_rect_for_split_piece(cluster, region_info_by_id)
+                if piece_rect:
+                    bbox, bbox_source = piece_rect, f"safe_text_rect_from_R{cluster.get('source_region_id')}"
         auto_bbox = list(bbox)
         auto_bbox_source = bbox_source
         override_rect = override.get("safe_text_rect")

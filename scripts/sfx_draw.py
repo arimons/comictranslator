@@ -288,7 +288,7 @@ def detach_erase_patches(comic_app, record: dict, job_id: str, kept: list[tuple[
                 patch.pop("scope", None)
                 patch["region_rect"] = item["rect"]
                 patch["pending_sfx_rects"] = [list(cv2.boundingRect(mask))]
-                if item.get("typed"):
+                if item.get("typed") or str(item.get("hide") or "").startswith("free:"):
                     patch["fixed"] = True  # 앱이 영역으로 잡지 못한 글이라 짝이 되는 영역이 없다
         comic_app.write_json(record["restore_state_json"], state)
 
