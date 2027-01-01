@@ -55,3 +55,14 @@ def test_piece_without_text_group_follows_parent_text_size():
     assert rto.source_size_anchor_ids({"matched_cluster": [3], "overlay_ref": "tg:3"}) == [3]
     assert rto.source_size_anchor_ids({"matched_cluster": [], "overlay_ref": "tg:2,5/s1#0"}) == [2, 5]
     assert rto.source_size_anchor_ids({"matched_cluster": [], "overlay_ref": "guide:abc"}) == []
+
+
+def test_three_balloons_in_a_row_split_at_every_notch():
+    """한쪽 면에 오목한 점이 둘이어도 모두 찾는다. 윤곽 시작점이 어디든 같은 결과여야 한다."""
+    mask = np.zeros((420, 820), np.uint8)
+    for x, y, rx, ry in ((170, 220, 150, 190), (400, 190, 130, 165), (640, 200, 150, 190)):
+        cv2.ellipse(mask, (x, y), (rx, ry), 0, 0, 360, 255, -1)
+    lines = [[x, 120, 26, 170] for x in (110, 160, 210, 360, 420, 600, 650, 700)]
+    assert [len(piece["line_rects"]) for piece in sorted(split_mask_by_shape(mask, lines) or [], key=lambda p: p["bubble_rect"][0])] == [3, 2, 3]
+    flipped = [[420 - 120 - 170, x, 170, 26] for x in (110, 160, 210, 360, 420, 600, 650, 700)]
+    assert len(split_mask_by_shape(cv2.rotate(mask, cv2.ROTATE_90_CLOCKWISE), flipped) or []) == 3

@@ -381,7 +381,7 @@ Debug 산출물 시각화 도구다.
 | `scripts/sfx_draw.py` | 확인을 마친 효과음 목록대로 쪽당 한 번 이미지 모델을 불러 효과음만 다시 그리고(속 빈 글자·외곽선 같은 글자 외형은 원본에서 읽어 지시문에 적음), 같은 요청으로 그림 위의 글(텍스트 기반)도 지워 배경을 잇는다. 한글 대사는 앱이 얹는다. 바뀐 곳만 효과음별 배경 복원 패치로 남긴다. 대사가 없는 쪽도 패치가 있으면 완성본을 만든다(`app.py`의 `wordless_page_has_output`) |
 | `scripts/running_title.py` | 쪽 위아래 가장자리에서 같은 자리에 되풀이되는 작품 제목을 찾는다(`find`: 찾기·판정·견본, `sample`: `title.json`을 고친 뒤 견본만 다시, `apply`: 모든 쪽에 붙이고 앱 글자는 숨김). 대사를 넣은 뒤, 효과음 스크리닝 전에 실행한다. 이미지 생성 없음. 다음 권은 `--from <앞 권 폴더>`로 같은 문구와 글꼴을 이어 쓴다 |
 | `scripts/site_watermark.py` | 수집 사이트가 같은 자리에 찍은 반투명 색 글자를 여러 쪽에서 재어 투명도를 거꾸로 풀고 밑그림을 되살린다(`find`: 찾기·견본, `apply`: 쪽마다 작은 패치로 얹기). 이미지 생성과 모델 호출이 없고 원본 파일은 바꾸지 않는다. 통번역한 쪽은 완성본이 바뀌지 않는다 |
-| `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
+| `scripts/sfx_screen.py` | 대사까지 렌더한 쪽에서 남은 일본어 효과음을 찾아 프로젝트의 work 폴더에 쪽별 목록과 확인용 HTML을 생성. 그림 위에 얹힌 화 제목과 말풍선 밖 짧은 숨소리(`ふぅ…`)는 앱 글자로 두지 않고 그릴 목록에 넣는다. `--stage learn`은 확정한 번역을 작품 공통 어휘집 `pipeline/sfx_lexicon.json`에 더한다 |
 | `pipeline/background_restore.py`의 `lettering_over_bubbles` | 다시 그린 효과음은 말풍선 아래층에 놓이지만, 경계선 위에 걸친 글씨의 획(패치의 `ink_png`, `scripts/sfx_draw.py`의 `attach_ink`가 저장)은 말풍선 위에 올린다. PSD 내보내기도 같은 함수를 쓴다 |
 | `scripts/series_triage.py` | 20쪽 썸네일 시트로 표지·캐릭터 소개·컬러 일러스트 등 특별 페이지 저비용 선별 |
 | `scripts/series_select.py` | 로컬 분석 결과(Step 1~3)를 기준으로 AI 처리 대상 페이지 선별 |
@@ -537,7 +537,7 @@ region_type 분류 (`_classify_anchor_region`): `bubble`, `narration_like`, `noi
 - `collect_inflection_candidates(mask, anchor_centers, min_defect_depth, anchor_rects)`: convexity defect pair 전체를 평가해 후보 목록 반환. `anchor_rects` 지정 시 split line이 anchor center로부터 `min(bbox_w, bbox_h) * 0.25` 이상 떨어져야 유효 (`bboxes_clear` 플래그). 메인 로직과 시각화 공유.
 - `split_mask_by_inflection_line(mask, anchor_ids, anchor_centers, anchor_rects)`: `collect_inflection_candidates` 결과로 split line 선택. ATG가 선 양쪽에 갈리고 각 sub-mask 안에 center가 포함되어야 수락. 계산은 mask·anchor를 담는 영역(+8px)만 잘라서 하고 결과 좌표를 페이지로 되돌린다(`_split_crop_box`, `_uncrop_split_item`). 후보마다 페이지 전체 크기 배열을 만들던 때는 무거운 페이지에서 Step 3 시간의 85%를 썼다. geometry fallback의 최소 분할 면적은 `image_area`로 페이지 면적 기준을 유지한다.
 - `split_mask_by_erosion_components(mask, anchor_ids, anchor_centers)`: inflection 실패 후 점진적 erosion으로 CC가 분리될 때까지 침식 후 Voronoi 할당. `all_anchor_rects_are_disjoint` 통과 시에만 호출 (bbox 겹침 있는 anchor는 erosion split 시 Voronoi 오배정 위험).
-- `split_mask_by_shape(mask, line_rects)`: 글자 묶음 수를 조건으로 쓰지 않고, 오목한 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록해지는지로 맞붙은 말풍선을 나눈다. 글자 줄은 선이 글자를 자르지 않는지와 양쪽에 글이 있는지 확인하는 데만 쓴다. `bubble_detector._split_region_by_shape()`가 앞의 분할이 모두 실패했거나 묶음이 1개일 때 부른다.
+- `split_mask_by_shape(mask, line_rects)`: 글자 묶음 수를 조건으로 쓰지 않고, 오목한 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록해지는지로 맞붙은 말풍선을 나눈다. 오목한 점은 `_concave_points`가 찾으며, 껍질 변마다 가장 깊은 점을 찾고 그 양옆 구간을 한 번 더 살펴 세 개가 나란히 붙은 말풍선도 나눈다. 글자 줄은 선이 글자를 자르지 않는지와 양쪽에 글이 있는지 확인하는 데만 쓴다. `bubble_detector._split_region_by_shape()`가 앞의 분할이 모두 실패했거나 묶음이 1개일 때 부른다.
 - `all_anchor_rects_are_disjoint(anchor_rects)`: anchor bbox가 모두 비겹침인지 확인 — erosion split 사전 조건.
 - `_line_segment_intersects_rect(p1, p2, rect)`: Liang-Barsky 알고리즘으로 선분-직사각형 교차 판단.
 

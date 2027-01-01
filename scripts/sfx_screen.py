@@ -37,6 +37,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(ROOT / ".env")
 
 from pipeline.gemini_ocr_translate_v5 import _run_model_json  # noqa: E402
+from pipeline.paths import PROJECTS_DIR  # noqa: E402
 from pipeline.sfx_suggest import LEXICON_PATH, load_lexicon, normalize_reading, preset_matches  # noqa: E402
 
 MODEL = "vertex:gemini-3.8-flash"
@@ -92,8 +93,11 @@ Pick the numbers whose Japanese lettering is part of the ARTWORK, so a plain fon
 - writing on things in the scene: blackboard, sign, poster, clothes, book, screen, package
 - handwritten labels, arrows with notes and captions drawn onto the picture
 - one or two handwritten words sitting ON a balloon outline
+- a chapter number and chapter title laid over the picture on a chapter's opening page (one item; keep the whole title, natural Korean)
+- a short handwritten sigh, breath, laugh or gasp outside any balloon, with no other words in it (ふぅ…, はぁ, フフ, うっ…)
 Do NOT pick speech, thoughts or narration, whether set in type or handwritten, whether in a balloon, in a box or directly on the picture: mumbled
-asides and handwritten lines stay editable text. Do not pick chapter headers.
+asides and handwritten lines stay editable text. Do not pick the small running title printed at the
+page edge on many pages.
 Return JSON only: {"items": [{"n": 1, "reading": "<Japanese>", "korean": "<natural Korean; for sounds a Korean onomatopoeia fitting this scene>",
  "place": "<where and what it looks like, in Korean, short>", "big": false}]}"""
 
@@ -117,6 +121,8 @@ def typed_texts(project: Path, image_id: str) -> list[dict]:
         rect = region.get("unboxed_rect") if region.get("type") == "unboxed" else None
         if not rect:
             boxes = [line["bbox"][:4] for anchor in region.get("anchor_ids", []) for line in groups.get(int(anchor), {}).get("lines") or []]
+            if not boxes and cluster.get("union_bbox"):  # 자동으로 나뉜 조각(`…/s0`)에는 글자 줄이 따로 없다
+                boxes = [cluster["union_bbox"]]
             if not boxes:
                 continue
             x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
@@ -396,7 +402,7 @@ def write_sheet(project: Path, ids: list[str]) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("project", type=Path, help="프로젝트 폴더")
+    parser.add_argument("project", type=Path, help="프로젝트 폴더 또는 프로젝트 번호")
     parser.add_argument("--stage", choices=("all", "screen", "left", "typed", "sheet", "learn"), default="all")
     parser.add_argument("--ids", nargs="*", help="쪽 ID. 비우면 모든 쪽")
     parser.add_argument("--model", default=MODEL)
@@ -405,6 +411,10 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="저장된 목록이 있어도 다시 찾는다(직접 고친 내용도 덮어쓴다)")
     args = parser.parse_args()
     project = args.project.expanduser()
+    if not project.is_dir():
+        project = PROJECTS_DIR / args.project
+    if not (project / "work/json").is_dir():
+        parser.error(f"프로젝트를 찾지 못했습니다: {args.project}")
     if args.stage == "learn":
         if not args.work:
             parser.error("--stage learn에는 --work 작품 이름이 필요합니다")

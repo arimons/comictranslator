@@ -1244,6 +1244,48 @@ def _solidity(binary: np.ndarray) -> float:
     return float(cv2.contourArea(contour) / max(1.0, cv2.contourArea(cv2.convexHull(contour))))
 
 
+def _pockets(points: np.ndarray, sign: float) -> List[Tuple[float, int]]:
+    """이어진 점들(N×2)에서 볼록 껍질 변마다 안쪽으로 가장 깊은 점의 (깊이, 순번). sign은 윤곽이 도는 방향이다."""
+    # 양 끝점은 늘 넣는다. 한 바퀴 윤곽은 시작점과 끝점이 같아 껍질에 하나만 잡히고, 그러면 이음매 쪽 구간이 통째로 빠진다.
+    hull = np.unique(np.append(cv2.convexHull(points.reshape(-1, 1, 2), returnPoints=False).ravel(), [0, len(points) - 1]))
+    found: List[Tuple[float, int]] = []
+    # 잘라 낸 구간이면 양 끝을 잇는 선보다 바깥쪽 껍질만 쓴다. 안쪽으로 파인 점도 껍질 꼭짓점이 되기 때문이다.
+    span = (points[-1] - points[0]).astype(float)
+    side = sign * (span[0] * (points[hull, 1] - points[0, 1]) - span[1] * (points[hull, 0] - points[0, 0]))
+    hull = hull[side <= 0]
+    for first, last in zip(hull[:-1], hull[1:]):
+        if last - first < 2:
+            continue
+        a, chord = points[first].astype(float), (points[last] - points[first]).astype(float)
+        inner = points[first + 1:last] - a
+        depth = sign * (chord[0] * inner[:, 1] - chord[1] * inner[:, 0]) / max(1e-6, float(np.hypot(*chord)))
+        far = int(depth.argmax())
+        if depth[far] >= _SHAPE_MIN_DEPTH:
+            found.append((float(depth[far]), int(first) + 1 + far))
+    return found
+
+
+def _concave_points(contour: np.ndarray) -> List[Tuple[float, Tuple[int, int]]]:
+    """오목하게 들어간 점들과 깊이.
+
+    껍질 변마다 가장 깊은 점 하나만 보면, 말풍선 셋이 나란히 붙었을 때 한 구간에 든 오목한 점 둘 중 하나를 놓친다.
+    그래서 찾은 점의 양옆 구간을 한 번 더 살핀다.
+    """
+    points = contour.reshape(-1, 2).astype(np.int32)
+    # 껍질 위의 점에서 시작하게 돌려 놓고 끝에 시작점을 다시 붙여, 구간이 이음매에서 끊기지 않게 한다.
+    points = np.roll(points, -int(points[:, 0].argmin()), axis=0)
+    points = np.concatenate([points, points[:1]])
+    sign = 1.0 if cv2.contourArea(contour.astype(np.int32), oriented=True) > 0 else -1.0
+    found: List[Tuple[float, int]] = []
+    hull = np.sort(cv2.convexHull(points[:-1].reshape(-1, 1, 2), returnPoints=False).ravel()).tolist() + [len(points) - 1]
+    for depth, far in _pockets(points, sign):
+        found.append((depth, far))
+        start, end = max(h for h in hull if h < far), min(h for h in hull if h > far)
+        for first, last in ((start, far), (far, end)):
+            found.extend((d, first + k) for d, k in _pockets(points[first:last + 1], sign))
+    return [(depth, (int(points[k][0]), int(points[k][1]))) for depth, k in found]
+
+
 def _best_shape_cut(mask: np.ndarray, line_rects: List[List[int]]) -> Optional[Dict[str, Any]]:
     rect = _mask_bbox(mask)
     if rect is None or len(line_rects) < 2:
@@ -1266,16 +1308,7 @@ def _best_shape_cut(mask: np.ndarray, line_rects: List[List[int]]) -> Optional[D
     area = float(cv2.contourArea(contour))
     if area <= 0 or len(contour) < 4:
         return None
-    try:
-        defects = cv2.convexityDefects(contour, cv2.convexHull(contour, returnPoints=False))
-    except cv2.error:
-        return None
-    if defects is None:
-        return None
-    points = sorted(
-        ((depth / 256.0, tuple(int(v) for v in contour[far][0])) for _, _, far, depth in defects[:, 0] if depth / 256.0 >= _SHAPE_MIN_DEPTH),
-        reverse=True,
-    )[:_SHAPE_MAX_POINTS]
+    points = sorted(_concave_points(contour), reverse=True)[:_SHAPE_MAX_POINTS]
     base = _solidity(small)
     lines = [[int((r[0] - x) * scale) + pad, int((r[1] - y) * scale) + pad, max(1, int(r[2] * scale)), max(1, int(r[3] * scale))] for r in line_rects]
     best: Optional[Dict[str, Any]] = None

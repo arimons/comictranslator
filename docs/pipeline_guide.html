@@ -886,7 +886,7 @@ python3 run_pipeline.py \
   <ul>
     <li><strong>Inflection Split</strong> — convexity defect 쌍을 찾아 절단선으로 분리. 최소 defect 각도 35°, 절단 폭 비율 ≤ 8% (<code>_SPLIT_MAX_CUT_RATIO=0.08</code>). 재귀 최대 깊이 2. 후보 평가는 해당 flood region 영역만 잘라서 계산합니다(결과는 페이지 전체로 계산했을 때와 같음).</li>
     <li><strong>Erosion Split</strong> (fallback) — 점진적 침식 후 connected component가 분리되면 Voronoi 경계로 TG 할당. 최소 subregion 면적 2000px².</li>
-    <li><strong>모양 분할</strong> (<code>split_mask_by_shape</code>) — 글자 검출기가 맞붙은 두 말풍선의 글을 한 묶음으로 내놓는 일이 많아, 묶음 수를 조건으로 쓰지 않습니다. 오목하게 들어간 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록한 도형이 되면 나눕니다. 글자 줄은 선이 글자를 자르지 않는지, 양쪽에 글이 있는지 확인하는 데만 씁니다.</li>
+    <li><strong>모양 분할</strong> (<code>split_mask_by_shape</code>) — 글자 검출기가 맞붙은 두 말풍선의 글을 한 묶음으로 내놓는 일이 많아, 묶음 수를 조건으로 쓰지 않습니다. 오목하게 들어간 두 점을 이은 선으로 갈랐을 때 양쪽이 볼록한 도형이 되면 나눕니다. 말풍선 셋이 나란히 붙으면 한쪽 면에 오목한 점이 둘이므로, 가장 깊은 점을 찾은 뒤 그 양옆 구간도 다시 살핍니다. 글자 줄은 선이 글자를 자르지 않는지, 양쪽에 글이 있는지 확인하는 데만 씁니다.</li>
     <li><strong>흰 말풍선 구제</strong> (<code>white_bubble_rescue.py</code>) — 테두리가 끊겨 말풍선으로 잡히지 않은 영역은 텍스트 기반으로 넘기기 전에 한 번 더 확인합니다. 글자 획을 걷어 낸 흰 바탕이 막혀 있고 볼록하면 말풍선으로 되살린 뒤 모양 분할로 나눕니다. 그림 위의 글로 처리하면 배경을 메우면서 테두리까지 지워지기 때문입니다.</li>
   </ul>
 

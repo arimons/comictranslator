@@ -101,3 +101,14 @@ def test_only_textured_asides_need_ai(monkeypatch, tmp_path):
     monkeypatch.setattr(sfx_screen, "ask_model", lambda *_: {"items": [{"n": 1, "korean": "툭"}]})
     found = sfx_screen.find_typed(tmp_path, "p", original, "m", [])
     assert [(item["kind"], item.get("own"), item.get("hide"), item["korean"]) for item in found] == [("sfx", None, "tg:1", "툭"), ("aside", "tg:2", None, "")]
+
+
+def test_typed_texts_keep_auto_split_pieces(tmp_path):
+    """자동으로 나뉜 조각에는 글자 줄이 없어도 번역 쪽 자리로 목록에 넣는다(2권 155쪽 `ふ……`)."""
+    from scripts.sfx_screen import typed_texts
+
+    folder = tmp_path / "work/json"
+    folder.mkdir(parents=True)
+    (folder / "p_regions.json").write_text(json.dumps({"regions": [{"region_ref": "tg:3/s0", "type": "bubble", "anchor_ids": []}]}), encoding="utf-8")
+    (folder / "p_integrated.json").write_text(json.dumps({"clusters": [{"source_region_ref": "tg:3/s0", "text": "ふ……", "text_translated": "후……", "union_bbox": [9, 8, 7, 6]}]}), encoding="utf-8")
+    assert [(t["reading"], t["rect"]) for t in typed_texts(tmp_path, "p")] == [("ふ……", [9, 8, 7, 6])]
