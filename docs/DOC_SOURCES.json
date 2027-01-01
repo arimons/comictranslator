@@ -46,6 +46,7 @@
         "frontend/src/App.jsx",
         "frontend/src/EditorCanvas.jsx",
         "frontend/src/OverlayCanvas.jsx",
+        "frontend/src/zoomRelease.js",
         "frontend/src/keymap.js",
         "frontend/src/DialogueList.jsx",
         "frontend/src/DialogueDock.jsx",

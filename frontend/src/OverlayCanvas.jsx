@@ -47,6 +47,7 @@ import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn,
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
 import { shortcutFor } from "./keymap.js";
 import { liveHorizontalGeometry, liveVerticalGeometry } from "./liveText.js";
+import { releasesZoom } from "./zoomRelease.js";
 import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
 
 // 캔버스 왼쪽 도구. 텍스트 박스와 지우개는 한 번 더 누르면 선택으로 돌아간다.
@@ -2543,6 +2544,34 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   useEffect(() => () => clearTimeout(editorCommitTimerRef.current), []);
 
+  // 확대한 동안 캔버스 바깥(빈 곳, 왼쪽 도구)을 눌러도 캔버스의 빈 곳처럼 선택을 풀고 전체 보기로 돌아간다.
+  // 원본 창을 끌어 옮기는 동작과 구분하려고, 거의 움직이지 않고 뗐을 때만 닫는다.
+  useEffect(() => {
+    if (!floatingEditor) return undefined;
+    let down = null;
+    const onDown = (event) => {
+      down = event.isPrimary && event.button === 0 && releasesZoom(event.target) ? { x: event.clientX, y: event.clientY } : null;
+    };
+    const onUp = (event) => {
+      const start = down;
+      if (!event.isPrimary) return;
+      down = null;
+      if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+      closeFloatingEditor({ fit: true });
+      selectRegionId(null);
+      selectedRegionRef.current = null;
+    };
+    const onCancel = () => { down = null; };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onCancel, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onCancel, true);
+    };
+  }, [floatingEditor]);
+
   const editorRegion = floatingEditor
     ? overlayControlItems(image, overlayGuidance).find((region) => overlayItemKey(region) === String(floatingEditor.rid))
     : null;
@@ -2568,7 +2597,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       <div className="overlay-tool-column">
       {readOnly ? null : <div className="overlay-local-toolbar" role="group" aria-label="글자 입히기 도구">
         {OVERLAY_TOOLS.map(([id, name, hint]) => (
-          <button key={id} type="button" className={tool === id ? "active" : ""} aria-pressed={tool === id} aria-label={name} title={`${name}. ${hint}`}
+          <button key={id} type="button" data-overlay-tool={id} className={tool === id ? "active" : ""} aria-pressed={tool === id} aria-label={name} title={`${name}. ${hint}`}
             onClick={(event) => {
               event.preventDefault();
               if (id === "eraser") toggleEraserTool();
