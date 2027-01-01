@@ -6,7 +6,7 @@ Python 3.11 / macOS Apple Silicon 환경에서 검증한다. 다른 플랫폼은
 | 파일 | 용도 |
 |---|---|
 | requirements.txt | FastAPI 편집기, MCP, REST Cloud Vision, OpenAI, Gemini(google-genai), CV·렌더, LaMa, 로컬 글자 검출(onnxruntime·pyclipper·shapely) |
-| requirements-dev.txt | 기본 설치 + pytest·HTTP 테스트, 글꼴 파생본 생성(fonttools) |
+| requirements-dev.txt | 기본 설치 + pytest·HTTP 테스트, 글꼴 파생본 생성(fonttools), 글꼴 획 깎기 `scripts/make_thin_font.py`(pyclipper·shapely) |
 | batch/requirements.txt | 기본 설치 진입점. google-genai는 기본 requirements에 포함 |
 | requirements-lock-macos-arm64-py311.txt | 정리한 실제 환경의 전체 설치 버전. 개발·선택 배치 포함 |
 
