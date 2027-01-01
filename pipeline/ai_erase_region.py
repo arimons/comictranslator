@@ -9,6 +9,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from pipeline.background_restore import is_page_fixture
+
 ERASE_PROMPT = (
     "Remove ALL Japanese text from this image, including small furigana above words. If the text sits on a "
     "semi-transparent box, keep the box with its tint and rounded corners exactly, and restore the artwork or "
@@ -251,7 +253,7 @@ def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[
     for patch in patches:
         # 여러 영역을 한 번에 지운 패치는 그중 하나라도 남아 있으면 유지한다.
         targets = patch.get("region_rects") or ([patch["region_rect"]] if patch.get("region_rect") else [])
-        if patch.get("engine") != "ai-erase" or not targets:
+        if patch.get("engine") != "ai-erase" or not targets or is_page_fixture(patch):
             continue
         if not any(
             overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP

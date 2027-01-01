@@ -4800,6 +4800,7 @@ def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[
     import cv2
 
     from pipeline.ai_erase_region import region_erase_rect, stale_patch_ids, sync_patch_excluded_rects
+    from pipeline.background_restore import is_page_fixture
 
     regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
     rects = [rect for rect in (region_erase_rect(r) for r in regions if isinstance(r, dict)) if rect]
@@ -4814,7 +4815,7 @@ def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[
             changed = True
         restore_dir = Path(record["restore_dir"])
         for patch in patches:
-            if patch.get("engine") != AI_ERASE_ENGINE:
+            if patch.get("engine") != AI_ERASE_ENGINE or is_page_fixture(patch):
                 continue
             if "pending_sfx_rects" in patch:
                 patch.pop("pending_sfx_rects", None)

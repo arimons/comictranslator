@@ -491,6 +491,15 @@ def bubble_shapes(regions_payload: Any) -> list[list]:
     return shapes
 
 
+# 대사 영역이 아니라 쪽의 정해진 자리에 얹는 패치(머리글 제목, 사이트 워터마크 지우기)의 작업 이름 끝
+PAGE_FIXTURE_TAGS = ("_ai-erase_title", "_ai-erase_sitemark")
+
+
+def is_page_fixture(patch: dict[str, Any]) -> bool:
+    """영역을 다시 분석하거나 나눠도 남겨야 하는 패치인가. 대사 영역과 짝이 없으므로 영역 유무로 정리하지 않는다."""
+    return str(patch.get("job_id") or "").endswith(PAGE_FIXTURE_TAGS)
+
+
 def bubbles_over_redraw(patch: dict[str, Any], bubbles: list[list] | None, x: int, y: int, pw: int, ph: int, page_long: int) -> np.ndarray | None:
     """직접 지정해 다시 그린 효과음 패치 위에 남길 말풍선 마스크(패치 좌표계). 다른 패치면 None."""
     if patch.get("mode") != "redraw" or patch.get("scope") != "area" or not bubbles:
@@ -565,7 +574,7 @@ def apply_restore_patches(
                 over = bubbles_over_redraw(patch, bubbles, x, y, pw, ph, max(w, h))
                 if over is not None:
                     m = m & ~lettering_over_bubbles(patch, base, over)
-            elif allowed_rects is not None:
+            elif allowed_rects is not None and not is_page_fixture(patch):
                 keep_rects = [
                     *allowed_rects,
                     *(patch.get("pending_sfx_rects") or []),

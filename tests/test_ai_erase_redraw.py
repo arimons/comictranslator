@@ -349,3 +349,25 @@ def test_area_redraw_sits_below_speech_bubbles_in_preview_final_and_psd(tmp_path
         assert (image[20:81, 60:86] == 255).all()  # 말풍선은 지우기 결과 그대로
         assert (image[30:90, 25:50] == 90).all()  # 바깥은 다시 그린 그림
     assert (psd[20:81, 60:86, 3] == 0).all() and (psd[30:90, 25:50, 3] == 255).all()
+
+
+def test_title_and_watermark_patches_survive_reanalysis(tmp_path, monkeypatch):
+    """머리글 제목·워터마크 패치는 대사 영역과 짝이 없으므로, 영역을 다시 적용해도 남고 잘리지 않는다."""
+    from pipeline.background_restore import apply_restore_patches
+
+    client, record, _calls = _setup(tmp_path, monkeypatch)
+    base = Path(record["restore_state_json"]).parent
+    (base / "patches").mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(base / "patches/p.png"), np.full((20, 50, 3), 30, np.uint8))
+    cv2.imwrite(str(base / "patches/m.png"), np.full((20, 50), 255, np.uint8))
+
+    def patch(job_id, y):
+        return {"id": f"{job_id}_1", "job_id": job_id, "engine": "ai-erase", "rect": [5, y, 50, 20], "region_rect": [5, y, 50, 20],
+                "patch_png": "patches/p.png", "mask_png": "patches/m.png"}
+
+    app._update_restore_state(record, patches=[patch("1_ai-erase_sitemark", 5), patch("1_ai-erase_title", 120), patch("1_ai-erase", 160)])
+    removed = app.prune_stale_region_ai_patches(record)
+    assert removed == ["1_ai-erase_1"]  # 대사 영역과 짝인 보통 패치만 정리한다
+    page = np.full((200, 160, 3), 255, np.uint8)
+    assert apply_restore_patches(page, Path(record["restore_state_json"]), allowed_rects=[[100, 100, 10, 10]]) == 2
+    assert (page[5:25, 5:55] == 30).all() and (page[120:140, 5:55] == 30).all()
