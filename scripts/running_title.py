@@ -31,7 +31,6 @@ TILE_W, TILE_H = 64, 32
 MIN_PAGES = 3
 SAME_TILE = 0.9  # 두 쪽의 같은 칸이 이만큼 닮으면 같은 그림
 SAME_BLOCK = 0.85  # 견본으로 다른 쪽을 찾을 때의 기준
-SAME_PRINT = 0.95  # 앞 권의 제목과 비교할 때. 그림 위에 얹힌 제목은 네모난 바탕이 남으므로 여기서 걸러진다
 MIN_TILES = 4
 INK_DEPTH = 60  # 바탕보다 이만큼 어두우면 글자 획
 
@@ -372,20 +371,28 @@ def carry_over(earlier: Path, project: Path) -> list[dict]:
         if not drawable(block):
             continue
         x, y, w, h = title_rect(block)
-        seed = cv2.cvtColor(read_page(earlier, block["seed"]), cv2.COLOR_BGR2GRAY)[y:y + h, x:x + w]
+        origin = cv2.cvtColor(read_page(earlier, block["seed"]), cv2.COLOR_BGR2GRAY)
+        seed = origin[y:y + h, x:x + w]
+        paper = origin[max(0, y - 5):y + h + 5, max(0, x - 5):x + w + 5] > 245
 
-        def spot(page: np.ndarray) -> list[int] | None:
+        def spot(name: str, page: np.ndarray) -> list[int] | None:
             band = round(page.shape[0] * BAND_RATIO) + h
             for top in (0, max(0, page.shape[0] - band)):
                 strip = page[top:top + band]
                 if strip.shape[0] < h or strip.shape[1] < w:
                     continue
                 _, score, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(strip, seed, cv2.TM_CCOEFF_NORMED))
-                if score >= SAME_PRINT:
-                    return [px, top + py]
+                if score < SAME_BLOCK:
+                    continue
+                # 그림 위에 얹힌 제목은 붙이면 네모난 바탕이 남는다. 앞 권에서 빈 종이였던 자리가 여기서도 비어 있어야 한다.
+                here = strip[max(0, py - 5):py + h + 5, max(0, px - 5):px + w + 5]
+                if here.shape == paper.shape and (here[paper] < 240).mean() > 0.05:
+                    print(f"{name}: 제목이 그림 위에 있어 건너뜀")
+                    continue
+                return [px, top + py]
             return None
 
-        spots = {name: at for name, page in pages.items() if page is not None and (at := spot(page))}
+        spots = {name: at for name, page in pages.items() if page is not None and (at := spot(name, page))}
         if not spots:
             continue
         name, (px, py) = next(iter(spots.items()))
