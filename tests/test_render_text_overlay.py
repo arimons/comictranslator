@@ -1689,6 +1689,22 @@ class RenderTextOverlayTest(unittest.TestCase):
         for word in ("호시가사키를", "하나미츠지가", "호시가사키보다는"):
             self.assertEqual(split_korean_token(word), [word])
 
+    def test_trailing_ellipsis_moves_down_only_when_width_is_short(self) -> None:
+        if not Path(FONT_PATH).exists():
+            self.skipTest(f"font not found: {FONT_PATH}")
+
+        def lines(text: str, width: int) -> list[str]:
+            draw = ImageDraw.Draw(Image.new("RGB", (900, 900), "white"))
+            return choose_layout(
+                draw, text, [100, 100, width, 170], (900, 900), Path(FONT_PATH),
+                max_font_size=34, force_horizontal_layout=True,
+            ).lines
+
+        self.assertEqual(lines("호시가사키……?", 150), ["호시가사키", "……?"])
+        self.assertEqual(lines("호시가사키……?", 400), ["호시가사키……?"])
+        # 내린 말줄임표 뒤에 다음 말이 이어 붙지 않는다
+        self.assertFalse([line for line in lines("호시가사키…… 어디 보자", 150)[1:] if line.startswith("…") and "어" in line])
+
     def test_word_stays_whole_when_it_fits_the_bubble(self) -> None:
         font_path = Path("Fonts/Freesentation-7Bold.ttf")
         if not font_path.exists():
@@ -1730,7 +1746,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.739,
         )
 
-        self.assertEqual(layout.lines, ["결국", "자업자득", "이잖아…"])
+        self.assertEqual(layout.lines, ["결국", "자업자득이잖아", "…"])
 
     def test_tall_unboxed_text_expands_korean_suffixes_for_vertical_flow(self) -> None:
         if not Path(FONT_PATH).exists():
@@ -1749,7 +1765,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.289,
         )
 
-        self.assertEqual(layout.lines, ["현상태", "에서", "보고할 수", "있는 건", "이 정도", "인가…"])
+        self.assertEqual(layout.lines, ["현상태에서", "보고할 수", "있는 건", "이 정도인가", "…"])
 
     def test_tall_unboxed_two_token_text_can_expand_beyond_source_line_count(self) -> None:
         if not Path(FONT_PATH).exists():

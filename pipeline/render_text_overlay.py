@@ -1274,11 +1274,15 @@ def ellipsis_to_periods(ellipsis: str) -> str:
     return "." * len(ellipsis)
 
 
+# 줄을 따로 둘 수 있는 말줄임표 덩어리: 「……」, 「…?」, 「...!?」
+ELLIPSIS_TAIL = r"(?:\.{2,}|…+)[?!？！」』)）\"'”’]*"
+
+
 def split_trailing_ellipsis_tokens(tokens: list[str]) -> list[str]:
-    """마지막 단어에 붙은 순수 말줄임표를 별도 줄 후보로 분리한다."""
+    """단어 끝에 붙은 말줄임표를 별도 줄 후보로 분리한다. 뒤따르는 물음표·느낌표·닫는 따옴표는 말줄임표와 함께 둔다."""
     result: list[str] = []
     for token in tokens:
-        match = re.match(r"^(\s*)(.*?)(\.{2,}|…+)$", token)
+        match = re.match(rf"^(\s*)(.*?)({ELLIPSIS_TAIL})$", token)
         body = match.group(2).strip() if match else ""
         if not match or not body:
             result.append(token)
@@ -3169,6 +3173,8 @@ def _try_overlong_vertical_ellipsis_chunk_layout(
 # 낱말을 온전히 둔 글자가 상한의 이 비율보다 작고, 나누면 이 배수 이상 커질 때만 낱말을 줄 중간에서 나눈다
 WORD_SPLIT_FONT_RATIO = 0.7
 WORD_SPLIT_GAIN = 1.3
+# 폭이 모자라 글자가 작아졌을 때, 말줄임표를 다음 줄로 내려 이 배수 이상 커지면 내린다
+ELLIPSIS_LINE_GAIN = 1.1
 
 
 def _choose_layout_raw(
@@ -3234,6 +3240,8 @@ def _choose_layout_raw(
         search_min_size: int = min_size,
         max_size_override: int | None = None,
         min_line_count_override: int | None = None,
+        line_target: int = target_lines,
+        accept: Callable[[list[str]], bool] | None = None,
     ) -> tuple[Layout | None, Layout | None]:
         _max = max_size_override if max_size_override is not None else max_size
         best_overflow: Layout | None = None
@@ -3244,11 +3252,11 @@ def _choose_layout_raw(
                 font,
                 candidate_tokens,
                 inner_w,
-                target_lines,
+                line_target,
                 min_line_count_override,
                 max_line_w=line_w_limit,
             )
-            if lines is None:
+            if lines is None or (accept is not None and not accept(lines)):
                 continue
 
             line_widths = [text_size(draw, font, line, vertical_dot_run=False)[0] for line in lines]
@@ -3273,6 +3281,29 @@ def _choose_layout_raw(
             if best_overflow is None or measured_height < best_overflow.measured_height:
                 best_overflow = layout
         return None, best_overflow
+
+    def find_ellipsis_line_layout(base: Layout | None) -> Layout | None:
+        """말줄임표만 다음 줄로 내린 배치. 폭이 모자라 작아졌던 글자가 충분히 커질 때만 돌려준다."""
+        split_tokens = split_trailing_ellipsis_tokens(tokens)
+        if len(split_tokens) == len(tokens) or (base is not None and base.font_size >= max_size):
+            return None
+        if len(tokens) <= 2 and re.match(r"\.{2,}|…", tokens[0]):
+            return None  # 「……있을……」처럼 앞뒤가 모두 말줄임표인 짧은 말은 세로쓰기 판단에 맡긴다
+
+        def accept(lines: list[str]) -> bool:
+            # 내린 말줄임표 뒤에 다음 말이 이어 붙은 줄(「…… 오늘은」)은 쓰지 않는다
+            tails = [line for line in lines[1:] if re.match(r"\.{2,}|…", line)]
+            return bool(tails) and all(re.fullmatch(ELLIPSIS_TAIL, line) for line in tails)
+
+        candidate, _ = find_layout(
+            split_tokens,
+            min_line_count_override=source_min_lines or 2,
+            line_target=target_lines + 1,
+            accept=accept,
+        )
+        if candidate is None or (base is not None and candidate.font_size < base.font_size * ELLIPSIS_LINE_GAIN):
+            return None
+        return candidate
 
     layout: Layout | None = None
     best_overflow: Layout | None = None
@@ -3309,6 +3340,9 @@ def _choose_layout_raw(
                 and explicit_layout.font_size >= max(MIN_FIT_FONT_SIZE, int(layout.font_size * 0.45))
             ):
                 return explicit_layout
+        ellipsis_line_layout = find_ellipsis_line_layout(layout)
+        if ellipsis_line_layout is not None:
+            return ellipsis_line_layout
         # 낱말을 온전히 둔 배치가 있으면 그대로 쓴다. 글자가 아주 작아질 때만 낱말을 나눈 배치와 견준다
         if layout.font_size < max_size * WORD_SPLIT_FONT_RATIO:
             split_layout, _ = find_layout(explode_long_tokens(tokens))
@@ -3430,6 +3464,14 @@ def _choose_layout_raw(
                 return strict_layout
 
         return layout
+
+    ellipsis_line_layout = find_ellipsis_line_layout(None)
+    if ellipsis_line_layout is not None:
+        # 줄 수를 줄이면 말줄임표를 붙인 채로도 비슷한 크기로 들어가는 글은 그쪽을 쓴다
+        whole_layout, _ = find_layout(tokens, min_line_count_override=2)
+        if whole_layout is not None and ellipsis_line_layout.font_size < whole_layout.font_size * ELLIPSIS_LINE_GAIN:
+            return whole_layout
+        return ellipsis_line_layout
 
     if min_size > MIN_FIT_FONT_SIZE:
         natural_small_layout, natural_small_overflow = find_layout(tokens, MIN_FIT_FONT_SIZE)
@@ -3636,7 +3678,9 @@ def choose_layout(
                 return chunked
             return vertical
 
-    height_usage = layout.measured_height / max(1, layout.inner_rect[3])
+    # 줄을 따로 둔 말줄임표는 줄 수에서 뺀다. 넣으면 말줄임표를 내렸다는 이유로 세로쓰기 대상에서 빠진다.
+    word_line_count = sum(1 for line in layout.lines if not re.fullmatch(ELLIPSIS_TAIL, line.strip())) or len(layout.lines)
+    height_usage = layout.measured_height * word_line_count / max(1, len(layout.lines)) / max(1, layout.inner_rect[3])
     # 추가 세로쓰기 fallback: wlen이 6을 초과하지만 가로/explode로도 폰트가 작거나
     # 세로 safe rect 높이를 거의 쓰지 못하는 경우.
     if (
@@ -3645,7 +3689,7 @@ def choose_layout(
         and wlen <= 10
         and (
             layout.font_size <= MIN_FIT_FONT_SIZE + 2
-            or (len(layout.lines) <= 2 and height_usage <= 0.42)
+            or (word_line_count <= 2 and height_usage <= 0.42)
         )
     ):
         v_max = vertical_cap_for(max_font_size, is_unboxed, strict_max_font_size)
