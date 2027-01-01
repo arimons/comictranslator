@@ -2544,10 +2544,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   useEffect(() => () => clearTimeout(editorCommitTimerRef.current), []);
 
-  // 확대한 동안 캔버스 바깥(빈 곳, 왼쪽 도구)을 눌러도 캔버스의 빈 곳처럼 선택을 풀고 전체 보기로 돌아간다.
-  // 원본 창을 끌어 옮기는 동작과 구분하려고, 거의 움직이지 않고 뗐을 때만 닫는다.
+  // 박스를 골랐거나 확대한 동안 캔버스 바깥(오른쪽 패널을 포함한 빈 곳, 왼쪽 도구)을 눌러도 캔버스의 빈 곳처럼 선택을 풀고,
+  // 확대했다면 전체 보기로 돌아간다. 원본 창을 끌어 옮기는 동작과 구분하려고, 거의 움직이지 않고 뗐을 때만 푼다.
   useEffect(() => {
-    if (!floatingEditor) return undefined;
+    if (!floatingEditor && !selectedRegionId) return undefined;
     let down = null;
     const onDown = (event) => {
       down = event.isPrimary && event.button === 0 && releasesZoom(event.target) ? { x: event.clientX, y: event.clientY } : null;
@@ -2570,7 +2570,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onCancel, true);
     };
-  }, [floatingEditor]);
+  }, [floatingEditor, selectedRegionId]);
 
   const editorRegion = floatingEditor
     ? overlayControlItems(image, overlayGuidance).find((region) => overlayItemKey(region) === String(floatingEditor.rid))
