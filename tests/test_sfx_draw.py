@@ -204,6 +204,6 @@ def test_big_effects_titles_objects_and_scattered_pieces_keep_their_size():
     item = {"korean": "흥", "place": "머리 옆", "group": 1}
     assert sfx_draw.shrinkable(item, [item])
     assert not sfx_draw.shrinkable(item, [item, {**item}])
-    for change in ({"big": True}, {"korean": "제3화 / 제목"}, {"place": "스마트폰 화면"}, {"korean": ""}):
+    for change in ({"big": True}, {"korean": "제3화 / 제목"}, {"place": "스마트폰 화면"}, {"place": "왼쪽 책 띠지"}, {"korean": "~끝~"}, {"korean": ""}):
         other = {**item, **change}
         assert not sfx_draw.shrinkable(other, [other])

@@ -43,7 +43,7 @@ SPILL_RATIO = 0.04     # 다시 그린 글씨가 원문 자리에서 이만큼 �
 HANGUL_SCALE = 0.85    # 앱 글꼴 대사와 어울리도록 한글을 원문 글자보다 조금 작게 그리게 한다(넓이 비율)
 SHRINK = 0.85          # 고른 바탕의 작은 글씨를 이만큼 줄여 얹는다. 지시문으로는 모델이 원문 자리를 늘 꽉 채운다
 # 물건에 적힌 글씨는 물건 크기에 맞아야 하고, 설명 그림의 글씨는 옆 그림까지 함께 줄어든다
-ON_OBJECT = re.compile("간판|화면|알림|표지|네임택|명찰|문패|칠판|안내문|안내장|안내판|손에 든 안내|원고지|상자|설명도|티셔츠|등판|스웨터|현수막|깃발|포스터|메뉴|트럭|똥 그림|화살표|문자 메시지|달력|시간표|책등|그래프|그림 아래|작은 손그림")
+ON_OBJECT = re.compile("간판|화면|알림|표지|네임택|명찰|문패|칠판|안내문|안내장|안내판|손에 든 안내|원고지|상자|설명도|티셔츠|등판|스웨터|현수막|깃발|포스터|메뉴|트럭|똥 그림|화살표|문자 메시지|달력|시간표|책등|띠지|쇼핑백|팻말|메시지|날짜|캘린더|제목|그래프|그림 아래|작은 손그림")
 FLAT_RATIO = 0.93      # 글씨 둘레가 이보다 고르지 않으면 무늬나 그림 위로 보고 줄이지 않는다
 NEAR_RATIO = 0.08      # 목록의 상자에서 긴 변의 이 비율 안에 있는 변화만 그 효과음으로 본다
 PROMPT = """Edit this manga page. The Korean dialogue is already finished: leave every Korean word, bubble, panel and all artwork exactly as they are.
@@ -383,7 +383,7 @@ def shrinkable(item: dict, items: list[dict]) -> bool:
     """큰 효과음, 화 제목, 여러 조각으로 흩어진 효과음은 크기가 연출이라 줄이지 않는다."""
     if item.get("big") or not re.search("[가-힣]", item.get("korean") or "") or item["korean"].startswith("(") or ON_OBJECT.search(item.get("place") or ""):
         return False
-    if re.match(r"제\s*\d+\s*화", item["korean"]):
+    if re.match(r"제\s*\d+\s*화|[~(]*끝[~)]*$", item["korean"]):
         return False
     return item.get("group") is None or sum(other.get("group") == item["group"] for other in items) == 1
 
