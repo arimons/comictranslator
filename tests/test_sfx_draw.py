@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -133,3 +134,39 @@ def test_missed_handwritten_line_becomes_an_editable_box():
     assert list(boxes) == ["free:901"]
     assert boxes["free:901"]["text_override"] == "적어도\n북커버는\n씌워" and boxes["free:901"]["safe_text_rect"] == [5, 6, 120, 300]
     assert is_page_fixture({"job_id": "1_ai-erase_sfx00048", "fixed": True}) and not is_page_fixture({"job_id": "1_ai-erase_sfx00048"})
+
+
+def test_room_share_follows_letter_count_but_keeps_big_and_split_effects():
+    from scripts.sfx_draw import HANGUL_SCALE, room_share
+
+    short = {"group": 1, "reading": "よっこらしょ…", "korean": "영차…"}
+    assert room_share(short, [short]) == 0.35
+    same = {"group": 2, "reading": "すみません", "korean": "죄송합니다"}
+    assert room_share(same, [same]) == HANGUL_SCALE
+    assert room_share({**short, "big": True}, [short]) == 1.0
+    assert room_share(short, [short, dict(short)]) == 1.0
+
+
+def test_earlier_effects_survive_lettering_drawn_next_to_them(tmp_path):
+    import threading
+
+    from scripts.sfx_draw import drawn_elsewhere, keep_other_patches
+
+    state_path = tmp_path / "state.json"
+    mask = np.zeros((40, 40), np.uint8)
+    mask[5:15, 5:15] = 255
+    cv2.imwrite(str(tmp_path / "m.png"), mask)
+    old = {"id": "old_1", "job_id": "old", "scope": "area", "redraw_text": "쿵", "rect": [0, 0, 40, 40], "mask_png": "m.png"}
+    state_path.write_text(json.dumps({"patches": [old]}), encoding="utf-8")
+    record = {"restore_state_json": str(state_path)}
+    assert (drawn_elsewhere(record, "new", (40, 40)) == mask).all()
+    assert not drawn_elsewhere(record, "old", (40, 40)).any()
+
+    class App:
+        _RESTORE_STATE_LOCK = threading.Lock()
+        _restore_state = staticmethod(lambda rec: json.loads(Path(rec["restore_state_json"]).read_text(encoding="utf-8")))
+        write_json = staticmethod(lambda path, data: Path(path).write_text(json.dumps(data), encoding="utf-8"))
+
+    App.write_json(state_path, {"patches": [{"id": "new_1", "job_id": "new"}]})
+    keep_other_patches(App, record, [old], "new")
+    assert [patch["id"] for patch in App._restore_state(record)["patches"]] == ["old_1", "new_1"]

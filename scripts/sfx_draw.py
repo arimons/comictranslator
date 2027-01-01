@@ -38,11 +38,15 @@ WEAK_LEVEL, WEAK_AREA_RATIO = 18, 0.00005  # 상자 바로 곁(SLACK_RATIO)에�
 SLACK_RATIO = 0.03
 ART_RATIO = 0.06       # 글자 둘레가 이보다 많이 어두우면 그림 위의 글로 본다
 ERASE_PAD_RATIO = 0.012
+SPILL_RATIO = 0.04     # 다시 그린 글씨가 원문 자리에서 이만큼 벗어난 획까지 가져온다
+HANGUL_SCALE = 0.85    # 앱 글꼴 대사와 어울리도록 한글을 원문 글자보다 조금 작게 그리게 한다(넓이 비율)
 NEAR_RATIO = 0.08      # 목록의 상자에서 긴 변의 이 비율 안에 있는 변화만 그 효과음으로 본다
 PROMPT = """Edit this manga page. The Korean dialogue is already finished: leave every Korean word, bubble, panel and all artwork exactly as they are.
-Only replace the remaining Japanese lettering listed below with correctly formed Hangul, in place, at the same size, angle, colour and hand-drawn style.
+Only replace the remaining Japanese lettering listed below with correctly formed Hangul, in place, at the same angle, colour and hand-drawn style.
 Copy the look of the original lettering exactly: if its strokes are hollow outlines, grey, or have a white or double contour, the Hangul must be too.
 Match the stroke thickness as well: thin, light handwriting stays thin and light. Never make the Hangul bolder than the original.
+Letter size: one Hangul syllable is no larger than one kana of the original, and slightly smaller is better. Korean usually needs fewer letters, so the text
+takes up less room than the Japanese did. Do not enlarge or stretch it to fill the old space: keep it centred there and leave the rest as clean background.
 Remove every kana and kanji stroke of the listed lettering and restore the artwork behind it. Do not add any other marks.
 Pieces marked with the same word number are one sound effect drawn apart: draw at each place only the Hangul given for that piece.
 A single consonant such as ㅇ is a dropped final consonant: draw just that consonant, large, as a hand-brushed shape.
@@ -129,10 +133,35 @@ def art_texts(record: dict, original: np.ndarray, items: list[dict]) -> list[dic
     return found
 
 
-def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list[np.ndarray]:
+def drawn_elsewhere(record: dict, job_id: str | None, shape: tuple[int, int]) -> np.ndarray:
+    """다른 요청으로 이미 그려 얹은 효과음의 자리. 옆 글씨를 다시 그릴 때 이 자리까지 원본으로 되돌리면 효과음이 일본어로 돌아간다."""
+    taken = np.zeros(shape, np.uint8)
+    path = Path(record["restore_state_json"])
+    for patch in json.loads(path.read_text(encoding="utf-8")).get("patches", []) if path.exists() else []:
+        if patch.get("scope") != "area" or not patch.get("redraw_text") or patch.get("job_id") == job_id or patch.get("enabled") is False:
+            continue
+        mask = cv2.imread(str(path.parent / patch["mask_png"]), cv2.IMREAD_GRAYSCALE)
+        x, y, w, h = patch["rect"]
+        if mask is not None and mask.shape == (h, w):
+            taken[y:y + h, x:x + w] = np.maximum(taken[y:y + h, x:x + w], mask)
+    return taken
+
+
+def keep_other_patches(comic_app, record: dict, earlier: list[dict], job_id: str) -> None:
+    """합성하면서 같은 자리로 잘못 판단해 뺀 다른 요청의 패치를 새 패치 아래에 되돌린다. 흩어진 효과음은 외접 사각형이 넓어 겹친 것으로 잡힌다."""
+    with comic_app._RESTORE_STATE_LOCK:
+        state = comic_app._restore_state(record)
+        left = {patch["id"] for patch in state.get("patches", [])}
+        if all(patch["id"] in left for patch in earlier):
+            return
+        state["patches"] = earlier + [patch for patch in state["patches"] if patch.get("job_id") == job_id]
+        comic_app.write_json(record["restore_state_json"], state)
+
+
+def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int], extra: int = 0, job_id: str | None = None) -> list[np.ndarray]:
     """그림 위 글마다 원본으로 되돌려 보내고 결과를 가져올 자리. 옆 말풍선은 뺀다."""
     regions = json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", [])
-    zones = []
+    zones, taken = [], drawn_elsewhere(record, job_id, shape)
     for text in texts:
         balloons = np.zeros(shape, np.uint8)
         for region in regions:
@@ -140,14 +169,31 @@ def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int]) -> list
             if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") not in (text.get("hide"), text.get("own")):
                 cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
         balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
-        pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO))
+        pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO)) + (extra if text.get("korean") else 0)
         # 앱이 글씨보다 넓게 지운 곳은 zone으로 배경까지 원본에서 되살린다
         x, y, w, h = text.get("zone") or text["rect"]
         zone = np.zeros(shape, np.uint8)
         zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
-        zone[balloons > 0] = 0
+        # 둘레에서는 먼저 그린 효과음이, 글씨 자신의 자리에서는 이 글씨가 이긴다
+        around = taken.copy()
+        tx, ty, tw, th = text["rect"]
+        around[ty:ty + th, tx:tx + tw] = 0
+        zone[(balloons > 0) | (around > 0)] = 0
         zones.append(zone)
     return zones
+
+
+def room_share(item: dict, items: list[dict]) -> float:
+    """한국어가 원문 자리에서 차지할 넓이 비율. 모델은 글자 수가 줄어도 자리를 꽉 채워 글자를 키우므로 숫자로 알려 준다.
+
+    큰 효과음과 여러 조각으로 나눈 효과음은 그림의 크기가 중요하므로 줄이지 않는다.
+    """
+    if item.get("big") or sum(other["group"] == item["group"] for other in items) > 1:
+        return 1.0
+    source, target = (sum(char.isalnum() for char in text) for text in (item["reading"], item["korean"]))
+    if not source or not target:
+        return 1.0
+    return max(0.35, min(1.0, target / source) * HANGUL_SCALE)
 
 
 def build_prompt(items: list[dict], width: int, height: int, texts: list[dict] | None = None) -> str:
@@ -157,6 +203,8 @@ def build_prompt(items: list[dict], width: int, height: int, texts: list[dict] |
         spot = f"around {round((x + w / 2) / width * 100)}% from the left, {round((y + h / 2) / height * 100)}% from the top"
         korean = item["korean"].replace("\n", " / ")
         lines.append(f"- word {item['group']}: {item['reading']} -> {korean} ({spot}; {item.get('place', '')}{'; huge' if item.get('big') else ''})")
+        if (share := room_share(item, items)) < 1:
+            lines.append(f"  Size: the whole Korean text covers only about {round(share * 100)}% of the area the Japanese covered.")
         if item.get("style"):
             lines.append(style_line(item["style"]))
         if item["reading"].strip("….・!！") in {"ン", "ん"}:
@@ -359,7 +407,11 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     items = page["items"] + texts
     masks = change_masks(before, after, [item["rect"] for item in items])
     if texts:
-        masks[len(page["items"]):] = blend_erased(before, after, masks, erase_zones(record, texts, (height, width)))
+        zones = erase_zones(record, texts, (height, width), job_id=job_id)
+        # 한국어가 원문보다 길면 획이 자리 밖으로 나간다. 둘레에서는 실제로 바뀐 곳만 더 가져와 끝이 잘리지 않게 한다
+        around = erase_zones(record, texts, (height, width), round(max(height, width) * SPILL_RATIO), job_id)
+        zones = [np.maximum(zone, np.minimum(wide, mask)) for zone, wide, mask in zip(zones, around, masks[len(page["items"]):])]
+        masks[len(page["items"]):] = blend_erased(before, after, masks, zones)
         save_image(job_dir / "crop_after", after)
     kept = [(item, mask) for item, mask in zip(items, masks) if mask.any()]
     # 붙어 있는 조각은 변화가 한 덩어리로 잡혀 한쪽 마스크에만 들어간다. 자리 근처가 정말 그대로일 때만 알린다.
@@ -385,7 +437,9 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
         },
     }
     remove_patches(comic_app, record, job_id)  # 다시 합성하면 같은 그림의 이전 패치를 모두 바꾼다
+    earlier = comic_app._restore_state(record).get("patches", [])
     comic_app._accept_finished_restore_job(job, record)
+    keep_other_patches(comic_app, record, earlier, job_id)
     if texts:
         detach_erase_patches(comic_app, record, job_id, kept)
     attach_ink(comic_app, record, job_id, kept, before, after)
