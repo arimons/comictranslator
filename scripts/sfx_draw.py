@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -40,6 +41,10 @@ ART_RATIO = 0.06       # 글자 둘레가 이보다 많이 어두우면 그림 �
 ERASE_PAD_RATIO = 0.012
 SPILL_RATIO = 0.04     # 다시 그린 글씨가 원문 자리에서 이만큼 벗어난 획까지 가져온다
 HANGUL_SCALE = 0.85    # 앱 글꼴 대사와 어울리도록 한글을 원문 글자보다 조금 작게 그리게 한다(넓이 비율)
+SHRINK = 0.85          # 고른 바탕의 작은 글씨를 이만큼 줄여 얹는다. 지시문으로는 모델이 원문 자리를 늘 꽉 채운다
+# 물건에 적힌 글씨는 물건 크기에 맞아야 하고, 설명 그림의 글씨는 옆 그림까지 함께 줄어든다
+ON_OBJECT = re.compile("간판|화면|알림|표지|네임택|명찰|문패|칠판|안내문|안내장|안내판|손에 든 안내|원고지|상자|설명도|티셔츠|등판|스웨터|현수막|깃발|포스터|메뉴|트럭|똥 그림|화살표|문자 메시지|달력|시간표|책등|그래프|그림 아래|작은 손그림")
+FLAT_RATIO = 0.93      # 글씨 둘레가 이보다 고르지 않으면 무늬나 그림 위로 보고 줄이지 않는다
 NEAR_RATIO = 0.08      # 목록의 상자에서 긴 변의 이 비율 안에 있는 변화만 그 효과음으로 본다
 PROMPT = """Edit this manga page. The Korean dialogue is already finished: leave every Korean word, bubble, panel and all artwork exactly as they are.
 Only replace the remaining Japanese lettering listed below with correctly formed Hangul, in place, at the same angle, colour and hand-drawn style.
@@ -374,6 +379,69 @@ def attach_ink(comic_app, record: dict, job_id: str, kept: list[tuple[dict, np.n
         comic_app.write_json(record["restore_state_json"], state)
 
 
+def shrinkable(item: dict, items: list[dict]) -> bool:
+    """큰 효과음, 화 제목, 여러 조각으로 흩어진 효과음은 크기가 연출이라 줄이지 않는다."""
+    if item.get("big") or not re.search("[가-힣]", item.get("korean") or "") or item["korean"].startswith("(") or ON_OBJECT.search(item.get("place") or ""):
+        return False
+    if re.match(r"제\s*\d+\s*화", item["korean"]):
+        return False
+    return item.get("group") is None or sum(other.get("group") == item["group"] for other in items) == 1
+
+
+def shrink_lettering(image: np.ndarray, rect: list[int], done: np.ndarray | None = None, scale: float = SHRINK) -> tuple[np.ndarray, np.ndarray] | None:
+    """고른 바탕 위의 글씨를 바탕색으로 메우고 줄여서 가운데에 다시 놓는다. 새 그림과 줄인 획의 마스크를 돌려주고, 무늬 위면 None.
+
+    done은 옆 글씨를 줄이면서 이미 손댄 획이다. 붙어 있는 글씨가 두 번 줄지 않게 뺀다.
+    """
+    height, width = image.shape[:2]
+    unit = max(height, width) / 2160
+    pad, near, below = round(40 * unit), 14 * unit, 45 * unit
+    x, y, w, h = rect
+    left, top, right, bottom = max(0, x - pad), max(0, y - pad), min(width, x + w + pad), min(height, y + h + pad + round(30 * unit))
+    crop = image[top:bottom, left:right]
+    if (crop.max(axis=2).astype(int) - crop.min(axis=2) > 40).mean() > 0.05:
+        return None  # 색이 있는 바탕은 회색 기준으로 메울 수 없다
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    x, y = x - left, y - top
+    paper = int(np.bincount(gray[max(0, y):y + h, max(0, x):x + w].ravel(), minlength=256).argmax())
+    contrast = np.abs(gray.astype(int) - paper)
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(cv2.dilate((contrast > 18).astype(np.uint8), np.ones((3, 3), np.uint8)))
+    touched = np.zeros(gray.shape, bool) if done is None else done[top:bottom, left:right] > 0
+    strokes, peaks, dots = np.zeros(gray.shape, np.uint8), [], 0
+    for index in range(1, count):
+        a, b, cw, ch, _area = stats[index]
+        cx, cy = centers[index]
+        if a <= 0 or b <= 0 or a + cw >= gray.shape[1] or b + ch >= gray.shape[0]:
+            continue  # 가장자리에 닿는 선은 말풍선이나 그림이다
+        if touched[labels == index].any():
+            continue
+        if x - near <= cx <= x + w + near and y - near <= cy <= y + h + below:
+            strokes[labels == index] = 1
+            peaks.append(int(contrast[labels == index].max()))
+            dots += max(cw, ch) < 16 * unit
+    ys, xs = np.nonzero(strokes)
+    if len(xs) < 60 * unit * unit:
+        return None
+    if sum(peak < max(peaks) * 0.6 for peak in peaks) >= 4 or dots >= 12:
+        return None  # 글씨보다 옅은 덩어리나 작은 점이 여럿이면 물방울·망점 무늬다
+    hull = np.zeros(gray.shape, np.uint8)
+    cv2.fillConvexPoly(hull, cv2.convexHull(np.stack([xs, ys], 1).astype(np.int32)), 1)
+    rest = (hull > 0) & (strokes == 0) & ~touched
+    if rest.any() and (contrast[rest] <= 12).mean() < FLAT_RATIO:
+        return None
+    hole = cv2.dilate(strokes, np.ones((5, 5), np.uint8))
+    base = cv2.inpaint(crop, hole, 5, cv2.INPAINT_TELEA).astype(np.float32)
+    far = (np.abs(base - paper) >= 14).any(axis=2) & (hole > 0)
+    base[far] = paper
+    move = np.float32([[scale, 0, (1 - scale) * (xs.min() + xs.max() + 1) / 2], [0, scale, (1 - scale) * (ys.min() + ys.max() + 1) / 2]])
+    size = (crop.shape[1], crop.shape[0])
+    ink = cv2.GaussianBlur((crop.astype(np.float32) - base) * hole[..., None], (0, 0), 0.5)
+    result, mask = image.copy(), np.zeros((height, width), np.uint8)
+    result[top:bottom, left:right] = np.clip(base + cv2.warpAffine(ink, move, size, flags=cv2.INTER_CUBIC), 0, 255).astype(np.uint8)
+    mask[top:bottom, left:right] = (cv2.warpAffine(hole * 255, move, size) > 0).astype(np.uint8) * 255
+    return result, mask
+
+
 def typed_boxes(texts: list[dict], height: int) -> dict[str, dict]:
     """앱이 놓친 말풍선 밖 손글씨 대사(`typed`)를 편집할 수 있는 자유 글상자로 만든다. 번호는 그림 글씨 번호와 겹치지 않게 901부터."""
     boxes = {}
@@ -405,6 +473,11 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     height, width = before.shape[:2]
     texts = page.get("art_texts") or []
     items = page["items"] + texts
+    done = np.zeros((height, width), np.uint8)
+    for item in items:
+        if shrinkable(item, items) and (small := shrink_lettering(after, item["rect"], done)):
+            after, done = small[0], np.maximum(done, small[1])
+    save_image(job_dir / "crop_after", after)
     masks = change_masks(before, after, [item["rect"] for item in items])
     if texts:
         zones = erase_zones(record, texts, (height, width), job_id=job_id)

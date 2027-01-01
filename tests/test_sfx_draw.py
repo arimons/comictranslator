@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from scripts import sfx_draw
 from scripts.sfx_draw import art_texts, blend_erased, build_prompt, change_masks, erase_zones, typed_boxes
 
 
@@ -170,3 +171,39 @@ def test_earlier_effects_survive_lettering_drawn_next_to_them(tmp_path):
     App.write_json(state_path, {"patches": [{"id": "new_1", "job_id": "new"}]})
     keep_other_patches(App, record, [old], "new")
     assert [patch["id"] for patch in App._restore_state(record)["patches"]] == ["old_1", "new_1"]
+
+
+def _page_with_text(paper=255):
+    image = np.full((2160, 1530, 3), paper, np.uint8)
+    cv2.rectangle(image, (500, 500), (560, 700), (0, 0, 0), -1)
+    return image
+
+
+def test_lettering_on_flat_paper_is_shrunk_around_its_center():
+    small, mask = sfx_draw.shrink_lettering(_page_with_text(200), [450, 470, 160, 260])
+    ys, _xs = np.nonzero(small[..., 0] < 100)
+    assert 165 <= ys.max() - ys.min() <= 176 and abs((ys.max() + ys.min()) / 2 - 600) <= 2
+    assert abs(int(small[505, 530, 0]) - 200) <= 2 and mask[600, 530] == 255
+
+
+def test_lettering_is_not_shrunk_twice_or_on_dots_or_color():
+    image, rect = _page_with_text(), [450, 470, 160, 260]
+    small, mask = sfx_draw.shrink_lettering(image, rect)
+    assert sfx_draw.shrink_lettering(small, rect, mask) is None
+    dotted = image.copy()
+    for y in range(480, 730, 20):
+        for x in (480, 585):
+            cv2.circle(dotted, (x, y), 4, (0, 0, 0), -1)
+    assert sfx_draw.shrink_lettering(dotted, rect) is None
+    colored = image.copy()
+    colored[image[..., 0] == 255] = (60, 160, 250)
+    assert sfx_draw.shrink_lettering(colored, rect) is None
+
+
+def test_big_effects_titles_objects_and_scattered_pieces_keep_their_size():
+    item = {"korean": "흥", "place": "머리 옆", "group": 1}
+    assert sfx_draw.shrinkable(item, [item])
+    assert not sfx_draw.shrinkable(item, [item, {**item}])
+    for change in ({"big": True}, {"korean": "제3화 / 제목"}, {"place": "스마트폰 화면"}, {"korean": ""}):
+        other = {**item, **change}
+        assert not sfx_draw.shrinkable(other, [other])
