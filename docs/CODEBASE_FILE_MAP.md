@@ -39,7 +39,7 @@ NEW_COMIC_TRANSLATOR/
 │   ├── series_translate.py     # 권 단위 LLM 스크리닝 및 선별 페이지 이미지 통번역
 │   ├── sfx_draw.py             # 확인한 목록대로 효과음만 다시 그려 대사 아래층에 얹기(유료)
 │   ├── running_title.py        # 쪽마다 되풀이되는 작품 제목을 찾아 한글 그림 하나로 통일
-│   ├── site_watermark.py       # 수집 사이트가 찍은 반투명 글자를 걷어 내고 밑그림 복원
+│   ├── site_watermark.py       # 수집 사이트가 찍은 반투명 글자를 걷어 내고 밑그림 복원 그림자가 있어 색이 여러 가지인 글자는 화소마다 색과 투명도를 구한다.
 │   ├── sfx_screen.py           # 그리기 전 효과음 스크리닝 목록(이미지 생성 없음)
 │   ├── series_triage.py        # 썸네일 시트 기반 특별 페이지(표지·컬러 등) 저비용 선별
 │   ├── cover_title_redraw.py   # 표지 작품명 크롭 단독 이미지 편집 재그리기

@@ -50,3 +50,24 @@ def test_marks_survive_saving(tmp_path):
     size, loaded = sw.load_marks(tmp_path / "marks.npz")
     assert size == (800, 800) and loaded[0]["rect"] == marks[0]["rect"]
     assert np.array_equal(loaded[0]["alpha"], marks[0]["alpha"])
+
+
+def shadow_stamp(page):
+    """어두운 그림자가 딸린 글자: 화소마다 색이 다르다."""
+    for shift, color in ((2, np.array([40, 40, 40], np.float32)), (0, COLOR)):
+        ink = np.zeros(page.shape[:2], np.uint8)
+        cv2.putText(ink, "D L R A W", (PLACE[0] + shift, PLACE[1] + 30 + shift), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 255, 5, cv2.LINE_AA)
+        alpha = ink[..., None] / 255 * 0.5
+        page = np.clip(page * (1 - alpha) + color * alpha + 0.5, 0, 255).astype(np.uint8)
+    return page
+
+
+def test_recovers_artwork_under_letters_with_shadow():
+    plain = [backdrop(n) for n in range(60)]
+    pages = [shadow_stamp(page) for page in plain]
+    marks = sw.find_marks(pages)
+    assert len(marks) == 1 and marks[0]["color"].ndim == 3
+    x, y, w, h = marks[0]["rect"]
+    for before, page in zip(plain, pages):
+        error = np.abs(sw.restore(page[y:y + h, x:x + w], marks[0]).astype(int) - before[y:y + h, x:x + w])
+        assert error.mean() < 4

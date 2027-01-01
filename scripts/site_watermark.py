@@ -76,13 +76,19 @@ def measure_mark(gray_pages: list[np.ndarray], common: np.ndarray, box: np.ndarr
     # 흰 바탕 쪽에서 화소마다 얼마나 진하게 찍혔는지 잰다(글자 가장자리는 옅다)
     edge = np.concatenate([crops[:, :3].reshape(len(crops), -1), crops[:, -3:].reshape(len(crops), -1)], 1)
     white = crops[(edge.min(1) > 245) & (crops.min((1, 2, 3)) > 255 - (255 - color.min()) * opacity - 20)]
-    if len(white) < 3:
-        return None
+    rect = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
+    shaded = fit_each_pixel(crops, shape)
+    if len(white) < 3:  # 그림자나 테두리가 있어 한 가지 색이 아닌 글자
+        return shaded and {"rect": rect, "tint": shape, **shaded}
     plain = np.median(white, axis=0)
     darkest = int(np.argmin(color))
     alpha = np.clip((254 - plain[..., darkest]) / (254 - color[darkest]), 0, opacity * 1.05)
     alpha[alpha < 0.012] = 0
-    return {"rect": [int(x0), int(y0), int(x1 - x0), int(y1 - y0)], "tint": shape, "alpha": alpha.astype(np.float32), "color": color.astype(np.float32)}
+    if shaded:  # 검은 바탕에 찍혔을 때의 색이 한 가지 색으로 본 것과 크게 다르면 화소별로 구한 쪽을 쓴다
+        gap = np.abs(shaded["alpha"][..., None] * shaded["color"] - alpha[..., None] * color).max(2)
+        if gap[shaded["alpha"] > 0.1].mean() > 15:
+            return {"rect": rect, "tint": shape, **shaded}
+    return {"rect": rect, "tint": shape, "alpha": alpha.astype(np.float32), "color": color.astype(np.float32)}
 
 
 def alike(tint: np.ndarray, shape: np.ndarray) -> float:
@@ -114,6 +120,36 @@ def fit_opacity(crops: np.ndarray, shape: np.ndarray, core: np.ndarray, near: np
     if not 0.05 < opacity < 0.8:
         return None
     return opacity, np.clip(np.array(offsets) / opacity, 0, 255)
+
+
+def fit_each_pixel(crops: np.ndarray, shape: np.ndarray) -> dict | None:
+    """글자색이 여러 가지일 때 화소마다 투명도와 색을 따로 구한다. 세로 띠마다 바탕이 고른 쪽만 모아 밝기 변화를 맞춘다."""
+    height, width = shape.shape
+    reach = cv2.dilate((shape > 4).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    alpha, color = np.zeros((height, width), np.float32), np.zeros((height, width, 3), np.float32)
+    for left in range(0, width, 8):
+        near = slice(max(0, left - 10), min(width, left + 18))
+        around = ~reach[:, near]
+        if not reach[:, left:left + 8].any():
+            continue
+        outside = crops[:, :, near][:, around]
+        if outside.shape[1] < 40:
+            return None
+        flat = outside.std(1).max(1) < 10
+        ground = outside[flat].mean((1, 2))
+        dark, bright = ground < 60, ground > 235
+        if dark.sum() < 3 or bright.sum() < 3:
+            return None
+        part = crops[flat][:, :, left:left + 8]
+        low, high = np.median(part[dark], 0), np.median(part[bright], 0)
+        ground_low, ground_high = np.median(ground[dark]), np.median(ground[bright])
+        slope = ((high - low) / (ground_high - ground_low)).mean(2)
+        opacity = np.clip(1 - slope, 0, 0.9)
+        opacity[(opacity < 0.012) | ~reach[:, left:left + 8]] = 0
+        alpha[:, left:left + 8] = opacity
+        offset = low - ground_low * (1 - opacity)[..., None]
+        color[:, left:left + 8] = np.clip(offset / np.maximum(opacity, 0.012)[..., None], 0, 255)
+    return {"alpha": alpha, "color": color}
 
 
 def restore(crop: np.ndarray, mark: dict) -> np.ndarray:
@@ -246,7 +282,7 @@ def main() -> None:
         for number, mark in enumerate(marks, 1):
             sample = folder / f"sample_{number}.png"
             write_sample(pages, places[number], mark, sample)
-            print(f"{number}. 자리 {mark['rect']} · 투명도 {float(mark['alpha'].max()):.2f} · 색(BGR) {[round(float(v)) for v in mark['color']]} · {len(places[number])}쪽 · 견본 {sample}")
+            print(f"{number}. 자리 {mark['rect']} · 투명도 {float(mark['alpha'].max()):.2f} · 색(BGR) {[round(float(v)) for v in np.asarray(mark['color']).reshape(-1, 3).max(0)]} · {len(places[number])}쪽 · 견본 {sample}")
         return
     import app as comic_app
 
