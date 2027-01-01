@@ -4,7 +4,8 @@
 단계(--stage, 기본 all):
   screen  쪽마다 비전 모델이 1차로 찾고, 찾은 상자를 그린 그림으로 빠진 조각·틀린 항목을 다시 확인한다.
           work/json/<id>_sfx.json에 저장한다. 파일이 있으면 건너뛰므로 중단 뒤 이어서 실행할 수 있다.
-          마지막으로 쪽을 겹치는 6조각으로 확대하고 대비를 올려, 옅은 글·칠판 글씨·구석의 작은 글을 한 번 더 찾는다.
+          쪽을 겹치는 6조각으로 확대하고 대비를 올려, 옅은 글·칠판 글씨·구석의 작은 글을 한 번 더 찾는다.
+          마지막으로 원본 한 장만 놓고 상자를 다시 잡고(refine), 글씨를 하나씩 확대해 읽기와 번역을 다시 정한다.
   left    지금 완성본에 남은 일본어만 6조각으로 다시 찾아 work/json/<id>_sfx_left.json에 따로 저장한다(그린 뒤 점검용).
           확인을 마친 _sfx.json은 바꾸지 않는다. 직접 실행할 때만 돈다.
   typed   앱이 대사로 잡아 앱 글꼴로 넣은 글 가운데 인쇄체가 아닌 글씨(손글씨 대사·숨소리·효과음, 화 제목, 칠판·간판·옷)를 골라
@@ -19,11 +20,13 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 import sys
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import cv2
@@ -74,6 +77,25 @@ Check it strictly and return the full corrected list: add pieces that were misse
 hold no Japanese lettering, fix boxes that cut off strokes, and fix wrong readings or unnatural Korean.
 """ + RULES + "\n" + FORMAT
 
+REFINE = """The image is one Japanese manga page (read right to left). Below is a rough candidate list of lettering that an artist will redraw in Korean.
+Its boxes are often shifted or split and some readings are wrong. Make the FINAL list by looking at the picture itself.
+Include every piece of HAND-DRAWN lettering: sound effects and mimetic words (big and small), handwritten mumbles and asides, sighs, writing on things, drawn chapter titles.
+Exclude: dialogue, thoughts and narration set in a regular printed typeface (even bold), furigana, page numbers, credits, website watermarks, drawing strokes and motion lines.
+One word or phrase is ONE item, but letters of one word that stand far apart are separate items; the same sound drawn at separate places is separate items.
+Read each one again letter by letter, including the small ッ ァ and the dakuten.
+Candidates: {items}
+Return JSON only: {"items": [{"reading": "…", "korean": "<short natural Korean for this scene; keep a good candidate>", "kind": "sfx|text", "big": false,
+ "place": "<where, in Korean, short>", "scene": "<in Korean, max 15 characters>", "box_2d": [ymin, xmin, ymax, xmax]}]}
+box_2d is normalized 0-1000 on this image and must tightly enclose ALL strokes of that piece and nothing else. big is true only for lettering that
+dominates a panel. "text" is for handwritten phrases and writing on things, "sfx" for sounds and mimetic words."""
+REREAD = """Image 1 is a Japanese manga page (read right to left). Image 2 shows {n} numbered close-ups of hand-drawn lettering cut from it.
+For every number, read the letters strictly as drawn in the close-up (kana one by one, with dakuten, handakuten, small ッ ァ ィ ゥ ォ, ー and …).
+Similar shapes are easily confused: シ/ツ, ソ/ン, ス/フ/ワ/ク, ボ/ポ/ホ, ゴ/コ, ヒ/ピ/ビ, サ/ザ/ガ.
+Then find it on image 1, see what happens there, and give the Korean that a professionally lettered Korean edition would use: a short natural
+onomatopoeia or mimetic word for sounds (no transliteration, no invented syllables), a natural spoken phrase for handwriting. Use the same Korean for
+the same word with the same meaning. When one word is scattered over several close-ups, split its Korean over them.
+Return JSON only: {"items": [{"n": 1, "reading": "…", "korean": "…"}]}
+If a close-up holds no hand-drawn letters, or only dialogue in a printed typeface, or a website watermark, return reading "" for it."""
 TILES = """Images 1 to 6 are overlapping enlarged parts of ONE manga page (left and right of the top, middle and bottom), with contrast raised so
 that faint lettering shows. Image 7 is the untouched Japanese original of the whole page. The dialogue has already been replaced with Korean.
 List every piece of Japanese lettering still visible on images 1 to 6. Look especially for what is easily overlooked: white letters on gray,
@@ -172,6 +194,73 @@ def find_typed(project: Path, image_id: str, original: np.ndarray, model: str, r
             picked.append({"group": 900 + number, "kind": "sfx", "reading": text["reading"], "full": text["reading"], "korean": str(item.get("korean") or text["korean"]).strip(),
                            "typed_korean": text["korean"], "place": str(item.get("place") or ""), "scene": "", "big": bool(item.get("big")), "rect": text["rect"], "hide": text["hide"]})
     return picked + painted_asides(texts, original, {item["group"] - 900 for item in picked})
+
+
+def close_ups(original: np.ndarray, items: list[dict], cell: int = 300, columns: int = 5) -> np.ndarray:
+    """글씨마다 번호를 붙여 확대한 그림을 한 장에 모은다."""
+    cells = []
+    for number, item in enumerate(items, 1):
+        x, y, w, h = item["rect"]
+        pad = max(12, round(0.12 * max(w, h)))
+        crop = original[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+        scale = cell / max(crop.shape[:2])
+        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)[:cell, :cell]
+        canvas = np.full((cell + 40, cell + 10, 3), 255, np.uint8)
+        canvas[38:38 + crop.shape[0], :crop.shape[1]] = crop
+        cv2.putText(canvas, str(number), (2, 32), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 255), 3)
+        cells.append(canvas)
+    cells += [np.full((cell + 40, cell + 10, 3), 255, np.uint8)] * (-len(cells) % columns)
+    return np.vstack([np.hstack(cells[i:i + columns]) for i in range(0, len(cells), columns)])
+
+
+def refine(original: np.ndarray, candidates: list[dict], model: str, retries: list[str]) -> list[dict]:
+    """여러 그림을 함께 준 요청의 상자는 자주 빗나간다. 원본 한 장만 놓고 목록과 상자를 다시 정하고, 확대한 글씨로 읽기와 번역을 다시 정한다."""
+    if not candidates:
+        return []
+    height, width = original.shape[:2]
+    zoom = max(1.0, min(1.5, 2100 / height))
+    listed = [{"reading": item["full"] or item["reading"], "korean": item["korean"], "rough_box_2d": [round(1000 * v) for v in (
+        item["rect"][1] / height, item["rect"][0] / width, (item["rect"][1] + item["rect"][3]) / height, (item["rect"][0] + item["rect"][2]) / width)]} for item in candidates]
+    with tempfile.TemporaryDirectory() as tmp:
+        page, sheet = str(Path(tmp) / "page.jpg"), str(Path(tmp) / "close.jpg")
+        cv2.imwrite(page, cv2.resize(original, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        items = clean_items(ask_model([page], REFINE.replace("{items}", json.dumps(listed, ensure_ascii=False)), model, retries), width, height)
+        if not items:
+            return []
+        cv2.imwrite(sheet, close_ups(original, items), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        data = ask_model([page, sheet], REREAD.replace("{n}", str(len(items))), model, retries)
+    answers = {answer.get("n"): answer for answer in (data.get("items") if isinstance(data, dict) else data) or [] if isinstance(answer, dict)}
+    kept = []
+    for number, item in enumerate(items, 1):
+        answer = answers.get(number)
+        if answer is not None:
+            item["reading"] = item["full"] = str(answer.get("reading") or "").strip()
+            item["korean"] = str(answer.get("korean") or item["korean"]).strip()
+        if item["reading"]:
+            kept.append({**item, "group": len(kept) + 1})
+    return kept
+
+
+def link_typed(items: list[dict], typed: list[dict]) -> tuple[list[dict], list[dict]]:
+    """앱이 이미 대사로 넣은 글과 같은 글씨는 앱 글자를 숨길 수 있게 from_dialogue로 옮긴다. (남은 효과음, 대사로 들어간 글씨)를 돌려준다."""
+    def plain(text: str) -> str:
+        return re.sub(r"[\W_ー]+", "", text)
+
+    rest, linked = [], []
+    for item in items:
+        best = None
+        for text in typed:
+            share = overlap_share(item["rect"], text["rect"])
+            same = SequenceMatcher(None, plain(item["reading"]), plain(text["reading"])).ratio() if plain(text["reading"]) else 0
+            size = item["rect"][2] * item["rect"][3] / max(1, text["rect"][2] * text["rect"][3])
+            # 읽기가 달라도 자리가 꼭 맞으면 같은 글씨다
+            if (share > 0.5 and (same > 0.45 or 0.5 < size < 2)) or (share > 0.3 and same > 0.75):
+                best = max(best or (0, text), (share, text), key=lambda pair: pair[0])
+        if best:
+            linked.append({**item, "group": 900 + item["group"], "kind": "sfx", "typed_korean": best[1]["korean"], "hide": best[1]["hide"]})
+        else:
+            rest.append(item)
+    return rest, linked
 
 
 def tile_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:
@@ -443,7 +532,13 @@ def main() -> None:
             if target.exists() and not args.force:
                 return "이미 있음"
             result = screen_page(page_path(project, image_id), original_path(project, image_id), args.model, retries)
-            result["from_dialogue"] = find_typed(project, image_id, cv2.imread(str(original_path(project, image_id))), args.model, retries)
+            original = cv2.imread(str(original_path(project, image_id)))
+            typed = find_typed(project, image_id, original, args.model, retries)
+            drawn = refine(original, result["items"] + [item for item in typed if item.get("hide")], args.model, retries)
+            result["items"], linked = link_typed(drawn, typed_texts(project, image_id))
+            for item in result["items"]:
+                item["presets"] = [preset["text"] for preset in known_renderings(item["full"])] if item["kind"] == "sfx" else []
+            result["from_dialogue"] = linked + [item for item in typed if item.get("kind") == "aside" and item.get("own") not in {found["hide"] for found in linked}]
             with lock:
                 target.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
             return " / ".join(f"{i['reading']}→{i['korean']}" for i in result["items"] + result["from_dialogue"]) or "없음"

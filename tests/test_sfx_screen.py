@@ -124,3 +124,14 @@ def test_typed_texts_cover_strokes_missing_from_lines(tmp_path):
     (folder / "p_text_groups.json").write_text(json.dumps([{"cluster_id": 3, "lines": [{"bbox": [1129, 1964, 33, 59]}], "tight_rect": [1110, 1677, 135, 354]}]), encoding="utf-8")
     (folder / "p_integrated.json").write_text(json.dumps({"clusters": [{"source_region_ref": "tg:3", "text": "ブーーッ", "text_translated": "뿌ーー"}]}), encoding="utf-8")
     assert typed_texts(tmp_path, "p")[0]["rect"] == [1110, 1677, 135, 354]
+
+
+def test_lettering_typed_by_the_app_is_linked_for_hiding():
+    item = {"group": 1, "kind": "sfx", "reading": "ザワ…", "full": "ザワ…", "korean": "술렁…", "rect": [100, 100, 60, 90]}
+    far = {**item, "group": 2, "rect": [500, 500, 60, 90]}
+    inside_balloon = {**item, "group": 3, "reading": "もう!", "rect": [300, 300, 20, 30]}
+    typed = [{"hide": "tg:1", "reading": "ザワ", "korean": "웅성", "rect": [95, 95, 70, 100]},
+             {"hide": "tg:2", "reading": "そんなに急がなくても", "korean": "그렇게", "rect": [250, 250, 200, 300]}]
+    rest, linked = sfx_screen.link_typed([item, far, inside_balloon], typed)
+    assert [i["group"] for i in rest] == [2, 3]
+    assert [(i["hide"], i["typed_korean"], i["korean"]) for i in linked] == [("tg:1", "웅성", "술렁…")]

@@ -93,3 +93,17 @@ def test_region_read_from_the_watermark_is_found_by_its_letters(tmp_path):
     path = tmp_path / "1_regions.json"  # 흰 칸 전체가 영역이 된 경우와, 대사까지 묶인 경우
     path.write_text('{"regions": [{"region_ref": "tg:1", "flood_rect": [0, 0, 900, 700]}, {"region_ref": "tg:2"}, {"region_ref": "tg:1,2"}]}')
     assert sw.read_as_text({"regions_json": str(path)}, [88, 6, 218, 52]) == {"tg:1": [98, 6, 200, 40]}
+
+
+def test_panel_border_that_always_crosses_the_letters():
+    """칸 선이 늘 같은 자리를 지나 글자 둘레가 통째로 흰 쪽이 없어도 찾는다."""
+    def bordered(number):
+        page = backdrop(number)
+        cv2.line(page, (620 + number % 5 * 8, 700), (620 + number % 5 * 8, 799), (0, 0, 0), 4)
+        return page
+    plain = [bordered(n) for n in range(40)]
+    pages = [stamp(page) for page in plain]
+    mark = sw.find_marks(pages)[0]
+    x, y, w, h = mark["rect"]
+    for before, page in zip(plain, pages):
+        assert np.abs(sw.restore(page[y:y + h, x:x + w], mark).astype(int) - before[y:y + h, x:x + w]).mean() < 4

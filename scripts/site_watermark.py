@@ -81,9 +81,16 @@ def measure_mark(gray_pages: list[np.ndarray], common: np.ndarray, box: np.ndarr
     white = crops[(edge.min(1) > 245) & (crops.min((1, 2, 3)) > 255 - (255 - color.min()) * opacity - 20)]
     rect = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
     shaded = fit_each_pixel(crops, shape)
-    if len(white) < 3:  # 그림자나 테두리가 있어 한 가지 색이 아닌 글자
-        return shaded and {"rect": rect, "tint": shape, **shaded}
-    plain = np.median(white, axis=0)
+    if len(white) >= 3:
+        plain = np.median(white, axis=0)
+    elif shaded:  # 그림자나 테두리가 있어 한 가지 색이 아닌 글자
+        return {"rect": rect, "tint": shape, **shaded}
+    else:
+        # 칸 선이 늘 글자를 가로질러 통째로 흰 쪽이 없는 책. 화소마다 흰 바탕에 찍힌 쪽의 값을 모은다
+        plain = np.percentile(crops, 97, axis=0)
+        if (plain[~near].min(-1) > 248).mean() < 0.95:
+            return None
+        plain[~near] = 254
     darkest = int(np.argmin(color))
     alpha = np.clip((254 - plain[..., darkest]) / (254 - color[darkest]), 0, opacity * 1.05)
     alpha[alpha < 0.012] = 0
