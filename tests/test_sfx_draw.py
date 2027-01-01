@@ -5,7 +5,7 @@ import json
 import cv2
 import numpy as np
 
-from scripts.sfx_draw import art_texts, blend_erased, build_prompt, change_masks, erase_zones
+from scripts.sfx_draw import art_texts, blend_erased, build_prompt, change_masks, erase_zones, typed_boxes
 
 
 def test_changes_go_to_nearest_box_and_far_changes_are_dropped():
@@ -123,3 +123,13 @@ def test_lettering_on_balloon_outline_is_not_cut(tmp_path):
         page[150, 180] = 7  # 말풍선 안 대사는 그대로 남아야 한다
         apply_restore_patches(page, tmp_path / "state.json", bubbles=balloon)
         assert page[150, 115, 0] == expected and page[150, 95, 0] == 0 and page[150, 180, 0] == 7
+
+
+def test_missed_handwritten_line_becomes_an_editable_box():
+    """앱이 놓친 손글씨 대사는 그림이 아니라 고칠 수 있는 글상자로 들어가고, 지운 자리는 영역을 다시 적용해도 남는다."""
+    from pipeline.background_restore import is_page_fixture
+
+    boxes = typed_boxes([{"rect": [1, 2, 30, 90], "korean": ""}, {"rect": [5, 6, 70, 80], "korean": "", "typed": "적어도 북커버는 씌워"}], 1860)
+    assert list(boxes) == ["free:901"]
+    assert boxes["free:901"]["text_override"] == "적어도 북커버는 씌워" and boxes["free:901"]["safe_text_rect"] == [5, 6, 70, 80]
+    assert is_page_fixture({"job_id": "1_ai-erase_sfx00048", "fixed": True}) and not is_page_fixture({"job_id": "1_ai-erase_sfx00048"})

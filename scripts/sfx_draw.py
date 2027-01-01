@@ -288,6 +288,8 @@ def detach_erase_patches(comic_app, record: dict, job_id: str, kept: list[tuple[
                 patch.pop("scope", None)
                 patch["region_rect"] = item["rect"]
                 patch["pending_sfx_rects"] = [list(cv2.boundingRect(mask))]
+                if item.get("typed"):
+                    patch["fixed"] = True  # 앱이 영역으로 잡지 못한 글이라 짝이 되는 영역이 없다
         comic_app.write_json(record["restore_state_json"], state)
 
 
@@ -322,6 +324,13 @@ def attach_ink(comic_app, record: dict, job_id: str, kept: list[tuple[dict, np.n
             cv2.imwrite(str(base / name), lettering_ink(before, after, mask, item["rect"])[y:y + h, x:x + w])
             patch["ink_png"] = name
         comic_app.write_json(record["restore_state_json"], state)
+
+
+def typed_boxes(texts: list[dict], height: int) -> dict[str, dict]:
+    """앱이 놓친 말풍선 밖 손글씨 대사(`typed`)를 편집할 수 있는 자유 글상자로 만든다. 번호는 그림 글씨 번호와 겹치지 않게 901부터."""
+    return {f"free:{901 + index}": {"text_override": text["typed"], "safe_text_rect": text.get("box") or text["rect"], "font_style": "handwritten",
+                                    "font_size": text.get("size") or round(height / 62), "force_horizontal": True, "force_vertical": False}
+            for index, text in enumerate(text for text in texts if text.get("typed"))}
 
 
 def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[str]:
@@ -369,6 +378,9 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
         detach_erase_patches(comic_app, record, job_id, kept)
     attach_ink(comic_app, record, job_id, kept, before, after)
     hidden = {text["hide"]: {"text_override": ""} for text in texts if text.get("hide")}
+    guidance = comic_app.load_json(record["overlay_guidance_json"], default={}) if "overlay_guidance_json" in record else {}
+    # 이미 있는 글상자는 사람이 고쳤을 수 있으므로 덮어쓰지 않는다
+    hidden |= {ref: box for ref, box in typed_boxes(texts, height).items() if ref not in (guidance.get("regions_by_ref") or {})}
     if hidden:
         from pipeline.region_refs import legacy_digest
 

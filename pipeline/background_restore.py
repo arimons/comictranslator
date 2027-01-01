@@ -497,7 +497,7 @@ PAGE_FIXTURE_TAGS = ("_ai-erase_title", "_ai-erase_sitemark")
 
 def is_page_fixture(patch: dict[str, Any]) -> bool:
     """영역을 다시 분석하거나 나눠도 남겨야 하는 패치인가. 대사 영역과 짝이 없으므로 영역 유무로 정리하지 않는다."""
-    return str(patch.get("job_id") or "").endswith(PAGE_FIXTURE_TAGS)
+    return patch.get("fixed") is True or str(patch.get("job_id") or "").endswith(PAGE_FIXTURE_TAGS)
 
 
 def bubbles_over_redraw(patch: dict[str, Any], bubbles: list[list] | None, x: int, y: int, pw: int, ph: int, page_long: int) -> np.ndarray | None:
