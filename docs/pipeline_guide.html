@@ -1019,7 +1019,8 @@ python3 run_pipeline.py \
     <tr><td><code>orientation</code></td><td>원문 쓰기 방향</td><td>vertical / horizontal</td></tr>
     <tr><td><code>render_hint</code></td><td>글자 형태 기반 약한 렌더링 힌트 (후처리에서 CV로 보정)</td><td>normal / semibold / bold / impact / serif_emphasis</td></tr>
     <tr><td><code>segments</code></td><td>같은 영역 내 시각적으로 분리된 텍스트 블록 (선택)</td><td>matched_tg_ids, ocr_text, text_translated …</td></tr>
-  </table></div>
+  </table>
+  <p>모델은 원문의 줄바꿈을 따라 하다가 한국어 낱말 중간(조사·어미 앞)에서 줄을 바꾸기도 합니다. 그대로 두면 <code>올렸 는데</code>처럼 벌어져 보이므로, 저장하기 전에 <code>_join_split_words()</code>가 이런 줄을 이어 붙입니다.</p></div>
 
   <div class="info-box info-note">
     <strong>render_hint는 약한 힌트</strong>

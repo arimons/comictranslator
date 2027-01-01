@@ -110,9 +110,38 @@ def _require_api_key(provider: str) -> str:
     raise ValueError(f"지원하지 않는 제공자입니다: {provider}")
 
 
+# 홀로 설 수 없어 앞말에 붙는 조사와 어미. "이"(이 세계)나 "하는"(말 하는)처럼 따로 쓰이기도 하는 말은 넣지 않는다.
+_BOUND_START = re.compile(
+    r"(?:까지|부터|에게|에서|한테|으로|이라(?:서|고|는|면|도|니)|이었|이에요|이야(?=$|[.…!?~―—\s])|입니|예요|잖아|니라|단다|란다|습니다|는데|군요|거든요?(?=$|[.…!?~\s])"
+    r"|였(?:다|던|어|으|지|습)|했(?:다|던|어|으|지|습)|보다(?=$|[\s.…])|(?:은|는|을|를|의|에|도|만|와|과|요)(?=$|[\s.…!?~―—]))"
+)
+
+
+def _is_split_word(before: str, after: str) -> bool:
+    if not before or not "가" <= before[-1] <= "힣":
+        return False
+    if re.match(r"다(?=$|[\s.…!?~])", after):  # "고왔단/다"는 잇고 "소리를/다"(모두)는 둔다
+        return before[-1] in "단란"
+    if after.startswith("했") and before[-1] in "고긴은는도만을를릿":  # "라고 했다", "하긴 했다"는 띄어 쓴다
+        return False
+    return bool(_BOUND_START.match(after))
+
+
+def _join_split_words(text: str) -> str:
+    """모델이 원문의 줄바꿈을 흉내 내다 한국어 낱말 중간에서 바꾼 줄을 잇는다."""
+    lines = text.split("\n")
+    joined = lines[:1]
+    for line in lines[1:]:
+        if _is_split_word(joined[-1], line):
+            joined[-1] += line
+        else:
+            joined.append(line)
+    return "\n".join(joined)
+
+
 def _normalize_text_for_rendering(text: Any) -> str:
     """렌더 폰트에서 빠지는 일부 OCR 기호를 안정적인 문자로 치환한다."""
-    return str(text or "").replace("｜", "|")
+    return _join_split_words(str(text or "").replace("｜", "|"))
 
 
 def _region_ocr_problem(rid: int, r: Any) -> str | None:
@@ -311,7 +340,7 @@ JAPANESE_TO_KOREAN_STYLE_GUIDE = """\
 - 「~군」(君, 感嘆)→「~구나」/「~네」
 - 「~이다 만」→「~이긴 한데」
 - 효과음(sfx)은 한국어 의성어·의태어로 자연스럽게 의역 (ドーン→쾅, ガッ→퍽 등)
-- 원문에 없는 쉼표(,)나 기타 문장부호를 번역문에 추가하지 마세요. 원문의 줄바꿈·공백 리듬을 그대로 따르세요.
+- 원문에 없는 쉼표(,)나 기타 문장부호를 번역문에 추가하지 마세요. 원문의 줄바꿈·공백 리듬을 그대로 따르되, 한국어 낱말 중간(조사·어미 앞)에서는 줄을 바꾸지 마세요.
 """
 
 PACKED_OCR_PROMPT = f"""\
