@@ -1337,15 +1337,15 @@ def should_preserve_korean_token(clean: str) -> bool:
 def split_korean_particle_compound(clean: str) -> list[str] | None:
     """긴 한글 복합어가 조사로 끝나면 의미 단위에 가깝게 둘로 나눈다.
 
-    4자 이하 어간은 분리하지 않는다.
+    7자 이하 어간은 분리하지 않는다.
+    - 사람 이름 오분리 방지("호시가사키를", "하나미츠지보다는")
     - 외래어 음차("시나리오는" → 어간 4자) 오분리 방지
     - "할아버지가" → 어간 4자 → 분리 안 함
-    5자 이상 어간: "열등종류들은" 등 장음절 복합어만 분리.
     """
     if len(clean) < 5 or clean[-1] not in "이가은는을를":
         return None
     stem = clean[:-1]
-    if len(stem) < 5:  # 4자 어간까지는 midpoint 분리 금지
+    if len(stem) < 8:
         return None
     split_at = len(stem) // 2
     return [clean[:split_at], clean[split_at:]]
@@ -3166,6 +3166,11 @@ def _try_overlong_vertical_ellipsis_chunk_layout(
     return candidate
 
 
+# 낱말을 온전히 둔 글자가 상한의 이 비율보다 작고, 나누면 이 배수 이상 커질 때만 낱말을 줄 중간에서 나눈다
+WORD_SPLIT_FONT_RATIO = 0.7
+WORD_SPLIT_GAIN = 1.3
+
+
 def _choose_layout_raw(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -3304,9 +3309,14 @@ def _choose_layout_raw(
                 and explicit_layout.font_size >= max(MIN_FIT_FONT_SIZE, int(layout.font_size * 0.45))
             ):
                 return explicit_layout
-        exploded_tokens = explode_long_tokens(tokens)
+        # 낱말을 온전히 둔 배치가 있으면 그대로 쓴다. 글자가 아주 작아질 때만 낱말을 나눈 배치와 견준다
+        if layout.font_size < max_size * WORD_SPLIT_FONT_RATIO:
+            split_layout, _ = find_layout(explode_long_tokens(tokens))
+            if split_layout is not None and split_layout.font_size >= layout.font_size * WORD_SPLIT_GAIN:
+                return split_layout
+        exploded_tokens = tokens
         ellipsis_tokens = split_trailing_ellipsis_tokens(tokens)
-        exploded_ellipsis_tokens = explode_long_tokens(ellipsis_tokens)
+        exploded_ellipsis_tokens = ellipsis_tokens
         if aspect >= 1.4 and has_ellipsis(text) and len(ellipsis_tokens) > len(tokens):
             ellipsis_layout, _ = find_layout(
                 exploded_ellipsis_tokens,
@@ -3395,7 +3405,7 @@ def _choose_layout_raw(
         # exploded 토큰 + 폰트 상한 70%로 재시도해 버블을 더 꽉 채움.
         if target_lines >= 3 and len(layout.lines) / target_lines < 0.66:
             reduced_max = max(MIN_FIT_FONT_SIZE, int(max_size * 0.70))
-            aggressive_tokens = explode_long_tokens(tokens)
+            aggressive_tokens = tokens
             min_aggressive_lines = None
             if aspect >= 2.0 and is_unboxed:
                 min_aggressive_lines = min(target_lines, len(aggressive_tokens))
@@ -3413,7 +3423,7 @@ def _choose_layout_raw(
 
         if aspect >= 2.0 and target_lines >= 4 and len(layout.lines) < target_lines:
             strict_layout, _ = find_layout(
-                explode_long_tokens(tokens),
+                tokens,
                 min_line_count_override=target_lines,
             )
             if strict_layout is not None and len(strict_layout.lines) > len(layout.lines):

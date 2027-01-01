@@ -1683,7 +1683,13 @@ class RenderTextOverlayTest(unittest.TestCase):
 
         self.assertEqual(layout.lines, ["...만들었", "다고...?"])
 
-    def test_tall_bubble_splits_copula_ending_without_isolating_initial_particle(self) -> None:
+    def test_name_with_particle_is_never_cut_in_half(self) -> None:
+        from pipeline.render_text_overlay import split_korean_token
+
+        for word in ("호시가사키를", "하나미츠지가", "호시가사키보다는"):
+            self.assertEqual(split_korean_token(word), [word])
+
+    def test_word_stays_whole_when_it_fits_the_bubble(self) -> None:
         font_path = Path("Fonts/Freesentation-7Bold.ttf")
         if not font_path.exists():
             self.skipTest(f"font not found: {font_path}")
@@ -1704,7 +1710,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.541,
         )
 
-        self.assertEqual(layout.lines, ["는 그", "고용인", "이구나"])
+        self.assertEqual(layout.lines, ["는 그", "고용인이구나"])
 
     def test_tall_bubble_splits_casual_explanatory_ending_for_target_lines(self) -> None:
         if not Path(FONT_PATH).exists():
@@ -1724,7 +1730,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.739,
         )
 
-        self.assertEqual(layout.lines, ["결국", "자업자득", "이잖아", "…"])
+        self.assertEqual(layout.lines, ["결국", "자업자득", "이잖아…"])
 
     def test_tall_unboxed_text_expands_korean_suffixes_for_vertical_flow(self) -> None:
         if not Path(FONT_PATH).exists():
@@ -1743,7 +1749,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.289,
         )
 
-        self.assertEqual(layout.lines, ["현상태", "에서", "보고할 수", "있는 건", "이 정도", "인가", "…"])
+        self.assertEqual(layout.lines, ["현상태", "에서", "보고할 수", "있는 건", "이 정도", "인가…"])
 
     def test_tall_unboxed_two_token_text_can_expand_beyond_source_line_count(self) -> None:
         if not Path(FONT_PATH).exists():
@@ -1836,7 +1842,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertGreater(layout_fill_ratio(raw), 0.62)
         self.assertFalse(should_rescue_area_fit(raw, page_max_size=33, is_unboxed=False))
 
-    def test_wrap_recombines_exploded_tokens_to_avoid_short_singleton(self) -> None:
+    def test_polite_ending_stays_with_its_word(self) -> None:
         if not Path(FONT_PATH).exists():
             self.skipTest(f"font not found: {FONT_PATH}")
 
@@ -1852,7 +1858,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             round_score=0.731,
         )
 
-        self.assertEqual(layout.lines, ["※큰일이", "나버리니까", "부디 잘", "부탁", "드립니다"])
+        self.assertEqual(layout.lines, ["※큰일이", "나버리니까", "부디 잘", "부탁드립니다"])
 
     def test_wrap_avoids_splitting_transliterated_name(self) -> None:
         if not Path(FONT_PATH).exists():
