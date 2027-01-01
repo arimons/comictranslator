@@ -5,6 +5,7 @@
 그래서 선이나 무늬 위에 찍힌 글자도 밑그림이 그대로 나온다. 이미지 생성과 모델 호출은 없다.
 
 단계(--stage):
+  clean  가져오기 전에 그림 폴더에 쓴다. 글자를 걷어 낸 사본 폴더를 만들고, 그 폴더를 가져오면 아래 두 단계가 필요 없다.
   find   흑백 쪽들에서 같은 자리에 되풀이되는 색 글자를 찾아 work/site_watermark/marks.npz에 저장하고 견본 sample_<번호>.png를 만든다.
   apply  견본을 확인한 뒤 실행한다. 글자가 있는 쪽마다 그 자리만 작은 패치로 얹는다. 원본 파일은 바꾸지 않는다.
 색이 없는 글자, 쪽마다 자리가 다른 글자, 불투명한 글자는 찾지 않는다(책 본래의 저작권 표시나 쪽 번호는 대상이 아니다).
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,6 +25,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from pipeline.region_refs import legacy_digest  # noqa: E402
 from scripts.running_title import page_files  # noqa: E402
 
 MIN_PAGES = 8
@@ -186,6 +189,32 @@ def has_mark(page: np.ndarray, mark: dict) -> bool:
     return before > 0.35 and after < before * 0.5
 
 
+def clean_folder(source: Path, target: Path) -> str:
+    """가져오기 전에 쓴다. source의 그림에서 사이트 글자를 걷어 낸 사본을 target에 만든다. 글자가 없는 쪽은 원본을 가리키는 링크로 둔다.
+    분석 전에 지우면 글자 검출기가 사이트 글자를 대사로 잡는 일이 없다. source는 바꾸지 않는다."""
+    target.mkdir(parents=True)
+    pages = load_pages(source)
+    sizes = [page.shape[:2] for page in pages.values()]
+    size = max(set(sizes), key=sizes.count)
+    marks = find_marks([page for page in pages.values() if page.shape[:2] == size])
+
+    def one(path: Path) -> bool:
+        page = pages.get(path.stem)
+        found = [mark for mark in marks if page is not None and page.shape[:2] == size and has_mark(page, mark)]
+        if not found:
+            (target / path.name).symlink_to(path.resolve())
+            return False
+        for mark in found:
+            x, y, w, h = mark["rect"]
+            page[y:y + h, x:x + w] = restore(page[y:y + h, x:x + w], mark)
+        cv2.imwrite(str(target / path.name), page, [cv2.IMWRITE_JPEG_QUALITY, 97])
+        return True
+
+    with ThreadPoolExecutor(4) as pool:
+        done = sum(pool.map(one, page_files(source)))
+    return f"{len(marks)}종 · {done}/{len(pages)}쪽에서 걷어 냄"
+
+
 def load_pages(project: Path) -> dict[str, np.ndarray]:
     files = page_files(project)
     with ThreadPoolExecutor(8) as pool:
@@ -209,6 +238,31 @@ def write_sample(pages: dict[str, np.ndarray], names: list[str], mark: dict, tar
     cv2.imwrite(str(target), np.vstack([np.hstack(rows[n:n + 2]) for n in range(0, len(rows), 2)]))
 
 
+def read_as_text(record: dict, area: list[int]) -> dict[str, list[int]]:
+    """글자 검출기가 사이트 글자를 대사로 잡은 영역 {영역 참조: 글자 사각형}. 숨기지 않으면 앱이 그 글자를 다시 쓰거나 원본을 되돌린다.
+    흰 칸에 찍히면 칸 전체가 영역이 되므로 영역 크기가 아니라 글자 묶음의 자리로 가린다."""
+    path = Path(record["regions_json"])
+    groups_path = path.with_name(path.name.replace("_regions.json", "_text_groups.json"))
+    if not path.exists() or not groups_path.exists():
+        return {}
+    x, y, w, h = area
+    inside = {}
+    for group in json.loads(groups_path.read_text(encoding="utf-8")):
+        bx, by, bw, bh = (int(v) for v in group["tight_rect"])
+        shared = max(0, min(x + w, bx + bw) - max(x, bx)) * max(0, min(y + h, by + bh) - max(y, by))
+        if shared >= 0.7 * bw * bh:
+            inside[str(group["text_group_id"])] = [bx, by, bw, bh]
+    regions = json.loads(path.read_text(encoding="utf-8")).get("regions") or {}
+    found = {}
+    for region in regions.values() if isinstance(regions, dict) else regions:
+        kind, _, numbers = str(region.get("region_ref") or "").partition(":")
+        boxes = [inside.get(number) for number in numbers.split(",")]
+        if kind == "tg" and all(boxes):
+            x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            found[region["region_ref"]] = [x0, y0, max(b[0] + b[2] for b in boxes) - x0, max(b[1] + b[3] for b in boxes) - y0]
+    return found
+
+
 def apply_page(comic_app, session_id: str, image_id: str, marks: list[tuple[int, dict]]) -> str:
     record = comic_app._restore_record(session_id, image_id)
     page = comic_app._read_bgr(record["input_path"])
@@ -217,15 +271,31 @@ def apply_page(comic_app, session_id: str, image_id: str, marks: list[tuple[int,
     job_id = f"{now:%Y%m%d_%H%M%S}{MARK_TAG}"
     folder = Path(record["restore_dir"]) / "patches"
     folder.mkdir(parents=True, exist_ok=True)
-    patches = []
+    patches, hidden = [], {}
+    unmarked = page.copy()
+    for _, mark in marks:
+        x, y, w, h = mark["rect"]
+        unmarked[y:y + h, x:x + w] = restore(page[y:y + h, x:x + w], mark)
     for number, mark in marks:
         x, y, w, h = mark["rect"]
-        cv2.imwrite(str(folder / f"{job_id}_{number}_patch.png"), restore(page[y:y + h, x:x + w], mark))
-        mask = (cv2.dilate((mark["alpha"] > 0).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0).astype(np.uint8) * 255
+        read = read_as_text(record, mark["rect"])
+        hidden.update({ref: {"text_override": ""} for ref in read})
+        mask = np.zeros(page.shape[:2], np.uint8)
+        mask[y:y + h, x:x + w] = (cv2.dilate((mark["alpha"] > 0).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) * 255
         if masked is not None and masked.shape == page.shape:  # 대사를 지운 자리에 원본 일본어가 되살아나지 않게 비켜 간다
-            gone = np.abs(masked[y:y + h, x:x + w].astype(np.int16) - page[y:y + h, x:x + w]).max(2) > 40
+            # 지워진 글자가 사이트 글자였으면 걷어 낸 그림과 같으므로 덮어도 된다. 색은 JPEG로 저장되며 번지므로 밝기로만 견준다
+            source, erased, clean = (cv2.blur(cv2.cvtColor(view, cv2.COLOR_BGR2GRAY), (3, 3)).astype(np.int16) for view in (page, masked, unmarked))
+            gone = (np.abs(erased - source) > 40) & (np.abs(erased - clean) > 40)
             mask[cv2.dilate(gone.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0] = 0
-        cv2.imwrite(str(folder / f"{job_id}_{number}_mask.png"), mask)
+        for bx, by, bw, bh in read.values():  # 사이트 글자를 대사로 알고 지운 자리는 글자보다 넓게 뭉개져 있다
+            mask[max(0, by - 20):by + bh + 20, max(0, bx - 20):bx + bw + 20] = 255
+        rows, columns = np.where(mask.any(1))[0], np.where(mask.any(0))[0]
+        if not len(rows):
+            continue
+        x, y = int(columns[0]), int(rows[0])
+        w, h = int(columns[-1]) + 1 - x, int(rows[-1]) + 1 - y
+        cv2.imwrite(str(folder / f"{job_id}_{number}_patch.png"), unmarked[y:y + h, x:x + w])
+        cv2.imwrite(str(folder / f"{job_id}_{number}_mask.png"), mask[y:y + h, x:x + w])
         patches.append({
             "id": f"{job_id}_{number}", "job_id": job_id, "engine": comic_app.AI_ERASE_ENGINE, "rect": [x, y, w, h],
             "patch_png": f"patches/{job_id}_{number}_patch.png", "mask_png": f"patches/{job_id}_{number}_mask.png",
@@ -237,6 +307,9 @@ def apply_page(comic_app, session_id: str, image_id: str, marks: list[tuple[int,
         # 맨 아래에 깔아 효과음 등 먼저 얹은 그림을 덮지 않는다
         state["patches"] = patches + [old for old in state.get("patches", []) if MARK_TAG not in str(old.get("job_id"))]
         comic_app.write_json(record["restore_state_json"], state)
+    if hidden:
+        comic_app.store_overlay_guidance(record, {"key_scheme": comic_app.REGION_REF_SCHEME, "regions": {}, "legacy_digest": legacy_digest({}),
+                                                  "regions_by_ref": hidden}, replace=False)
     comic_app.write_restore_preview(record)
     return comic_app.rerender_final_after_restore(record)
 
@@ -255,11 +328,17 @@ def load_marks(store: Path) -> tuple[tuple[int, int], list[dict]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path, help="프로젝트 폴더")
-    parser.add_argument("--stage", choices=("find", "apply"), default="find")
+    parser.add_argument("--stage", choices=("find", "apply", "clean"), default="find")
+    parser.add_argument("--out", type=Path, help="clean에서 사본을 둘 새 폴더. 이때 project에는 그림 폴더를 준다")
     parser.add_argument("--ids", nargs="*", help="apply에서 처리할 쪽. 비우면 글자가 있는 모든 쪽")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     project = args.project.expanduser().resolve()
+    if args.stage == "clean":
+        if not args.out:
+            parser.error("--out이 필요합니다")
+        print(clean_folder(project, args.out.expanduser()))
+        return
     folder = project / "work/site_watermark"
     store = folder / "marks.npz"
     pages = load_pages(project)

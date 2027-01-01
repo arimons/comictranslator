@@ -36,7 +36,8 @@ INK_DEPTH = 60  # 바탕보다 이만큼 어두우면 글자 획
 
 
 def page_files(project: Path) -> list[Path]:
-    return sorted(path for path in (project / "input").iterdir() if path.suffix.lower() in IMAGE_SUFFIXES)
+    folder = project / "input" if (project / "input").is_dir() else project  # 그림 폴더를 바로 줄 수도 있다
+    return sorted(path for path in folder.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES and not path.name.startswith("."))
 
 
 def tile_vectors(band: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

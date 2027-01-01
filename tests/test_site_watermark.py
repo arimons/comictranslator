@@ -71,3 +71,25 @@ def test_recovers_artwork_under_letters_with_shadow():
     for before, page in zip(plain, pages):
         error = np.abs(sw.restore(page[y:y + h, x:x + w], marks[0]).astype(int) - before[y:y + h, x:x + w])
         assert error.mean() < 4
+
+
+def test_clean_folder_makes_copies_without_touching_the_source(tmp_path):
+    source, target = tmp_path / "v01", tmp_path / "clean"
+    source.mkdir()
+    for number in range(24):
+        page = backdrop(number) if number == 5 else stamp(backdrop(number))
+        cv2.imwrite(str(source / f"{number:05d}.png"), page)
+    before = {path.name: path.read_bytes() for path in source.iterdir()}
+    sw.clean_folder(source, target)
+    assert {path.name: path.read_bytes() for path in source.iterdir()} == before
+    assert (target / "00005.png").is_symlink() and not (target / "00000.png").is_symlink()
+    x, y, w, h = PLACE
+    cleaned = cv2.imread(str(target / "00000.png"))[y:y + h, x:x + w].astype(int)
+    assert np.abs(cleaned - backdrop(0)[y:y + h, x:x + w]).mean() < 3
+
+
+def test_region_read_from_the_watermark_is_found_by_its_letters(tmp_path):
+    (tmp_path / "1_text_groups.json").write_text('[{"text_group_id": 1, "tight_rect": [98, 6, 200, 40]}, {"text_group_id": 2, "tight_rect": [500, 90, 40, 200]}]')
+    path = tmp_path / "1_regions.json"  # 흰 칸 전체가 영역이 된 경우와, 대사까지 묶인 경우
+    path.write_text('{"regions": [{"region_ref": "tg:1", "flood_rect": [0, 0, 900, 700]}, {"region_ref": "tg:2"}, {"region_ref": "tg:1,2"}]}')
+    assert sw.read_as_text({"regions_json": str(path)}, [88, 6, 218, 52]) == {"tg:1": [98, 6, 200, 40]}
