@@ -129,7 +129,7 @@ def test_missed_handwritten_line_becomes_an_editable_box():
     """앱이 놓친 손글씨 대사는 그림이 아니라 고칠 수 있는 글상자로 들어가고, 지운 자리는 영역을 다시 적용해도 남는다."""
     from pipeline.background_restore import is_page_fixture
 
-    boxes = typed_boxes([{"rect": [1, 2, 30, 90], "korean": ""}, {"rect": [5, 6, 70, 80], "korean": "", "typed": "적어도 북커버는 씌워"}], 1860)
+    boxes = typed_boxes([{"rect": [1, 2, 30, 90], "korean": ""}, {"rect": [5, 6, 120, 300], "korean": "", "typed": "적어도 북커버는 씌워"}], 1860)
     assert list(boxes) == ["free:901"]
-    assert boxes["free:901"]["text_override"] == "적어도 북커버는 씌워" and boxes["free:901"]["safe_text_rect"] == [5, 6, 70, 80]
+    assert boxes["free:901"]["text_override"] == "적어도\n북커버는\n씌워" and boxes["free:901"]["safe_text_rect"] == [5, 6, 120, 300]
     assert is_page_fixture({"job_id": "1_ai-erase_sfx00048", "fixed": True}) and not is_page_fixture({"job_id": "1_ai-erase_sfx00048"})

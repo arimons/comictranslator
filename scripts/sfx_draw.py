@@ -328,9 +328,21 @@ def attach_ink(comic_app, record: dict, job_id: str, kept: list[tuple[dict, np.n
 
 def typed_boxes(texts: list[dict], height: int) -> dict[str, dict]:
     """앱이 놓친 말풍선 밖 손글씨 대사(`typed`)를 편집할 수 있는 자유 글상자로 만든다. 번호는 그림 글씨 번호와 겹치지 않게 901부터."""
-    return {f"free:{901 + index}": {"text_override": text["typed"], "safe_text_rect": text.get("box") or text["rect"], "font_style": "handwritten",
-                                    "font_size": text.get("size") or round(height / 62), "force_horizontal": True, "force_vertical": False}
-            for index, text in enumerate(text for text in texts if text.get("typed"))}
+    boxes = {}
+    for index, text in enumerate(text for text in texts if text.get("typed")):
+        x, y, w, h = text["rect"]
+        size = round(height / 50)
+        # 자유 글상자는 줄을 저절로 나누지 않는다. 세로로 길던 원문 자리에 맞춰 낱말 단위로 나눈다
+        room, lines = max(4, round(w * 1.3 / size)), [""]
+        for word in text["typed"].split():
+            if lines[-1] and len(lines[-1]) + 1 + len(word) > room:
+                lines.append("")
+            lines[-1] = f"{lines[-1]} {word}".strip()
+        # 그림 위에서도 읽히게 흰 외곽선을 두른다
+        boxes[f"free:{901 + index}"] = {"text_override": "\n".join(lines), "safe_text_rect": [x, y, w, h], "font_style": "handwritten", "font_size": size,
+                                        "stroke_color": "#FFFFFF", "stroke_width": max(3, round(height / 450)),
+                                        "force_horizontal": True, "force_vertical": False}
+    return boxes
 
 
 def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[str]:
