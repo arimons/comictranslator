@@ -2256,6 +2256,13 @@ def _reading_order_key(item: Dict[str, Any]) -> Tuple[float, float, float]:
     return (sort_group_index, float(region.get("split_order", 0)), 0.0)
 
 
+def _has_vertical_columns(cluster: Dict[str, Any]) -> bool:
+    """세로로 긴 글줄이 둘 이상이고 절반을 넘는지. 가로 각주와 세로쓰기 대사를 가른다."""
+    boxes = [line.get("bbox") or [] for line in cluster.get("lines") or []]
+    tall = sum(1 for box in boxes if len(box) >= 4 and box[3] >= box[2] * 1.5)
+    return tall >= 2 and tall * 2 > len(boxes)
+
+
 def _prefilter_text_group(
     cluster: Dict[str, Any],
     rect: List[int],
@@ -2284,8 +2291,9 @@ def _prefilter_text_group(
     # 말풍선이 아닌 인쇄 레이아웃 텍스트이므로 bubble 감지 대상에서 제외
     # orientation 필드가 'vertical'이어도 AR이 명확히 가로형이면 landscape로 판단
     _rx, _ry, _rw, _rh = rect
+    # 단, 세로줄이 여러 개면 쪽 아래에 나란히 붙은 말풍선의 대사이므로 버리지 않는다
     _is_landscape_by_ar = _rh > 0 and (_rw / _rh) >= 1.15
-    if (is_horizontal_tg or _is_landscape_by_ar) and (_ry + _rh) > img_h * 0.92:
+    if (is_horizontal_tg or _is_landscape_by_ar) and (_ry + _rh) > img_h * 0.92 and not _has_vertical_columns(cluster):
         diagnostics.append({"cluster_id": cluster_id, "method": "bottom_landscape_footer", "is_valid": False})
         skipped.append({
             "cluster_id": cluster_id,
