@@ -29,7 +29,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
             "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifKCond-Bold.otf", "SqRoundCondB.ttf", "NanumSquareRoundB.ttf", "SourceHanSerifK-Bold.otf", "RIDIBatang.otf"),
-            "handwritten": ("NanumGiBbeumBarkEum.ttf",),
+            "handwritten": ("PenThin.ttf", "NanumGiBbeumBarkEum.ttf"),
             "serif_emphasis": ("a트랙터.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
@@ -46,7 +46,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
             "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifKCond-Bold.otf", "SqRoundCondB.ttf", "NanumSquareRoundB.ttf", "SourceHanSerifK-Bold.otf", "RIDIBatang.otf"),
-            "handwritten": ("NanumGiBbeumBarkEum.ttf",),
+            "handwritten": ("PenThin.ttf", "NanumGiBbeumBarkEum.ttf"),
             "serif_emphasis": ("a트랙터.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
@@ -63,7 +63,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
             "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("SqRoundCondB.ttf", "SourceHanSerifKCond-Bold.otf", "NanumSquareRoundB.ttf", "RIDIBatang.otf"),
-            "handwritten": ("NanumGiBbeumBarkEum.ttf",),
+            "handwritten": ("PenThin.ttf", "NanumGiBbeumBarkEum.ttf"),
             "serif_emphasis": ("a트랙터.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
@@ -83,7 +83,7 @@ FONT_SETS: dict[str, dict[str, Any]] = {
             "gungseo": ("ChosunGs.ttf", "SourceHanSerifKCond-Bold.otf", "Freesentation-5Medium.ttf"),
             "memory_serif": ("SqRoundCondR.ttf", "NanumSquareRoundR.ttf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
             "serif_bold": ("KpBatangT-Medium.ttf", "SourceHanSerifKCond-SemiBold.otf", "SourceHanSerifK-Medium.otf", "RIDIBatang.otf"),
-            "handwritten": ("NanumGiBbeumBarkEum.ttf",),
+            "handwritten": ("PenThin.ttf", "NanumGiBbeumBarkEum.ttf"),
             "serif_emphasis": ("YEONGJUSeonbi.ttf", "EastSeaDokdo-Regular.ttf", "a트랙터.ttf", "Pretendard-Black.otf"),
         },
     },
@@ -202,6 +202,8 @@ TRUE_BOLD_NEXT_BY_FILENAME: dict[str, str] = {
     # KoPub돋움에는 Bold보다 굵은 파일이 없다. 획을 번지게 하면 글자끼리 붙고 속공간이 메워져 본고딕 Heavy 장체를 쓴다.
     "KpDotumT-Bold.ttf": "HanGothicCond-Heavy.otf",
     "KpBatangT-Medium.ttf": "KpBatangT-Bold.ttf",
+    # Hand의 굵게: 얇은 펜을 번지게 하지 않고 획이 굵은 장미체로 바꾼다.
+    "PenThin.ttf": "Nanum-Rose.ttf",
 }
 
 

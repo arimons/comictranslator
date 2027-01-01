@@ -100,8 +100,8 @@
 }
 
 @font-face {
-  font-family: "NanumGiBbeumBarkEum";
-  src: url("/fonts/NanumGiBbeumBarkEum.ttf") format("truetype");
+  font-family: "PenThin";
+  src: url("/fonts/PenThin.ttf") format("truetype");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -1543,7 +1543,7 @@ button.wide {
 }
 
 .sample-handwritten {
-  font-family: "NanumGiBbeumBarkEum", "NanumBarunpen", cursive;
+  font-family: "PenThin", "NanumBarunpen", cursive;
   font-weight: 500;
 }
 

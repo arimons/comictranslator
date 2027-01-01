@@ -649,7 +649,7 @@ class RenderTextOverlayTest(unittest.TestCase):
             Path("Fonts/Freesentation-5Medium.ttf"),
             Path("Fonts/SCoreDreamCond-3Light.otf"),
             Path("Fonts/SourceHanSerifKCond-Bold.otf"),
-            Path("Fonts/NanumGiBbeumBarkEum.ttf"),
+            Path("Fonts/PenThin.ttf"),
             Path("Fonts/ChosunGs.ttf"),
             Path("Fonts/Cafe24Dongdong.ttf"),
         ]
@@ -710,7 +710,7 @@ class RenderTextOverlayTest(unittest.TestCase):
         self.assertGreater(int(np.count_nonzero(jittered < 200)), 50)
         self.assertTrue(np.any(plain != trembled))
 
-        hand = Path("Fonts/NanumGiBbeumBarkEum.ttf")
+        hand = Path("Fonts/PenThin.ttf")
         if hand.exists():
             hw_img, _ = draw_text_block(canvas.copy(), "남작가의 셋째", [20, 20, 180, 180], hand, text_stroke_width=1, text_stroke_fill=(255, 255, 255))
             self.assertGreater(int(np.count_nonzero(hw_img < 200)), 50)

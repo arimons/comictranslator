@@ -347,3 +347,20 @@ def test_side_alignment_keeps_text_off_the_box_edge():
     assert inner("right", width=290) == (100, 50, 290, 100)  # 남는 폭만큼만 띄운다
     assert inner("right", width=320) == (100, 50, 300, 100)
     assert inner("right", lines=("가", "나")) == (100, 50, 300, 100)  # 세로쓰기의 정렬은 위아래다
+
+
+def test_thin_pen_keeps_every_stroke_and_has_a_bold_partner():
+    import numpy as np
+    from PIL import ImageFont
+
+    from pipeline.font_sets import TRUE_BOLD_NEXT_BY_FILENAME
+    from pipeline.paths import REPO_ROOT
+
+    assert TRUE_BOLD_NEXT_BY_FILENAME["PenThin.ttf"] == "Nanum-Rose.ttf"
+    font = ImageFont.truetype(str(REPO_ROOT / "Fonts" / "PenThin.ttf"), 100)
+    # 윤곽이 겹친 글자에서 첫소리 획이 사라지던 문제: 글자 위쪽 절반에도 획이 있어야 한다.
+    for char in "닙풍익홀촬죠큐":
+        mask = np.array(font.getmask(char)).reshape(font.getmask(char).size[::-1])
+        ys, xs = np.nonzero(mask > 128)
+        assert xs.min() < mask.shape[1] * 0.1 and ys.min() < mask.shape[0] * 0.1, char
+        assert (mask[: mask.shape[0] // 2] > 128).mean() > 0.08, char

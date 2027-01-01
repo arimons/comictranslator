@@ -81,10 +81,10 @@ class FontStyleAnalyzerTest(unittest.TestCase):
         expected = "YEONGJUSeonbi.ttf" if Path("Fonts/YEONGJUSeonbi.ttf").exists() else "EastSeaDokdo-Regular.ttf"
         self.assertEqual(efx_path.name, expected)
 
-    def test_overlay_manual_handwritten_maps_to_nanum_gibbeum_font(self) -> None:
+    def test_overlay_manual_handwritten_maps_to_thin_pen_font(self) -> None:
         font_path = font_path_for_style("handwritten", Path("Fonts/Freesentation-5Medium.ttf"))
 
-        self.assertEqual(font_path.resolve(), Path("Fonts/NanumGiBbeumBarkEum.ttf").resolve())
+        self.assertEqual(font_path.resolve(), Path("Fonts/PenThin.ttf").resolve())
 
     def test_long_dialogue_text_is_not_preserved_by_sparse_single_style_false_positive(self) -> None:
         features = {

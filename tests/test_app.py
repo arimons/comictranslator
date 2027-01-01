@@ -38,7 +38,7 @@ def test_sorted_image_records_uses_natural_name_order():
 
 
 def test_fonts_static_route_serves_handwritten_font():
-    response = TestClient(app.create_app()).get("/fonts/NanumGiBbeumBarkEum.ttf")
+    response = TestClient(app.create_app()).get("/fonts/PenThin.ttf")
 
     assert response.status_code == 200
     assert response.content[:4] in {b"\x00\x01\x00\x00", b"ttcf", b"OTTO"}

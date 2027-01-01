@@ -41,8 +41,8 @@
 - `4 궁서` (`gungseo`): `ChosunGs.ttf` (구 `light` 슬롯을 대체. 기존 저장본의 `font_style: "light"`는 백엔드에서 하위 호환 유지)
 - `5 Round` (`memory_serif`): `SqRoundCondR.ttf` (`B` 켬 시 `SqRoundCondB.ttf`), 없을 때 `NanumSquareRoundR.ttf` → 본명조 Medium → RIDIBatang
 - `6 Serif` (`serif_bold`): `SourceHanSerifKCond-SemiBold.otf` (본명조 SemiBold 가로 88% 장체, `B` 켬 시 `SourceHanSerifKCond-Bold.otf`; `legacy_freesentation` 세트는 `SqRoundCondB.ttf`)
-- `B` (굵게) / `I` (기울임): 진짜 Bold 형제 파일이 있는 폰트(`SCoreDreamCond`, `SqRoundCond`, `SourceHanSerifKCond`, `Freesentation` 등)는 한 단계 굵은 폰트로 교체하고, 단일 웨이트 폰트(`ChosunGs`, `NanumGiBbeumBarkEum`, `Cafe24Dongdong`, `a트랙터` 등)는 4배 슈퍼샘플링 소프트 볼드로 보정한다. `I`는 모든 폰트에 11° 우측 기울임(Affine Shear)을 적용한다.
-- `7 Hand` (`handwritten`): `NanumGiBbeumBarkEum.ttf` (글꼴 본래의 얇은 획으로 그리고, 굵게 쓰려면 `B`를 켠다)
+- `B` (굵게) / `I` (기울임): 진짜 Bold 형제 파일이 있는 폰트(`SCoreDreamCond`, `SqRoundCond`, `SourceHanSerifKCond`, `Freesentation` 등)는 한 단계 굵은 폰트로 교체하고, 단일 웨이트 폰트(`ChosunGs`, `Cafe24Dongdong`, `a트랙터` 등)는 4배 슈퍼샘플링 소프트 볼드로 보정한다. `I`는 모든 폰트에 11° 우측 기울임(Affine Shear)을 적용한다.
+- `7 Hand` (`handwritten`): `PenThin.ttf` (나눔손글씨 펜의 획을 얇게 깎은 수정본. `B`를 켜면 `Nanum-Rose.ttf` 장미체). 2027-01-01까지는 `NanumGiBbeumBarkEum.ttf`였고, 흘림이 강해 더 단정한 펜으로 바꿨습니다. 만든 방법: `scripts/make_thin_font.py Fonts/NanumPenScript-Regular.ttf Fonts/PenThin.ttf --inset 6 --family "Pen Thin" --family-ko "얇은 펜"`
 - `8 EFX` (`serif_emphasis`, 호환 `sfx`/`efx`): 기본 세트(`editorial_kopub`)는 `YEONGJUSeonbi.ttf`(영주선비체, 끝이 둥근 굵은 붓펜 글씨. 2026-12-30 사용자 선택), 없으면 `EastSeaDokdo-Regular.ttf`(동해독도), 다른 세트는 `a트랙터.ttf`, 없을 때 해당 세트의 `impact`
 - `9 Etc` (`etc`): 수동 지정 경로. UI의 최초 후보는 `Cafe24Dongdong` (`Fonts/Cafe24Dongdong.ttf`)
 
@@ -91,6 +91,7 @@
 | NanumSquareRound R, B | 2 | 네이버 나눔글꼴 라이선스 | `licenses/NAVER-NanumFonts-License.txt` |
 | SqRoundCond R, B (NanumSquareRound 가로 90% 수정본, 이름 변경) | 2 | 네이버 나눔글꼴 라이선스(OFL 1.1) | `licenses/NAVER-NanumFonts-License.txt` |
 | EastSeaDokdo Regular (동해독도) | 1 | SIL OFL 1.1 | `licenses/EastSeaDokdo-OFL.txt` |
+| PenThin (나눔손글씨 펜의 획을 얇게 깎은 수정본, 이름 변경) | 1 | SIL OFL 1.1 | `licenses/NAVER-NanumFonts-License.txt` |
 | NanumGiBbeumBarkEum (클로바 나눔손글씨) | 1 | 네이버 나눔글꼴 라이선스로 판단 | `licenses/NAVER-NanumFonts-License.txt` |
 
 - Freesentation, Pretendard, SUIT의 라이선스 파일은 각 폰트 파일에 내장된 저작권 문구와 OFL 1.1 표준 전문으로 만들었다. 공식 배포처는 각 파일 첫 줄에 적었다.
