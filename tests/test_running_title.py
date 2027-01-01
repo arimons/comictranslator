@@ -1,3 +1,5 @@
+import json
+
 import cv2
 import numpy as np
 
@@ -55,3 +57,16 @@ def test_lines_follow_measured_rows_not_model_boxes():
 
 def test_heavy_flags_mark_every_occurrence():
     assert rt.heavy_flags("날 두고 날", ["날"]) == [True, False, False, False, False, True]
+
+
+def test_next_volume_reuses_wording_even_for_a_single_page(tmp_path):
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    first = make_project(tmp_path / "a", {2: (120, 80)})
+    second = make_project(tmp_path / "b", {5: (140, 86)})
+    lines = [{"text": "RUNNING TITLE", "korean": "제목", "font": "serif", "heavy": [], "rect": [120, 46, 400, 36], "color": [0, 0, 0], "background": [255, 255, 255]}]
+    block = {"rect": [117, 43, 406, 42], "seed": "00002", "places": {"00002": [117, 43]}, "kind": "work_title", "what": "제목", "lines": lines}
+    (first / "work/running_title").mkdir(parents=True)
+    (first / "work/running_title/title.json").write_text(json.dumps({"blocks": [block]}), encoding="utf-8")
+    found = rt.carry_over(first, second)
+    assert [b["places"] for b in found] == [{"00005": [137, 49]}]
+    assert found[0]["lines"][0]["rect"] == [140, 52, 400, 36] and found[0]["lines"][0]["korean"] == "제목"

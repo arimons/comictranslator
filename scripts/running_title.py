@@ -31,6 +31,7 @@ TILE_W, TILE_H = 64, 32
 MIN_PAGES = 3
 SAME_TILE = 0.9  # 두 쪽의 같은 칸이 이만큼 닮으면 같은 그림
 SAME_BLOCK = 0.85  # 견본으로 다른 쪽을 찾을 때의 기준
+SAME_PRINT = 0.95  # 앞 권의 제목과 비교할 때. 그림 위에 얹힌 제목은 네모난 바탕이 남으므로 여기서 걸러진다
 MIN_TILES = 4
 INK_DEPTH = 60  # 바탕보다 이만큼 어두우면 글자 획
 
@@ -359,6 +360,44 @@ def read_page(project: Path, name: str) -> np.ndarray:
     return cv2.imread(str(next(path for path in page_files(project) if path.stem == name)))
 
 
+def carry_over(earlier: Path, project: Path) -> list[dict]:
+    """앞 권에서 정한 제목을 이 권에서 찾는다. 권마다 바뀌는 권수 상자는 빼고 글줄 자리만 비교한다.
+
+    앞 권의 문구와 글꼴을 그대로 쓰므로 모델 판정이 없고, 제목이 한두 쪽뿐이어도 찾는다."""
+    found = []
+    files = page_files(project)
+    with ThreadPoolExecutor(6) as pool:
+        pages = dict(zip([path.stem for path in files], pool.map(lambda path: cv2.imread(str(path), cv2.IMREAD_GRAYSCALE), files)))
+    for block in json.loads((earlier / "work/running_title/title.json").read_text(encoding="utf-8"))["blocks"]:
+        if not drawable(block):
+            continue
+        x, y, w, h = title_rect(block)
+        seed = cv2.cvtColor(read_page(earlier, block["seed"]), cv2.COLOR_BGR2GRAY)[y:y + h, x:x + w]
+
+        def spot(page: np.ndarray) -> list[int] | None:
+            band = round(page.shape[0] * BAND_RATIO) + h
+            for top in (0, max(0, page.shape[0] - band)):
+                strip = page[top:top + band]
+                if strip.shape[0] < h or strip.shape[1] < w:
+                    continue
+                _, score, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(strip, seed, cv2.TM_CCOEFF_NORMED))
+                if score >= SAME_PRINT:
+                    return [px, top + py]
+            return None
+
+        spots = {name: at for name, page in pages.items() if page is not None and (at := spot(page))}
+        if not spots:
+            continue
+        name, (px, py) = next(iter(spots.items()))
+        moved = json.loads(json.dumps(block))
+        for line in moved["lines"]:
+            line["rect"][0] += px - x
+            line["rect"][1] += py - y
+        moved.update(seed=name, rect=[px, py, w, h], places=spots)
+        found.append(moved)
+    return found
+
+
 # --- 붙이기 --------------------------------------------------------------------
 
 def typed_title_regions(record: dict, area: list[int]) -> dict[str, list[int]]:
@@ -440,18 +479,20 @@ def main() -> None:
     parser.add_argument("--stage", choices=("find", "sample", "apply"), default="find")
     parser.add_argument("--title", help="한글 작품 제목. 비우면 연결된 용어집의 제목")
     parser.add_argument("--subtitle", default="", help="한글 부제(정해 둔 것이 있을 때)")
+    parser.add_argument("--from", dest="earlier", type=Path, help="제목을 이미 정한 앞 권의 프로젝트 폴더. 그 문구와 글꼴을 그대로 쓴다")
     parser.add_argument("--ids", nargs="*", help="apply에서 붙일 쪽. 비우면 찾은 모든 쪽")
     args = parser.parse_args()
     project = args.project.expanduser().resolve()
     folder = project / "work/running_title"
     store = folder / "title.json"
     if args.stage == "find":
-        blocks = find_blocks(project)
+        blocks = carry_over(args.earlier.expanduser().resolve(), project) if args.earlier else find_blocks(project)
         if not blocks:
             print("되풀이되는 머리글 없음")
             return
-        glossary = load_glossary(project)
-        judge_blocks(project, blocks, args.title or glossary.get("title") or "(unknown)", args.subtitle, glossary)
+        if not args.earlier:
+            glossary = load_glossary(project)
+            judge_blocks(project, blocks, args.title or glossary.get("title") or "(unknown)", args.subtitle, glossary)
         folder.mkdir(parents=True, exist_ok=True)
         store.write_text(json.dumps({"blocks": blocks}, ensure_ascii=False, indent=2), encoding="utf-8")
     if not store.exists():
