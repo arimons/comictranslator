@@ -206,6 +206,22 @@ class FreeTextBoxTest(unittest.TestCase):
         _final, manual = _render(clusters, regions, overlay)
         self.assertEqual(manual["regions"]["free:1"]["font_size"], 60)
 
+    def test_chosen_direction_wins_over_short_line_guess(self) -> None:
+        """「……나…」가 좁은 상자에서 두 줄이 되면 가로를 골라도 점이 세로로 서던 문제(2027-01-02)."""
+        def entry(**mode) -> dict:
+            box = {"text_override": "……\n나…", "safe_text_rect": RECTS["D"], **mode}
+            return _render([], [_region(1, 1, "A")], {"key_scheme": rr.SCHEME, "regions": {"free:1": box}})[1]["regions"]["free:1"]
+
+        auto = entry()
+        self.assertTrue(auto["draw"]["vertical_dot_run"])
+        # 자동 배치가 점을 세워 그렸으면 편집기에도 세로로 알리고, 첫 편집 때 한 열로 고정되게 한다.
+        self.assertEqual((auto["writing_mode"], auto["text_layout"]), ("vertical", "……나…"))
+        for extra in ({}, {"font_size": 20}):
+            chosen = entry(force_horizontal=True, **extra)
+            self.assertFalse(chosen["draw"]["vertical_dot_run"])
+            self.assertEqual((chosen["writing_mode"], chosen["lines"]), ("horizontal", ["……", "나…"]))
+        self.assertTrue(entry(force_vertical=True)["draw"]["vertical_dot_run"])
+
     def test_free_box_without_text_is_not_drawn(self) -> None:
         overlay = {"key_scheme": rr.SCHEME, "regions": {"free:1": {"text_override": "", "safe_text_rect": RECTS["D"]}}}
         _final, layout = _render([_cluster(1, 1, "A")], [_region(1, 1, "A")], overlay)

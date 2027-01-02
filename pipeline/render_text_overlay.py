@@ -241,6 +241,8 @@ class Layout:
     target_lines: int
     # 여러 열 세로쓰기: 열마다 글자 수(오른쪽 열부터). lines는 그 순서로 펼친 글자다. None이면 한 열/가로.
     columns: list[int] | None = None
+    # 사용자가 가로쓰기를 골랐다. 줄이 한 글자씩이어도 말줄임표를 세로로 세우지 않는다.
+    horizontal: bool = False
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -467,6 +469,13 @@ def layout_writing_mode(lines: list[str] | None) -> str:
         return "horizontal"
     single = sum(1 for row in rows if len(row) <= 1)
     return "vertical" if single / len(rows) >= 0.6 else "horizontal"
+
+
+def drawn_as_dotted_column(layout: Layout) -> bool:
+    """「뭐…」처럼 줄은 가로인데 말줄임표를 세워 한 열로 그리는 자동 배치인지. 편집기에는 세로쓰기로 알린다."""
+    if layout_columns(layout) or not any("…" in line or has_dot_ellipsis_run(line) for line in layout.lines) or not layout_uses_vertical_dot_runs(layout):
+        return False
+    return all(len(re.sub(r"[\s.…･・⋮!?！？]+", "", line)) <= 1 for line in layout.lines)
 
 
 def build_region_info_by_id_from_regions_json(regions_json_path: Path | None) -> dict[int, dict]:
@@ -931,6 +940,11 @@ def overlay_layout_summary(
         inner_h = int(layout.inner_rect[3])
         is_overflow = bool(layout.measured_width > inner_w + 1 or layout.measured_height > inner_h + 1)
         is_min_font = bool(int(layout.font_size) <= MIN_FIT_FONT_SIZE)
+        dotted_column = drawn_as_dotted_column(layout)
+        if layout_columns(layout):
+            text_layout = "\n".join("".join(column) for column in layout_columns(layout))
+        else:
+            text_layout = ("" if dotted_column else "\n").join(layout.lines)
         regions[key] = {
             # 참조 방식 cluster의 region_id는 현재 regions.json 번호(표시용)다. dict 키는 이중 기록 기간 동안 번역 번호 키를 유지한다.
             "region_id": current_region_id if current_region_id is not None else region_id,
@@ -942,9 +956,9 @@ def overlay_layout_summary(
             "matched_cluster": cluster.get("matched_cluster", []),
             "text_source": text,
             # 여러 열 세로쓰기는 열마다 한 줄(편집기·첫 편집 고정이 열 구조를 그대로 쓴다)
-            "text_layout": "\n".join("".join(column) for column in layout_columns(layout)) if layout_columns(layout) else "\n".join(layout.lines),
+            "text_layout": text_layout,
             "lines": layout.lines,
-            "writing_mode": layout_writing_mode(layout.lines),
+            "writing_mode": "vertical" if dotted_column else layout_writing_mode(layout.lines),
             "bbox": [int(v) for v in bbox[:4]],
             "bbox_source": bbox_source,
             "inner_rect": [int(v) for v in layout.inner_rect],
@@ -1899,7 +1913,9 @@ def clamp_draw_y_to_visual_bounds(
 
 
 def layout_uses_vertical_dot_runs(layout: Layout) -> bool:
-    """현재 layout이 세로쓰기 성격일 때만 말줄임표를 세로 dot run으로 그린다."""
+    """현재 layout이 세로쓰기 성격일 때만 말줄임표를 세로 dot run으로 그린다. 직접 고른 가로쓰기가 줄 모양 짐작보다 먼저다."""
+    if layout.horizontal:
+        return False
     text_lines = [line.strip() for line in layout.lines if line.strip()]
     non_dot_lines = [line for line in text_lines if not is_dot_ellipsis_only_text(line)]
     if not non_dot_lines:
@@ -1944,6 +1960,7 @@ def layout_from_manual_lines_with_font_size(
     font_path: Path,
     font_size: int,
     target_lines: int | None = None,
+    horizontal: bool = False,
 ) -> Layout:
     """수동 줄바꿈과 font size가 있으면 fit 탐색 없이 그대로 Layout을 만든다."""
     next_size = max(MIN_FIT_FONT_SIZE, int(font_size))
@@ -1962,6 +1979,7 @@ def layout_from_manual_lines_with_font_size(
         measured_width=max(line_widths, default=0),
         measured_height=0,
         target_lines=target_lines or len(clean_lines),
+        horizontal=horizontal,
     )
     if layout_uses_vertical_dot_runs(candidate):
         # 글자마다 한 줄인 세로쓰기에서 공백 줄은 띄어쓰기 칸이다(vertical_units와 같은 " " 칸, 연속은 하나).
@@ -6011,6 +6029,7 @@ def prepare_page_layouts(
                 cluster_font_path,
                 font_size_override,
                 target_lines=len(explicit_override_lines),
+                horizontal=force_horizontal,
             )
         else:
             raw = choose_layout(
@@ -6094,6 +6113,7 @@ def prepare_page_layouts(
                 manual_rows = join_vertical_marks(text.splitlines()) if force_vertical else text.splitlines()
                 kept = layout_from_manual_lines_with_font_size(
                     draw, manual_rows, raw.inner_rect, cluster_font_path, raw.font_size, target_lines=len(explicit_override_lines),
+                    horizontal=force_horizontal,
                 )
                 stacked = len(explicit_override_lines) == 1 and len(raw.lines) > 1 and (force_vertical or all(len(row) <= 1 for row in raw.lines))
                 if kept.lines != raw.lines and not stacked and not raw.columns:  # 한 줄짜리를 세로로 세운 배치는 그대로 둔다
@@ -6202,8 +6222,9 @@ def prepare_page_layouts(
 
     for idx, item in enumerate(prepared):
         if item[4] is not None:
-            align = overlay_override_text_align(overlay_override_for_cluster(item[0], flood_info_by_anchor, overlay_overrides))
-            prepared[idx] = (*item[:4], inset_for_text_align(item[4], align), *item[5:])
+            override = overlay_override_for_cluster(item[0], flood_info_by_anchor, overlay_overrides)
+            layout = replace(item[4], horizontal=bool(override.get("force_horizontal")))
+            prepared[idx] = (*item[:4], inset_for_text_align(layout, overlay_override_text_align(override)), *item[5:])
     separate_split_siblings(draw, prepared, image, region_info_by_ref, flood_info_by_anchor, overlay_overrides)
     set_stroke_tracking(0)
     return prepared
