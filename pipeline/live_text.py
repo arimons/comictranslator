@@ -265,8 +265,10 @@ def render(job: dict[str, Any]) -> dict[str, Any]:
                 parent = _split_parent(target, by_ref, flood_info)
                 return [c for c in items if c is target or (parent and _split_parent(c, by_ref, flood_info) == parent)]
 
+            shared_groups = rto.build_shared_flood_groups_from_regions_json(regions_json)
+            rto.attach_text_group_lines(clusters, shared_groups, flood_info, rto._load_raw_text_groups(regions_json), guidance)
             prepared = rto.prepare_page_layouts(
-                background, clusters, shared_groups=rto.build_shared_flood_groups_from_regions_json(regions_json),
+                background, clusters, shared_groups=shared_groups,
                 flood_info_by_anchor=flood_info, split_region_by_anchor={},
                 region_info_by_id=rto.build_region_info_by_id_from_regions_json(regions_json), font_path=font_path,
                 overlay_guidance=guidance, region_info_by_ref=by_ref, body_font_pt=job.get("body_font_pt"), only=only,

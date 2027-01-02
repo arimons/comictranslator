@@ -3708,7 +3708,8 @@ def _split_and_crop_regions(
                 or not _is_stable_edge_rescue_region(region)
             )
         )
-        if region["is_valid"] and anchor_ids and allow_split:
+        shape_split = False
+        if region["is_valid"] and anchor_ids and (allow_split or region.get("method") == "edge_barrier_rescue"):
             anchor_rects = [
                 _tight_text_group_rect(clusters_by_id[aid])
                 for aid in anchor_ids
@@ -3718,8 +3719,8 @@ def _split_and_crop_regions(
                 anchor_centers = [_bbox_center(r) for r in anchor_rects]
                 split_result = split_mask_by_inflection_line(
                     region["mask"], anchor_ids, anchor_centers, anchor_rects=anchor_rects
-                ) if len(anchor_ids) >= 2 else None
-                if split_result is None and len(anchor_ids) == 2:
+                ) if allow_split and len(anchor_ids) >= 2 else None
+                if allow_split and split_result is None and len(anchor_ids) == 2:
                     split_result = _split_same_column_continuation_bubble(
                         region["mask"],
                         anchor_ids,
@@ -3729,7 +3730,8 @@ def _split_and_crop_regions(
                     if split_result is not None:
                         region["quality_flags"].append("same_column_continuation_split_retry")
                 if (
-                    split_result is None
+                    allow_split
+                    and split_result is None
                     and region.get("method") == "edge_barrier_rescue"
                     and all_anchor_rects_are_disjoint(anchor_rects)
                 ):
@@ -3754,6 +3756,17 @@ def _split_and_crop_regions(
                     if split_result is not None:
                         region["quality_flags"].append(f"shape_split={len(split_result)}")
 
+                if split_result is not None and region.get("method") != "edge_barrier_rescue":
+                    # 빈 띠만 떼어 냈거나 셋 이상 붙은 말풍선의 한 곳만 갈랐을 수 있으니 조각도 모양으로 한 번 더 본다.
+                    split_result = [
+                        piece
+                        for sub in split_result
+                        for piece in (
+                            None if "line_rects" in sub or not sub.get("anchor_ids")
+                            else _split_region_by_shape({"mask": sub["sub_mask"], "anchor_ids": sub["anchor_ids"]}, clusters_by_id)
+                        ) or [sub]
+                    ]
+
                 # continuation_column_split_suppressed 비활성화:
                 # split 후보 자체에서 line geometry를 검증한다.
                 continuation_split_suppressed = False
@@ -3765,6 +3778,14 @@ def _split_and_crop_regions(
                     split_result = None
                     region["quality_flags"].append("edge_split_rejected_low_anchor_coverage")
 
+                if split_result is None and region.get("method") == "edge_barrier_rescue":
+                    # Edge로 찾은 말풍선도 두 개가 붙은 모양이면 나눈다. 글자 묶음 하나가 양쪽에 걸친 일이 많아
+                    # 묶음을 보는 위의 나누기로는 갈리지 않고, 묶음 없는 조각에도 글이 있으므로 버리지 않는다.
+                    split_result = _split_region_by_shape(region, clusters_by_id)
+                    shape_split = split_result is not None
+                    if shape_split:
+                        region["quality_flags"].append(f"shape_split={len(split_result)}")
+
                 if split_result is not None:
                     parent_rect = [int(v) for v in region["bubble_rect"]]
                     appended_split_child = False
@@ -3775,7 +3796,7 @@ def _split_and_crop_regions(
                         region["quality_flags"].append(f"split_textless_sliver_dropped={sum(sliver_flags)}")
                     # split_order는 띠를 뺀 뒤에도 원래 번호를 유지해 기존 /sN 참조가 밀리지 않게 한다.
                     for sub_index, sub in enumerate(ordered_children):
-                        if region.get("method") == "edge_barrier_rescue" and not sub.get("anchor_ids"):
+                        if region.get("method") == "edge_barrier_rescue" and not shape_split and not sub.get("anchor_ids"):
                             continue
                         if sliver_flags[sub_index]:
                             continue
@@ -3808,7 +3829,7 @@ def _split_and_crop_regions(
                             "split_parent_rect": parent_rect,
                             "split_order": sub_index,
                         }
-                        if region.get("method") == "edge_barrier_rescue":
+                        if region.get("method") == "edge_barrier_rescue" and not shape_split:
                             sub_groups = [
                                 clusters_by_id[aid]
                                 for aid in sub["anchor_ids"]

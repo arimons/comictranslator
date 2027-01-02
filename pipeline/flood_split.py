@@ -1233,7 +1233,7 @@ _SHAPE_MIN_AREA_RATIO = 0.10
 _SHAPE_MAX_LOST_RATIO = 0.02
 _SHAPE_MAX_DEPTH = 2
 # (볼록함 증가 하한, 조각 볼록함 하한, 자르는 길이/조각 크기 상한, 글자 줄 침범 상한)
-_SHAPE_RULES = ((0.035, 0.88, 1.35, 0.25), (0.025, 0.97, 1.40, 0.10))
+_SHAPE_RULES = ((0.035, 0.88, 1.35, 0.25), (0.025, 0.97, 1.40, 0.10), (0.018, 0.985, 1.20, 0.02))
 
 
 def _solidity(binary: np.ndarray) -> float:

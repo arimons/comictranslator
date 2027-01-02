@@ -370,6 +370,7 @@ def _render_text_layer_rgba_unlocked(
     region_info_by_id = rto.build_region_info_by_id_from_regions_json(regions_json) if regions_json and regions_json.is_file() else {}
 
     rto.attach_source_font_sizes(flood_info, regions_json, source_font_scale, clusters, body_font_pt)
+    rto.attach_text_group_lines(clusters, shared_groups, flood_info, rto._load_raw_text_groups(regions_json), overlay_guidance)
 
     # 최종 이미지와 같은 순서: 번역하지 않은 영역을 되살리고, 수동 지우개를 다시 덮은 뒤, 삭제한 박스를 되돌린다.
     rto.restore_untranslated_regions(

@@ -130,6 +130,7 @@ NEW_COMIC_TRANSLATOR/
     ├── reading_order.py        # R 번호 읽기 순서: y 분포 층 → 층 안 칸 여백 XY-cut(나란한 세로 칸은 층 합침) → 칸 안은 오른쪽→왼쪽
     ├── bubble_detector.py      # 말풍선 FloodFill 검출 코어 (구 floodfill_anchor_probe.py)
     ├── flood_split.py          # shared flood region split 후보 평가
+    ├── text_group_lines.py     # 겹친 글자 묶음의 줄 정리, 따로 놓인 대사 판정(간격·읽는 순서)
     ├── white_bubble_rescue.py  # 텍스트 기반으로 넘어가기 직전, 흰 말풍선인지 모양으로 재확인
     ├── edge_barrier_flood_rescue.py  # 열린 말풍선 edge barrier 구제
     ├── bubble_text_filters.py  # 말풍선 후보 텍스트 필터 정책

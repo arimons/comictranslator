@@ -34,6 +34,7 @@ try:
         visual_scale_for_font,
     )
     from pipeline.region_types import TEXT_BASED, region_processing_basis
+    from pipeline.text_group_lines import exclusive_line_rects, groups_are_apart, reading_order, union_rect
     from pipeline.text_spans import baseline_offsets, styled_runs_for_lines
     from pipeline.source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor, source_target_px
     from pipeline.region_refs import (
@@ -64,6 +65,7 @@ except ImportError:
         visual_scale_for_font,
     )
     from region_types import TEXT_BASED, region_processing_basis
+    from text_group_lines import exclusive_line_rects, groups_are_apart, reading_order, union_rect
     from text_spans import baseline_offsets, styled_runs_for_lines
     from source_font_size import SOURCE_FONT_SCALE, snaps_to_body_font, source_font_cap, source_glyph_px_by_anchor, source_target_px
     from region_refs import (
@@ -4828,6 +4830,8 @@ def should_project_tg_inside_large_bubble(
     safe_rect = flood_info.get("safe_text_rect")
     if not bubble_rect or len(bubble_rect) != 4 or not safe_rect or len(safe_rect) != 4:
         return False
+    if flood_info.get("segments_apart"):
+        return True
     _x, _y, bw, bh = [int(v) for v in bubble_rect]
     _sx, _sy, sw, sh = [int(v) for v in safe_rect]
     bubble_area = bw * bh
@@ -5162,6 +5166,8 @@ def shared_group_is_spatially_separated(
         return False
 
     info = flood_info_by_anchor.get(int(group[0]), {})
+    if info.get("segments_apart"):
+        return True
     safe_rect = info.get("safe_text_rect")
     bubble_rect = info.get("bubble_rect")
     text_rects = info.get("ocr_text_rects") or detail_rects or []
@@ -5221,6 +5227,56 @@ def _shared_group_detail_rects_from_clusters(
         if rect:
             rects.append(rect)
     return rects
+
+
+def attach_text_group_lines(
+    clusters: list[dict],
+    shared_groups: dict[int, list[int]],
+    flood_info_by_anchor: dict[int, dict],
+    text_groups: list | None,
+    overlay_guidance: dict | None = None,
+) -> None:
+    """겹친 글자 묶음의 자리를 자기 줄만으로 다시 잡고, 원문이 따로 놓인 말풍선을 표시한다(segments_apart).
+
+    영역 전체에 수동값을 둔 말풍선은 나누지 않는다. 나누면 합친 상자에 맞춘 글과 자리가 두 상자에 똑같이 쓰인다.
+    """
+    edited = {key for key in overlay_region_overrides(overlay_guidance or {}) if "#" not in str(key)}
+    lines = exclusive_line_rects([group for group in text_groups or [] if isinstance(group, dict)])
+    translated: dict[int, int] = {}
+    kept_whole: set[int] = set()
+    overlapped: set[int] = set()
+    by_anchor: dict[int, dict] = {}
+    groups: set[tuple[int, ...]] = set()
+    for cluster in clusters:
+        matched = [int(v) for v in cluster.get("matched_cluster") or []]
+        if len(matched) != 1 or cluster.get("source_segment_index") is None:
+            continue
+        translated[matched[0]] = translated.get(matched[0], 0) + 1
+        if cluster.get("overlay_ref") in edited:
+            kept_whole.add(matched[0])
+        by_anchor[matched[0]] = cluster
+        own, details = lines.get(matched[0]), cluster.get("matched_cluster_details") or []
+        if own and len(details) == 1 and len(own) < len(details[0].get("lines") or []):
+            overlapped.add(matched[0])
+            box = union_rect(own)
+            kept = [line for line in details[0]["lines"] if tuple(int(v) for v in (line.get("bbox") or [])[:4]) in own]
+            cluster["matched_cluster_details"] = [{**details[0], "tight_rect": box, "bounding_rect": box, "lines": kept}]
+    for anchor_id, group in shared_groups.items():
+        members = [int(v) for v in group if int(v) in translated]
+        if len(members) < 2 or kept_whole.intersection(members) or any(translated[v] != 1 or not lines.get(v) for v in members):
+            continue
+        groups.add(tuple(sorted(members)))
+        safe_rect = flood_info_by_anchor.get(int(anchor_id), {}).get("safe_text_rect") or [0, 0, 0, 0]
+        if groups_are_apart([lines[v] for v in members], safe_rect[2]):
+            flood_info_by_anchor.setdefault(int(anchor_id), {})["segments_apart"] = True
+    # 묶음이 겹쳤던 말풍선은 번역 조각(읽는 순서)과 묶음의 짝이 바뀌어 있을 수 있다. 자리를 읽는 순서대로 다시 짝짓는다.
+    for members in groups:
+        if not overlapped.intersection(members):
+            continue
+        pieces = sorted((by_anchor[v] for v in members), key=lambda cluster: int(cluster["source_segment_index"]))
+        places = {v: {key: by_anchor[v].get(key) for key in ("matched_cluster", "matched_cluster_details")} for v in members}
+        for cluster, anchor_id in zip(pieces, reading_order({v: lines[v] for v in members})):
+            cluster.update(places[anchor_id])
 
 
 def merge_unseparated_shared_segments(
@@ -6873,6 +6929,7 @@ def _apply_text_overlay_unlocked(
     # shared_groups가 없으면 regions.json의 anchor_ids로 동일 버블 그룹핑 보완
     if not shared_groups and regions_json:
         shared_groups = build_shared_flood_groups_from_regions_json(regions_json)
+    attach_text_group_lines(clusters, shared_groups, flood_info, _load_raw_text_groups(regions_json), overlay_guidance)
     region_info_by_id = build_region_info_by_id_from_regions_json(regions_json)
 
     # 배경 복원·AI 글자 지우기 확정 패치(PNG)를 마스크 내부에만 합성한다. masked.jpg를 다시 저장하지 않는다.
