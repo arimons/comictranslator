@@ -156,6 +156,9 @@ def horizontal_carets(text: str, lines: list[dict], line_height: float, height: 
     rows = text.split("\n")
     drawn_rows = [row.strip() for row in rows] == [line["text"].strip() for line in lines]
     for number, row in enumerate(rows):
+        # 렌더러가 줄 앞 공백도 그렸으면 공백마다 커서가 움직인다.
+        drawn_text = lines[number]["text"] if drawn_rows else ""
+        indent = len(drawn_text) - len(drawn_text.lstrip())
         filled = sum(not char.isspace() for char in row)
         seen = 0
         for offset in range(len(row) + 1):
@@ -167,6 +170,8 @@ def horizontal_carets(text: str, lines: list[dict], line_height: float, height: 
                 # 가운데 빈 줄은 그려지지 않아 다음 글자 앞에, 글 끝의 새 줄은 마지막 줄 아래에 둔다.
                 last = lines[-1]
                 place = spots[done][0] if done < len(spots) else [anchor_x, last.get("top", last["y"]) + line_height * (blanks + 1), height]
+            elif offset < indent:
+                place = [lines[number]["stops"][offset], *spots[done][0][1:]]
             elif seen < filled and (seen == 0 or not row[offset].isspace()):
                 place = spots[done + seen][0]
             else:

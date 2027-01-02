@@ -279,9 +279,9 @@ const EDITOR_TEXT_STYLE_KEYS = new Set([
   "text_tremble", "char_size_jitter",
 ]);
 
-// 직접 친 글. 빈 줄이 있으면 렌더러가 그 줄 자리를 비우게 표시한다(표시가 없는 예전 글의 빈 줄은 그리지 않는다).
+// 직접 친 글. 빈 줄이나 줄 앞 공백이 있으면 렌더러가 그 자리를 비우게 표시한다(표시가 없는 예전 글에서는 그리지 않는다).
 function typedText(text) {
-  const blank = text.trim() !== "" && text.split("\n").some((line) => !line.trim());
+  const blank = text.trim() !== "" && text.split("\n").some((line) => /^(\s|$)/.test(line));
   return { text_override: text, blank_lines: blank ? true : undefined };
 }
 
@@ -1224,11 +1224,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const dy = t.y + box.offsetY - box.top;
       const hasCenter = draw && Number.isFinite(Number(draw.block_y)) && Number.isFinite(Number(draw.visual_top));
       const centerImg = hasCenter ? Number(draw.block_y) + (Number(draw.visual_top) + Number(draw.visual_bottom)) / 2 : inner[1] + inner[3] / 2;
-      // 한 줄만 정렬한 줄은 렌더러처럼 박스 경계에서 띄운다(TEXT_ALIGN_INDENT). 박스 정렬의 여백은 inner에 이미 들어 있다.
       const anchors = {
-        left: dx + (inner[0] + (align === "left" ? 0 : fontImg * 0.35)) * s,
+        left: dx + inner[0] * s,
         center: dx + (inner[0] + inner[2] / 2) * s,
-        right: dx + (inner[0] + inner[2] - (align === "right" ? 0 : fontImg * 0.6)) * s,
+        right: dx + (inner[0] + inner[2]) * s,
       };
       const rich = layoutRichText({
         text: String(draft ?? ""), spans, lineHeight: lhPx, align, anchors, centerY: dy + centerImg * s, fontFor, measure: measureEditorRun,

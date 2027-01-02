@@ -86,7 +86,9 @@ def styled_runs_for_lines(text: str, spans: object, lines: list[str]) -> list[li
                     style = styles[cursor]
                     cursor += 1
                 else:
-                    style = runs[-1][1] if runs else {}
+                    # 줄 앞 공백은 뒤따르는 글자의 스타일을 따른다.
+                    ahead = next((i for i in range(cursor, len(text)) if not text[i].isspace()), None)
+                    style = runs[-1][1] if runs else styles[ahead] if ahead is not None else {}
             else:
                 while cursor < len(text) and text[cursor].isspace():
                     cursor += 1

@@ -1738,6 +1738,21 @@ def draw_rotated_vertical_glyph(
         target.paste(rotated.convert(target.mode), paste_xy, rotated)
 
 
+# 직접 친 줄 앞 공백. 자동 줄바꿈이 남기는 보통 공백과 구별해 이 글자만 자리를 차지하게 한다.
+KEPT_SPACE = "\u00a0"
+_KEPT_SPACES = KEPT_SPACE + "\u3000"
+
+
+def split_kept_indent(font: ImageFont.FreeTypeFont, text: str) -> tuple[int, str]:
+    """(줄 앞 공백의 폭, 나머지 글). 직접 친 공백이 없으면 폭은 0이다."""
+    rest = text.lstrip(_KEPT_SPACES)
+    if rest == text:
+        return 0, text
+    tracking = tracking_for_font(font)
+    space = int(round(font.getlength(" ")))
+    return sum((int(font.size) if ch == "\u3000" else space) + tracking for ch in text[:len(text) - len(rest)]), rest
+
+
 def text_size(
     draw: ImageDraw.ImageDraw,
     font: ImageFont.FreeTypeFont,
@@ -1746,6 +1761,10 @@ def text_size(
 ) -> tuple[int, int]:
     if not text:
         return 0, 0
+    indent, rest = split_kept_indent(font, text)
+    if indent:
+        width, height = text_size(draw, font, rest, vertical_dot_run=vertical_dot_run)
+        return indent + width, height
     if vertical_dot_run and is_dot_ellipsis_only_text(text):
         return synthetic_vertical_dot_run_size(
             getattr(font, "size", MIN_FIT_FONT_SIZE),
@@ -1797,6 +1816,7 @@ def text_visual_y_bounds(
     vertical_dot_run: bool = True,
 ) -> tuple[float, float]:
     """텍스트를 실제로 그렸을 때의 y 기준 상하단을 반환한다."""
+    text = text.lstrip(_KEPT_SPACES)
     if not text:
         return 0.0, 0.0
     if vertical_dot_run and is_dot_ellipsis_only_text(text):
@@ -1918,7 +1938,7 @@ def clamp_draw_y_to_visual_bounds(
 
 
 def layout_with_blank_lines(layout: Layout, override: dict, horizontal: bool) -> Layout:
-    """직접 친 빈 줄(Enter)을 한 줄 높이의 자리로 되살린다. 배치는 글이 있는 줄만으로 끝낸 뒤라 글자 크기는 바뀌지 않는다.
+    """직접 친 빈 줄(Enter)과 줄 앞 공백을 자리로 되살린다. 줄 끝 공백은 줄을 나눌 때 남는 것이라 버린다. 배치는 글이 있는 줄만으로 끝낸 뒤라 글자 크기는 바뀌지 않는다.
 
     예전에는 빈 줄을 버렸으므로, 편집기가 `blank_lines`를 남긴 글에만 적용해 이미 만든 쪽이 밀리지 않게 한다.
     """
@@ -1929,7 +1949,11 @@ def layout_with_blank_lines(layout: Layout, override: dict, horizontal: bool) ->
     if [row for row in rows if row] != layout.lines or layout_uses_vertical_dot_runs(replace(layout, horizontal=horizontal)):
         return layout  # 자동으로 줄을 다시 나눴거나 세로쓰기다(세로쓰기의 줄은 열이다).
     added = len(rows) - len(layout.lines)
-    return replace(layout, lines=rows, measured_height=layout.measured_height + layout.line_height * added) if added else layout
+    lines = []
+    for typed, row in zip(text.split("\n"), rows):
+        indent = typed[:len(typed) - len(typed.lstrip())] if row else ""
+        lines.append("".join(ch if ch == "\u3000" else KEPT_SPACE for ch in indent) + row)
+    return replace(layout, lines=lines, measured_height=layout.measured_height + layout.line_height * added)
 
 
 def layout_uses_vertical_dot_runs(layout: Layout) -> bool:
@@ -2084,6 +2108,8 @@ def draw_tracked_text(
     stroke_fill: tuple[int, int, int] | None = None,
     vertical_dot_run: bool = True,
 ) -> None:
+    indent, text = split_kept_indent(font, text)
+    position = (position[0] + indent, position[1])
     if vertical_dot_run and is_dot_ellipsis_only_text(text):
         draw_synthetic_vertical_dot_run(
             draw,
@@ -4066,6 +4092,9 @@ def _bold_rendering(font_path: Path, font_size: int, font_weight: int | None, fa
 
 def _run_advance(draw: ImageDraw.ImageDraw, font: ImageFont.FreeTypeFont, text: str) -> float:
     """draw_tracked_text가 text를 그린 뒤 다음 글자가 놓일 자리까지의 거리."""
+    indent, text = split_kept_indent(font, text)
+    if indent:
+        return indent + (_run_advance(draw, font, text) if text else 0.0)
     if has_dot_ellipsis_run(text):
         text = normalize_inline_dot_ellipsis(text)
     tracking = tracking_for_font(font)
@@ -4123,10 +4152,7 @@ class _RichBlock:
             logical = text_size(self.draw, self.font(line[0]), "".join(run.text for run in line), vertical_dot_run=False)[0]
             width = logical * scale
         align = (line[0].align if line else None) or self.text_align
-        if align != self.text_align and align in TEXT_ALIGN_INDENT:
-            # 이 줄만 정렬했을 때도 박스 전체를 정렬했을 때와 같은 여백을 둔다(inset_for_text_align).
-            indent = max(0, min(int(round(self.layout.font_size * TEXT_ALIGN_INDENT[align])), int(iw - logical)))
-            ix, iw = (ix + indent if align == "left" else ix), iw - indent
+        # 한 줄만 정렬한 줄은 박스 전체 정렬과 달리 여백 없이 끝까지 붙인다. 좁은 박스에서는 여백만큼 덜 움직여 티가 나지 않는다.
         start = ix if align == "left" else ix + iw - logical if align == "right" else ix + (iw - logical) / 2.0
         return items, width, start
 

@@ -47,6 +47,7 @@ def _live(tmp_path: Path, guidance: dict, **extra) -> dict:
     {"text_override": "떨리는 글", "font_size": 40, "text_tremble": 0.6, "char_size_jitter": 0.2},
     {"text_override": "부분 스타일", "font_size": 40, "text_spans": [{"start": 0, "end": 2, "font_scale": 1.5, "font_color": "#1144cc"}]},
     {"text_override": "한 줄만\n\n\n오른쪽\n", "font_size": 40, "force_horizontal": True, "blank_lines": True, "text_spans": [{"start": 0, "end": 4, "text_align": "right"}]},
+    {"text_override": "   앞 공백\n——둘째", "font_size": 40, "force_horizontal": True, "blank_lines": True},
     {},
 ])
 def test_live_layer_matches_final_render(tmp_path, override):
@@ -127,6 +128,33 @@ def test_typed_blank_lines_keep_their_rows_and_one_line_can_be_aligned(tmp_path)
     assert aligned[0][0] > kept[0][0] + 10
     assert [point[1] for point in aligned] == [point[1] for point in kept]  # 줄 높이는 그대로
     assert aligned[3:5] == kept[3:5]  # 다른 줄은 움직이지 않는다
+
+
+@pytest.mark.parametrize("extra", [{}, {"text_spans": [{"start": 4, "end": 7, "font_color": "#aa0000"}]}])
+def test_typed_leading_spaces_push_the_line(tmp_path, extra):
+    """가운데 정렬한 줄 앞에 공백을 넣으면 그 줄만 오른쪽으로 밀린다(2027-01-02)."""
+    def carets(text, **flags):
+        override = {"text_override": text, "font_size": 30, "force_horizontal": True, **flags}
+        return _live(tmp_path, _page(tmp_path, override), text=text)["carets"]
+
+    plain = carets("게다가\n유그드라실 ")
+    ignored, pushed = carets("    게다가\n유그드라실 "), carets("    게다가\n유그드라실 ", blank_lines=True, **extra)
+    assert ignored[4] == plain[0]  # 표시가 없는 예전 글은 그대로
+    assert pushed[4][0] > plain[0][0] + 8
+    assert [point[0] for point in pushed[:5]] == sorted({point[0] for point in pushed[:5]})  # 공백마다 커서가 움직인다
+    assert pushed[8:13] == plain[4:9]  # 다른 줄과 줄 끝 공백은 움직이지 않는다
+
+
+def test_right_aligned_line_reaches_the_inner_edge(tmp_path):
+    override = {"text_override": "게다가\n유그드라실", "font_size": 30, "force_horizontal": True, "text_spans": [{"start": 0, "end": 3, "text_align": "right"}]}
+    guidance = _page(tmp_path, override)
+    layout = tmp_path / "layout.json"
+    rto.apply_text_overlay(
+        tmp_path / "p_masked.png", tmp_path / "p_integrated.json", tmp_path / "final.png", regions_json=tmp_path / "p_regions.json",
+        overlay_guidance_path=tmp_path / "p_overlay_guidance.json", overlay_layout_output=layout,
+    )
+    draw = next(r["draw"] for r in json.loads(layout.read_text())["regions"].values() if r["overlay_ref_key"] == "tg:1")
+    assert abs(draw["lines"][0]["x"] + draw["lines"][0]["w"] - (draw["inner_rect"][0] + draw["inner_rect"][2])) <= 1
 
 
 def test_horizontal_carets_match_auto_wrapped_lines():
