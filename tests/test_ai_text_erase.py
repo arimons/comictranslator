@@ -157,6 +157,14 @@ def test_stale_patch_ids_only_flags_patches_whose_region_is_gone():
     assert stale_patch_ids(patches, [[110, 105, 60, 90]]) == ["b"]
 
 
+def test_drawn_lettering_survives_when_its_region_is_deleted():
+    from pipeline.ai_erase_region import stale_patch_ids
+
+    drawn = {"id": "d", "engine": "ai-erase", "mode": "redraw", "region_rect": [10, 10, 50, 50], "redraw_text": "쫑긋"}
+    erased = {"id": "e", "engine": "ai-erase", "mode": "redraw", "region_rect": [10, 10, 50, 50]}
+    assert stale_patch_ids([drawn, erased], []) == ["e"]
+
+
 def _fake_erase_factory():
     def fake_erase(image, work_dir, *, quality="medium", **_kw):
         out = image.copy()

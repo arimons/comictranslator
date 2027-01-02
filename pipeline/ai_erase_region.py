@@ -255,6 +255,10 @@ def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[
         targets = patch.get("region_rects") or ([patch["region_rect"]] if patch.get("region_rect") else [])
         if patch.get("engine") != "ai-erase" or not targets or is_page_fixture(patch):
             continue
+        # AI가 글씨까지 그린 그림은 영역이 아니라 그림에 속한다. 효과음이 말풍선으로 잘못 잡혀 그 영역만 지웠을 때
+        # 그림까지 사라지면 안 된다(전생 엘프 1권 8p 「쫑긋쫑긋」). 그림을 없애려면 AI 지우기 목록에서 되돌린다.
+        if patch.get("redraw_text"):
+            continue
         if not any(
             overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP
             for target in targets for rect in region_rects
