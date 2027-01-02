@@ -157,6 +157,11 @@ const DOTS_VIEW_LAYERS = { tg: false, regions: false, guidance: false };
 const OVERLAY_AUTO_RETRIES = 4;
 // 이 폭부터 영역 분석의 속성 패널을 오른쪽에 고정한다. styles.css의 같은 기준(max-width: 1319px)과 맞춘다.
 const WIDE_VIEWPORT_MIN = 1320;
+// 휴대폰 폭(styles.css의 max-width: 600px)은 전용 배치를 쓴다.
+function readViewportTier() {
+  const width = typeof window === "undefined" ? WIDE_VIEWPORT_MIN : window.innerWidth;
+  return width >= WIDE_VIEWPORT_MIN ? "wide" : width > 600 ? "narrow" : "phone";
+}
 const SECONDARY_PANES_KEY = TOUCH_UI ? "ct.secondaryPanes.touch" : "ct.secondaryPanes.v3";
 // 터치 화면에서 도구 아이콘 아래에 단축키 대신 보이는 짧은 이름(손가락에는 툴팁이 없다)
 const TOUCH_TOOL_NAMES = {
@@ -395,9 +400,10 @@ export default function App() {
       window.removeEventListener("blur", onBlur);
     };
   }, [workspaceStarted, activeTab]);
-  const [wideViewport, setWideViewport] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= WIDE_VIEWPORT_MIN : true));
+  const [viewportTier, setViewportTier] = useState(readViewportTier);
+  const wideViewport = viewportTier === "wide";
   useEffect(() => {
-    const onResize = () => setWideViewport(window.innerWidth >= WIDE_VIEWPORT_MIN);
+    const onResize = () => setViewportTier(readViewportTier());
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -527,7 +533,8 @@ export default function App() {
   // 데스크톱 글자 입히기의 배치. panel은 원본·캔버스·도구 패널, focus는 캔버스와 박스 옆 여백에 뜨는 도구 창만 둔다.
   const [overlayLayout, setOverlayLayoutState] = useState(() => readStored("ct.overlayLayout", "panel", (v) => v === "panel" || v === "focus"));
   const [focusSource, setFocusSourceState] = useState(() => readStored("ct.overlayFocusSource", true, (v) => typeof v === "boolean"));
-  const deskOverlay = activeTab === "overlay" && !TOUCH_UI && wideViewport;
+  // 창이 좁을수록 자리가 아쉬우므로 대사 목록은 데스크톱 폭과 상관없이 늘 아래 줄로 보낸다.
+  const deskOverlay = activeTab === "overlay" && !TOUCH_UI && viewportTier !== "phone";
   const focusLayout = deskOverlay && overlayLayout === "focus";
   function changeOverlayLayout(next) {
     writeStored("ct.overlayLayout", next);

@@ -3317,6 +3317,17 @@ button.wide {
   .workspace-global-topbar .top-workflow-tabs { grid-column: 1 / 3; grid-row: 2; justify-self: start; align-self: stretch; margin-left: -12px; }
   .workspace-global-topbar > .top-file-nav { grid-column: 3; grid-row: 2; justify-self: end; align-self: center; max-width: 420px; }
 }
+/* 데스크톱은 맥북에서 창을 조금 좁혀도 상단 바를 한 줄로 둔다. 모자라는 폭은 프로젝트 이름과 용어집 칸이 줄어든다.
+   버튼이 44px인 터치 화면은 위의 두 줄을 그대로 쓴다. */
+@media (min-width: 1200px) and (max-width: 1420px) {
+  html:not(.touch-ui) .app.workspace-mode { grid-template-rows: 58px minmax(0, 1fr) 32px; }
+  html:not(.touch-ui) .workspace-global-topbar { grid-template-columns: max-content minmax(0, 1fr) max-content max-content; grid-template-rows: minmax(0, 1fr); gap: 10px; }
+  html:not(.touch-ui) .workspace-global-topbar > .topbar-mode-cluster { display: flex; grid-column: 3; grid-row: 1; }
+  html:not(.touch-ui) .workspace-global-topbar .top-workflow-tabs { margin-left: 0; }
+  html:not(.touch-ui) .workspace-global-topbar .project-identity { overflow: hidden; }
+  html:not(.touch-ui) .workspace-global-topbar .work-chip > :first-child:not(:last-child) { display: none; }
+  html:not(.touch-ui) .workspace-global-topbar > .top-file-nav { grid-column: 4; grid-row: 1; max-width: none; }
+}
 
 /* 사용자 요청에 따른 이미지 생성 권장/후보 비교 */
 .generation-badge {border-radius:20px;color:var(--ink-blue);white-space:nowrap;}
@@ -5998,6 +6009,9 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 
 .app.workspace-mode.overlay-desk .tools.open > .tools-head { display: none; }
 .app.workspace-mode.overlay-desk .tools.open > .selected-overlay-section { flex: 1 1 auto; }
+.app.workspace-mode.overlay-desk .tools .compact-section .row { gap: 4px; }
+.app.workspace-mode.overlay-desk .tools .compact-section .row button { padding: 4px 7px; }
+.app.workspace-mode.overlay-desk .tools .compact-section .row button.icon-button { flex: 0 0 26px; width: 26px; min-width: 26px; padding: 0; }
 .auto-preview-row { display: flex; align-items: center; gap: 8px; }
 .overlay-desk .auto-preview-row { margin-top: 6px; }
 .overlay-desk .auto-preview-row > .auto-preview-toggle { margin: 0; }
@@ -6021,6 +6035,12 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 .overlay-desk .project-default-font-row :is(select, input, button) { min-height: 28px; height: 28px; padding-top: 2px; padding-bottom: 2px; }
 .overlay-desk .project-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 .overlay-desk .project-actions button { width: auto; margin: 0; min-height: 28px; padding: 3px 6px; font-size: 11px; }
+
+/* 창이 좁아지면 캔버스 폭을 먼저 지키고 원본 이미지를 줄인다. */
+@media (min-width: 601px) and (max-width: 1400px) {
+  .app.workspace-mode.overlay-mode.overlay-desk:not(.tools-collapsed) { grid-template-columns: minmax(0, 1fr) clamp(360px, 30vw, 374px); }
+  .overlay-desk .overlay-grid:not(.secondary-collapsed) { grid-template-columns: minmax(120px, 2fr) minmax(min(600px, 100% - 136px), 3fr); }
+}
 
 .dialogue-dock { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-family: inherit; font-size: 12px; }
 .dialogue-dock button { flex: 0 0 auto; min-height: 24px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
