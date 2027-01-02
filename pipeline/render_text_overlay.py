@@ -1884,7 +1884,7 @@ def layout_visual_y_bounds(
 ) -> tuple[float, float]:
     """layout y=0 기준으로 실제 잉크 bbox의 상하단을 계산한다."""
     offsets = (
-        vertical_line_offsets(layout.lines, layout.line_height, layout.font_size)
+        vertical_line_offsets(layout.lines, layout.line_height, layout.font_size, draw, font)
         if vertical_dot_run
         else [idx * layout.line_height for idx in range(len(layout.lines))]
     )
@@ -2036,7 +2036,7 @@ def layout_from_manual_lines_with_font_size(
         while spaced and spaced[-1] == " ":
             spaced.pop()
         clean_lines = spaced or clean_lines
-        offsets = vertical_line_offsets(clean_lines, line_height, next_size)
+        offsets = vertical_line_offsets(clean_lines, line_height, next_size, draw, font)
         measured_height = int(round((offsets[-1] if offsets else 0.0) + max(line_heights, default=next_size)))
     else:
         measured_height = line_height * max(0, len(clean_lines) - 1) + max(line_heights, default=next_size)
@@ -2764,12 +2764,22 @@ def has_ellipsis(text: str) -> bool:
 
 # 세로쓰기 띄어쓰기 한 칸의 높이(글줄 높이 대비)
 VERTICAL_SPACE_RATIO = 0.5
+# 세로쓰기에서 위아래 글자의 획 사이에 남길 최소 간격(글자 크기 대비). 본문 글꼴은 기본 간격이 이미 이보다 넓다.
+VERTICAL_MIN_INK_GAP_RATIO = 0.04
 
 
-def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) -> list[float]:
+def vertical_line_offsets(
+    lines: list[str],
+    line_height: int,
+    font_size: int,
+    draw: ImageDraw.ImageDraw | None = None,
+    font: ImageFont.FreeTypeFont | None = None,
+) -> list[float]:
     """세로쓰기 줄별 y offset. 연속 말줄임표 점은 정사각형에 가깝게 압축한다.
 
     점은 직접 원형 렌더이므로 일반 글자 아래에 붙을 때만 충분한 여백을 둔다.
+    draw와 font를 주면 획의 실제 높이를 재서, 기본 간격으로는 겹치는 글자만 더 내린다.
+    손글씨 글꼴은 글자마다 높이와 위치가 달라 고정 간격으로는 위아래 글자가 겹친다.
     """
     offsets: list[float] = []
     y = 0.0
@@ -2797,9 +2807,9 @@ def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) ->
             offsets.append(y)
             prev = cur
             continue
-        if pending_space:
-            y += line_height * VERTICAL_SPACE_RATIO
-            pending_space = False
+        prev_y = y
+        space = line_height * VERTICAL_SPACE_RATIO if pending_space else 0.0
+        pending_space = False
         if is_synthetic_vertical_dot(cur):
             y += dot_step if is_synthetic_vertical_dot(prev) else dot_lead_step
         elif is_synthetic_vertical_dot(prev) and re.search(r"[!?！？]", cur):
@@ -2818,6 +2828,15 @@ def vertical_line_offsets(lines: list[str], line_height: int, font_size: int) ->
             y += compact_char_step
         else:
             y += line_height
+        if (
+            draw is not None and font is not None
+            and not is_synthetic_vertical_dot(prev) and not is_dot_ellipsis_only_text(prev)
+            and not is_vertical_decorative_line_text(prev) and not is_vertical_decorative_line_text(cur)
+        ):
+            prev_bottom = text_visual_y_bounds(draw, font, prev)[1]
+            cur_top = text_visual_y_bounds(draw, font, cur)[0]
+            y = max(y, prev_y + prev_bottom - cur_top + font_size * VERTICAL_MIN_INK_GAP_RATIO)
+        y += space
         offsets.append(y)
         prev = cur
     return offsets
@@ -2980,7 +2999,7 @@ def _vertical_columns_metrics(draw: ImageDraw.ImageDraw, columns: list[list[str]
     col_w = max(widths, default=font_size)
     gap = int(round(font_size * VERTICAL_COLUMN_GAP_RATIO))
     max_unit_h = max(heights, default=font_size)
-    col_offsets = [vertical_line_offsets(column, line_height, font_size) for column in columns]
+    col_offsets = [vertical_line_offsets(column, line_height, font_size, draw, font) for column in columns]
     col_heights = [int(round((offsets[-1] if offsets else 0) + max_unit_h)) for offsets in col_offsets]
     total_w = len(columns) * col_w + (len(columns) - 1) * gap
     return line_height, col_w, gap, col_offsets, col_heights, total_w
@@ -3068,7 +3087,7 @@ def _try_vertical_layout(
             widths = [text_size(draw, font, line)[0] for line in lines]
             heights = [text_size(draw, font, line)[1] for line in lines]
             line_height = max(int(round(font_size * 1.14)), max(heights, default=font_size))
-            offsets = vertical_line_offsets(lines, line_height, font_size)
+            offsets = vertical_line_offsets(lines, line_height, font_size, draw, font)
             measured_height = (offsets[-1] if offsets else 0.0) + max(heights, default=font_size)
             measured_width = max(widths, default=0)
             if measured_width <= allowed_line_width(inner_w, inner_h, is_unboxed) and measured_height <= inner_h:
@@ -3097,7 +3116,7 @@ def _try_vertical_layout(
         char_heights = [text_size(draw, font, c)[1] for c in chars]
         # 세로쓰기 글자 간격은 일반 폰트 ascender/descender 여유를 포함해 안정적으로 둔다.
         line_height = max(int(round(font_size * 1.05)), max(char_heights))
-        offsets = vertical_line_offsets(chars, line_height, font_size)
+        offsets = vertical_line_offsets(chars, line_height, font_size, draw, font)
         total_h = int(round((offsets[-1] if offsets else 0) + max(char_heights, default=font_size)))
         max_w = max(char_widths)
         candidate = Layout(
@@ -4359,7 +4378,7 @@ def draw_text_block_pil(
             return
 
         offsets = (
-            vertical_line_offsets(layout.lines, layout.line_height, layout.font_size)
+            vertical_line_offsets(layout.lines, layout.line_height, layout.font_size, measure_draw, font)
             if vertical_dot_run
             else [idx * layout.line_height for idx in range(len(layout.lines))]
         )

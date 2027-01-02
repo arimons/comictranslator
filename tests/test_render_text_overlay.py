@@ -3628,6 +3628,25 @@ class VerticalColumnsTest(unittest.TestCase):
         self.assertEqual(spaced[1], spaced[0])
         self.assertAlmostEqual(spaced[2] - plain[1], 30 * VERTICAL_SPACE_RATIO)
 
+    def test_vertical_offsets_push_down_only_overlapping_glyphs(self) -> None:
+        """손글씨 글꼴은 획이 겹치지 않을 만큼 내리고, 겹치지 않는 본문 글꼴은 간격을 그대로 둔다(2027-01-02)."""
+        from pipeline.render_text_overlay import load_font, text_visual_y_bounds, vertical_line_offsets
+
+        draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        units = ["좋", "아", " ", "요"]
+        plain = vertical_line_offsets(units, 105, 100)
+        body = load_font(Path(FONT_PATH), 100)
+        self.assertEqual(vertical_line_offsets(units, 105, 100, draw, body), plain)
+        path = Path(FONT_PATH).parent / "Dongle-Regular.ttf"
+        if not path.exists():
+            self.skipTest("동글 글꼴 없음")
+        font = load_font(path, 100)
+        offsets = vertical_line_offsets(units, 105, 100, draw, font)
+        self.assertGreater(offsets[1], plain[1])
+        for upper, lower in ((0, 1), (1, 3)):
+            bottom = offsets[upper] + text_visual_y_bounds(draw, font, units[upper])[1]
+            self.assertGreater(offsets[lower] + text_visual_y_bounds(draw, font, units[lower])[0], bottom)
+
     def test_first_column_is_drawn_rightmost(self) -> None:
         from pipeline.render_text_overlay import draw_text_block_pil, vertical_columns_layout, vertical_text_columns
 
