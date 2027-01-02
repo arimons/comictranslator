@@ -583,6 +583,8 @@ def apply_restore_patches(
                     m = m & _rects_mask_in_patch(keep_rects, x, y, pw, ph)
                 else:
                     m = np.zeros_like(m)
+            if patch.get("yield_rects"):  # 사람이 나중에 잡은 영역에는 고정 보정이 자리를 내준다
+                m = m & ~_rects_mask_in_patch(list(patch["yield_rects"].values()), x, y, pw, ph)
         if not np.any(m):
             continue
         region = image[y:y + ph, x:x + pw]

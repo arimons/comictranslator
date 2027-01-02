@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import cv2
 import numpy as np
 
@@ -296,6 +297,50 @@ def yield_to_new_regions(patches: list[dict], previous: list[dict], current: lis
                 changed = True
                 break
     return changed
+
+
+def yield_fixed_fills(patches: list[dict], previous: dict, current: dict, regions: list[dict]) -> bool:
+    """고정 보정 조각(글자 자리를 미리 메워 둔 것) 위에 사람이 영역을 새로 잡거나 지우는 방식을 바꾸면 그 자리만 비킨다.
+
+    조각은 맨 위에 얹히므로 그대로 두면 영역을 어떻게 고쳐도 화면이 안 바뀐다(전생 엘프 1권 12p). 편집을 되돌리면 조각도 돌아온다.
+    """
+    before, now = _edited_rects(previous, regions), _edited_rects(current, regions)
+    changed = False
+    for patch in patches:
+        if patch.get("fixed") is not True or patch.get("redraw_text"):
+            continue
+        target = _valid_rect(patch.get("rect"))
+        old = patch.get("yield_rects") or {}
+        kept = {key: now[key] for key in old if key in now}
+        for key, rect in now.items():
+            if key not in before and target and overlap_ratio(rect, target) > 0:
+                kept[key] = rect
+        if kept != old:
+            changed = True
+            if kept:
+                patch["yield_rects"] = kept
+            else:
+                patch.pop("yield_rects")
+    return changed
+
+
+def _edited_rects(guidance: dict, regions: list[dict]) -> dict[str, list[int]]:
+    """사람이 손댄 자리들. 사각형이나 지우는 방식이 바뀌면 키도 바뀌어 새 편집으로 본다."""
+    found: dict[str, list[int] | None] = {}
+    for item in guidance.get("manual_regions") or []:
+        rect = _valid_rect(item.get("unboxed_rect"))
+        found[f"region:{item.get('id')}:{rect}"] = rect
+    for item in guidance.get("inpaint_engine_overrides") or []:
+        try:
+            rect = _valid_rect(json.loads(item.get("target_key") or "[]")[-1])
+        except (ValueError, IndexError, TypeError):
+            continue
+        found[f"engine:{item.get('target_key')}:{item.get('engine')}"] = rect
+    for item in guidance.get("manual_seed_points") or []:
+        x, y = (item.get("point") or [-1, -1])[:2]
+        boxes = [rect for rect in (_valid_rect(r.get("bubble_rect")) for r in regions) if rect and rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]]
+        found[f"seed:{item.get('id')}"] = min(boxes, key=lambda r: r[2] * r[3]) if boxes else None
+    return {key: rect for key, rect in found.items() if rect}
 
 
 def _valid_rect(raw: object) -> list[int] | None:

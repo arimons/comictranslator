@@ -2785,7 +2785,7 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
     clear_guidance_cleared_marker(record)
     guidance_path = Path(record["guidance_json"])
     previous_guidance = load_json(guidance_path, default={})
-    from pipeline.ai_erase_region import region_erase_rect, yield_to_new_regions
+    from pipeline.ai_erase_region import region_erase_rect, yield_fixed_fills, yield_to_new_regions
 
     prev_regions_raw = (load_json(record["regions_json"], default={}) or {}).get("regions", []) if Path(record["regions_json"]).exists() else []
     prev_region_rects = [rect for rect in (region_erase_rect(r) for r in prev_regions_raw if isinstance(r, dict)) if rect]
@@ -2838,6 +2838,9 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
         hidden_before = {str(p.get("id")): p.get("yielded_to") for p in patches}
         if yield_to_new_regions(patches, previous_guidance.get("manual_regions", []), guidance.get("manual_regions", [])):
             swap_hidden_text_for_yielded(record, patches, hidden_before, prev_regions_raw)
+            write_json(record["restore_state_json"], state)
+        new_regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
+        if yield_fixed_fills(patches, previous_guidance, guidance, new_regions):
             write_json(record["restore_state_json"], state)
     removed_patches = prune_stale_region_ai_patches(record, prev_rects=prev_region_rects)
     if removed_patches:

@@ -765,3 +765,34 @@ def test_drawn_lettering_steps_aside_for_a_new_text_region_and_comes_back():
     assert "enabled" not in patches[0]
     # 큰 영역 안의 작은 효과음은 남긴다
     assert not yield_to_new_regions(patches, [], [region("big", [0, 0, 400, 400])])
+
+
+def test_fixed_fill_yields_to_later_region_edits():
+    """고정 보정 조각 위에 영역을 새로 잡거나 지우는 방식을 바꾸면 그 자리만 비키고, 되돌리면 조각이 돌아온다."""
+    import json
+
+    from pipeline.ai_erase_region import yield_fixed_fills
+
+    region = {"id": "r", "type": "unboxed", "unboxed_rect": [20, 20, 30, 40]}
+    override = {"target_key": json.dumps(["text_based", "manual_ubox_guide", [20, 20, 30, 40]]), "engine": "telea"}
+    seed = {"id": "s", "type": "bubble_seed", "point": [30, 30]}
+    patches = [{"id": "fill", "fixed": True, "rect": [10, 10, 60, 60]}, {"id": "drawn", "fixed": True, "redraw_text": "쿵", "rect": [10, 10, 60, 60]}, {"id": "title", "rect": [10, 10, 60, 60]}]
+    base = {"manual_regions": [region]}
+    assert not yield_fixed_fills(patches, base, base, [])  # 조각보다 먼저 있던 영역은 그대로
+    edited = {"manual_regions": [region], "inpaint_engine_overrides": [override], "manual_seed_points": [seed]}
+    assert yield_fixed_fills(patches, base, edited, [{"bubble_rect": [15, 15, 40, 50]}])
+    assert sorted(patches[0]["yield_rects"].values()) == [[15, 15, 40, 50], [20, 20, 30, 40]]
+    assert all("yield_rects" not in p for p in patches[1:])
+    assert yield_fixed_fills(patches, edited, base, []) and "yield_rects" not in patches[0]
+
+
+def test_yield_rects_cut_the_patch_when_composited(tmp_path):
+    from pipeline.background_restore import apply_restore_patches
+
+    cv2.imwrite(str(tmp_path / "p.png"), np.zeros((40, 40, 3), np.uint8))
+    cv2.imwrite(str(tmp_path / "m.png"), np.full((40, 40), 255, np.uint8))
+    patch = {"id": "a", "engine": "ai-erase", "fixed": True, "region_rect": [0, 0, 40, 40], "rect": [0, 0, 40, 40], "patch_png": "p.png", "mask_png": "m.png", "yield_rects": {"k": [0, 0, 20, 40]}}
+    (tmp_path / "state.json").write_text(__import__("json").dumps({"patches": [patch]}))
+    image = np.full((40, 40, 3), 200, np.uint8)
+    apply_restore_patches(image, tmp_path / "state.json", allowed_rects=[])
+    assert image[10, 5, 0] == 200 and image[10, 30, 0] == 0
