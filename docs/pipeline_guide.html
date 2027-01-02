@@ -1215,6 +1215,7 @@ python3 run_pipeline.py \
       <div class="sub-step-body">
         <strong>세로쓰기 자동 전환 + 효과음 세로쓰기 강제</strong>
         <p>원본 1줄 + aspect ≥ 2.0 + wlen ≤ 6이면 세로쓰기 레이아웃으로 전환해 더 큰 글자를 얻습니다. 말줄임표가 있는 짧은 텍스트(aspect ≥ 1.45)도 세로쓰기 후보.</p>
+        <p>글자 간격은 글자 크기의 0.94배가 기본이고, 손글씨 글꼴처럼 위아래 획이 겹치면 <code>vertical_line_offsets()</code>가 획 높이를 재서 그 글자만 더 내립니다.</p>
         <p><code>should_force_vertical_short_interjection()</code>: CV가 세로 1줄 + render_hint=serif_emphasis + 짧은 가나 효과음(≤4자)이면 무조건 세로쓰기 폴백.</p>
       </div>
     </div>
