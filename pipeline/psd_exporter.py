@@ -281,8 +281,8 @@ def _build_restore_patches_rgba(
             continue
 
         local_mask = patch_mask[y1 - y : y2 - y, x1 - x : x2 - x] > 0
-        if allowed_rects is not None and patch.get("engine") == "ai-erase" and patch.get("region_id") is not None:
-            clip = _rects_mask_in_patch(allowed_rects, (x1, y1, x2 - x1, y2 - y1)) > 0
+        if allowed_rects is not None and patch.get("engine") == "ai-erase" and patch.get("region_id") is not None and not patch.get("redraw_text"):
+            clip = _rects_mask_in_patch(allowed_rects, x1, y1, x2 - x1, y2 - y1)
             local_mask = local_mask & clip
         over = bubbles_over_redraw(patch, bubbles, x1, y1, x2 - x1, y2 - y1, max(w, h))
         if over is not None:

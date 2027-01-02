@@ -381,15 +381,18 @@ def test_drawn_lettering_survives_deleting_its_region(tmp_path):
     import numpy as np
 
     from pipeline.background_restore import apply_restore_patches
+    from pipeline.psd_exporter import _build_restore_patches_rgba
 
     cv2.imwrite(str(tmp_path / "art.png"), np.zeros((20, 20, 3), np.uint8))
     cv2.imwrite(str(tmp_path / "mask.png"), np.full((20, 20), 255, np.uint8))
     base = {"engine": "ai-erase", "patch_png": "art.png", "mask_png": "mask.png"}
     state = tmp_path / "state.json"
     state.write_text(json.dumps({"patches": [
-        {**base, "id": "drawn", "rect": [10, 10, 20, 20], "region_rect": [10, 10, 20, 20], "mode": "redraw", "redraw_text": "생긋"},
-        {**base, "id": "erased", "rect": [60, 10, 20, 20], "region_rect": [60, 10, 20, 20]},
+        {**base, "id": "drawn", "rect": [10, 10, 20, 20], "region_id": 1, "region_rect": [10, 10, 20, 20], "mode": "redraw", "redraw_text": "생긋"},
+        {**base, "id": "erased", "rect": [60, 10, 20, 20], "region_id": 2, "region_rect": [60, 10, 20, 20]},
     ]}))
     page = np.full((100, 100, 3), 255, np.uint8)
     apply_restore_patches(page, state, allowed_rects=[[0, 80, 10, 10]])
     assert page[20, 20].max() == 0 and page[20, 70].min() == 255
+    psd = _build_restore_patches_rgba(state, (100, 100), allowed_rects=[[0, 80, 10, 10]])
+    assert psd[20, 20, 3] == 255 and psd[20, 70, 3] == 0
