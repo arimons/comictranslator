@@ -371,3 +371,25 @@ def test_title_and_watermark_patches_survive_reanalysis(tmp_path, monkeypatch):
     page = np.full((200, 160, 3), 255, np.uint8)
     assert apply_restore_patches(page, Path(record["restore_state_json"]), allowed_rects=[[100, 100, 10, 10]]) == 2
     assert (page[5:25, 5:55] == 30).all() and (page[120:140, 5:55] == 30).all()
+
+
+def test_drawn_lettering_survives_deleting_its_region(tmp_path):
+    """잘못 잡힌 영역을 지워도 AI가 그린 한글은 원문으로 돌아가지 않는다. 글자만 지운 패치는 지금처럼 원본으로 돌아간다."""
+    import json
+
+    import cv2
+    import numpy as np
+
+    from pipeline.background_restore import apply_restore_patches
+
+    cv2.imwrite(str(tmp_path / "art.png"), np.zeros((20, 20, 3), np.uint8))
+    cv2.imwrite(str(tmp_path / "mask.png"), np.full((20, 20), 255, np.uint8))
+    base = {"engine": "ai-erase", "patch_png": "art.png", "mask_png": "mask.png"}
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"patches": [
+        {**base, "id": "drawn", "rect": [10, 10, 20, 20], "region_rect": [10, 10, 20, 20], "mode": "redraw", "redraw_text": "생긋"},
+        {**base, "id": "erased", "rect": [60, 10, 20, 20], "region_rect": [60, 10, 20, 20]},
+    ]}))
+    page = np.full((100, 100, 3), 255, np.uint8)
+    apply_restore_patches(page, state, allowed_rects=[[0, 80, 10, 10]])
+    assert page[20, 20].max() == 0 and page[20, 70].min() == 255

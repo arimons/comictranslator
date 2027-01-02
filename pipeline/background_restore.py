@@ -537,6 +537,7 @@ def apply_restore_patches(
       삭제된 영역은 원본/masked 픽셀이 그대로 남아 비파괴적으로 복원된다.
     - 쪽 전체 `ai-erase` 패치(`scope == "page"` 또는 마스크 전체가 255)는 영역 밖 글자도
       지우는 모드이므로 `allowed_rects`로 자르지 않고, 대신 삭제 기록(`excluded_rects`) 자리만 뺀다.
+    - AI가 글씨까지 그린 패치(`redraw_text`)도 자르지 않는다. 잘못 잡힌 영역을 지웠을 때 한글 그림이 원문으로 돌아가면 안 된다.
     - 직접 지정해 다시 그린 효과음(`scope == "area"`)은 영역과 무관하므로 `allowed_rects`로 자르지 않는다.
       대신 `bubbles`(`bubble_shapes`)의 말풍선 모양은 건드리지 않아, 겹친 말풍선이 그림 위에 그대로 남는다.
       다만 경계선 위에 쓴 글씨의 획(`ink_png`)은 말풍선 위에 올린다.
@@ -579,7 +580,7 @@ def apply_restore_patches(
                 over = bubbles_over_redraw(patch, bubbles, x, y, pw, ph, max(w, h))
                 if over is not None:
                     m = m & ~lettering_over_bubbles(patch, base, over)
-            elif allowed_rects is not None and not is_page_fixture(patch):
+            elif allowed_rects is not None and not is_page_fixture(patch) and not patch.get("redraw_text"):
                 keep_rects = [
                     *allowed_rects,
                     *(patch.get("pending_sfx_rects") or []),
