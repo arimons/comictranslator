@@ -123,6 +123,24 @@ Return JSON only: {"items": [{"n": 1, "reading": "<Japanese>", "korean": "<natur
  "place": "<where and what it looks like, in Korean, short>", "big": false}]}"""
 
 
+def leftover_summary(project: Path, ids: list[str]) -> str:
+    """남은 일본어가 있는 쪽과 번역이 비어 있는 영역을 쪽 번호로 모은다. 쪽별 출력이 길어 앞부분을 놓치기 쉬워 마지막에 적는다."""
+    def load(name: str) -> dict:
+        path = project / f"work/json/{name}.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    left = [image_id for image_id in ids if load(f"{image_id}_sfx_left").get("items")]
+    empty = []
+    for image_id in ids:
+        page = load(f"{image_id}_integrated")
+        done = {row.get("sentence_id") for row in page.get("clusters", []) if str(row.get("text_translated") or "").strip()}
+        edited = load(f"{image_id}_overlay_guidance").get("regions_by_ref", {})
+        if page and any(region["region_id"] not in done and region.get("region_ref") not in edited and not region.get("preserve_original")
+                        for region in load(f"{image_id}_regions").get("regions", [])):
+            empty.append(image_id)
+    return f"남은 일본어 {len(left)}쪽: {' '.join(left) or '없음'}\n번역이 빈 영역 {len(empty)}쪽(그림인지 대사인지 눈으로 확인): {' '.join(empty) or '없음'}"
+
+
 def typed_texts(project: Path, image_id: str) -> list[dict]:
     """앱이 대사로 넣은 글과 원문 자리. 번역이 없거나 이미 숨긴 글은 뺀다."""
     def load(name: str) -> object:
@@ -553,6 +571,8 @@ def main() -> None:
                     print(jobs[job], "실패", type(exc).__name__, str(exc)[:200], flush=True)
         limited = sum("429" in line or "RESOURCE_EXHAUSTED" in line for line in retries)
         print(f"{len(ids)}쪽, {time.time() - started:.0f}초, 다시 보낸 요청 {len(retries)}번(429는 {limited}번), 실패 {failed}쪽")
+        if args.stage == "left":
+            print(leftover_summary(project, ids))
     if args.stage not in ("screen", "left", "typed"):
         print("확인 화면:", write_sheet(project, ids))
     if failed:

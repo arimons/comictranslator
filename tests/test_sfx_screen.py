@@ -135,3 +135,28 @@ def test_lettering_typed_by_the_app_is_linked_for_hiding():
     rest, linked = sfx_screen.link_typed([item, far, inside_balloon], typed)
     assert [i["group"] for i in rest] == [2, 3]
     assert [(i["hide"], i["typed_korean"], i["korean"]) for i in linked] == [("tg:1", "웅성", "술렁…")]
+
+
+def test_leftover_summary_lists_pages_with_japanese_or_untranslated_regions(tmp_path):
+    import json
+
+    from scripts.sfx_screen import leftover_summary
+
+    folder = tmp_path / "work/json"
+    folder.mkdir(parents=True)
+
+    def put(name, data):
+        (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    regions = {"regions": [{"region_id": 1, "region_ref": "tg:1"}, {"region_id": 2, "region_ref": "tg:2"}]}
+    both = {"clusters": [{"sentence_id": 1, "text_translated": "가"}, {"sentence_id": 2, "text_translated": "나"}]}
+    for page in ("00001", "00002", "00003"):
+        put(f"{page}_regions", regions)
+        put(f"{page}_integrated", both)
+    put("00001_sfx_left", {"items": [{"reading": "木戸"}]})
+    put("00002_integrated", {"clusters": both["clusters"][:1]})
+    put("00003_integrated", {"clusters": both["clusters"][:1]})
+    put("00003_overlay_guidance", {"regions_by_ref": {"tg:2": {"text_override": "나"}}})
+    lines = leftover_summary(tmp_path, ["00001", "00002", "00003"]).split("\n")
+    assert lines[0] == "남은 일본어 1쪽: 00001"
+    assert lines[1].endswith(": 00002")
