@@ -3799,7 +3799,7 @@ export default function App() {
                   onClick={() => applyBodyFontPt(pxToPt(selectedFontSize, selected))}
                   disabled={fontScaleBusy || Math.round(pxToPt(selectedFontSize, selected)) === Number(bodyFontPt)}
                   title="이 박스의 크기를 프로젝트 대표 크기로 저장합니다. 모든 페이지와 앞으로 번역할 페이지에서 비슷한 크기(±20%)의 대사를 이 크기로 맞추고, 이미 그린 페이지는 다시 그립니다"
-                >이 크기를 프로젝트 기준으로</button>
+                >이 크기를 기준으로</button>
                 {renderProjectSizeButton() || (deskOverlay ? null : <small>아직 기준 크기가 없습니다</small>)}
                 {deskOverlay ? renderFontCandidatesButton() : null}
               </div>

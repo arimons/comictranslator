@@ -6022,6 +6022,15 @@ html.touch-ui :is(#stageHost, #overlayStageHost, .touch-bar, .floating-toolbox, 
 .overlay-desk .overlay-single-size-bar { gap: 5px 6px; padding: 0; }
 .overlay-desk .project-size-row button, .overlay-desk .overlay-hide-button { min-height: 28px; padding: 3px 9px; font-size: 11px; }
 .overlay-desk .project-size-row .font-candidates-button { width: auto; margin: 0 0 0 auto; }
+/* 안쪽 폭 320px에서 크기·기준·정렬이 각각 한 줄에 들어가야 한다. 몇 px만 넘쳐도 마지막 버튼이 혼자 다음 줄로 떨어진다. */
+.overlay-desk .overlay-single-size-bar .region-size-label { display: none; }
+.overlay-desk .overlay-single-size-bar .region-size-control { gap: 5px; min-width: 0; }
+.overlay-desk .overlay-single-size-bar .region-size-control input { flex: 0 0 52px; width: 52px; min-width: 0; }
+.overlay-desk .overlay-single-size-bar .size-match-all-button { margin-left: auto; }
+.overlay-desk .project-size-row { gap: 5px; }
+.overlay-desk .project-size-row button { padding: 3px 7px; white-space: nowrap; }
+.overlay-desk .overlay-box-actions { gap: 5px; }
+.overlay-desk .overlay-box-actions .overlay-align-buttons button { padding-inline: 7px; }
 .app.workspace-mode.overlay-desk .overlay-style-fields { display: grid; gap: 4px; }
 .overlay-desk .overlay-style-fields .compact-field, .overlay-desk .overlay-style-fields .compact-field:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; }
 .overlay-desk .overlay-style-fields .compact-field > label { flex: 0 0 62px; margin: 0; }
