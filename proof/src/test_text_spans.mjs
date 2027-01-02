@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { loadFrontendModule } from "./frontend_module_loader.mjs";
 
-const { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, wordRangeAt } = await loadFrontendModule("frontend/src/textSpans.js");
+const { applySpanStyle, layoutRichText, lineRangeAt, normalizeSpans, selectionRects, shiftSpans, wordRangeAt } = await loadFrontendModule("frontend/src/textSpans.js");
 const RED = "#ff0000";
 const red = (start, end) => ({ start, end, font_color: RED });
 
@@ -31,7 +31,7 @@ const measure = (css, tracking, text) => {
   return { width: text.length * (size + tracking), inkTop: size * 0.8, inkBottom: 0, ascent: size * 0.8, descent: size * 0.2 };
 };
 const fontFor = (style) => ({ css: String(10 * (style.font_scale || 1)), sizeRatio: style.font_scale || 1, tracking: 0 });
-const common = { lineHeight: 12, align: "center", anchorX: 100, centerY: 50, fontFor, measure };
+const common = { lineHeight: 12, align: "center", anchors: { left: 40, center: 100, right: 160 }, centerY: 50, fontFor, measure };
 const plain = layoutRichText({ ...common, text: "가나\n다라", spans: [] });
 assert.equal(plain.lines[1].baseline - plain.lines[0].baseline, 12);
 const rich = layoutRichText({ ...common, text: "가나\n다라", spans: [{ start: 1, end: 2, font_scale: 2 }] });
@@ -51,6 +51,13 @@ const rects = selectionRects("가나\n다라", 0, 4, rich.caretAt);
 assert.equal(rects.length, 2);
 assert.deepEqual([rects[0].left, rects[0].width, rects[0].height], [85, 30, 20]);
 // 빈 글과 빈 줄에도 커서가 있다
+// 정렬은 고른 글자가 있는 줄 전체에 적용하고, 나머지 줄은 박스 정렬을 따른다.
+assert.deepEqual(lineRangeAt("가나\n\n다라\n마", 1, 2), [0, 2]);
+assert.deepEqual(lineRangeAt("가나\n\n다라\n마", 0, 3), [0, 2]);
+assert.deepEqual(lineRangeAt("가나\n\n다라\n마", 5, 8), [4, 8]);
+const aligned = layoutRichText({ ...common, text: "가나\n\n다라", spans: applySpanStyle([], 6, 0, 2, { text_align: "right" }) });
+assert.equal(aligned.lines[0].x + aligned.lines[0].width, 160);
+assert.equal(aligned.lines[2].x + aligned.lines[2].width / 2, 100);
 assert.equal(layoutRichText({ ...common, text: "", spans: [] }).caretAt(0).left, 100);
 assert.equal(layoutRichText({ ...common, text: "가\n\n나", spans: [red(0, 1)] }).caretAt(2).left, 100);
 

@@ -139,7 +139,7 @@ def _char_stops(runs: list[tuple[str, Any]], x: float) -> list[float]:
 def horizontal_carets(text: str, lines: list[dict], line_height: float, height: float, anchor_x: float) -> list[list[float]] | None:
     """가로쓰기에서 글자 자리마다(UTF-16) 커서의 [x, 위쪽 y, 높이].
 
-    렌더러는 빈 줄을 빼고 그리고 자동 배치에서는 줄을 다시 나누므로, 줄 번호가 아니라 공백을 뺀 글자 순서로 맞춘다.
+    렌더러가 빈 줄도 그렸으면(layout_with_blank_lines) 그 줄 자리에 커서를 둔다. 빈 줄을 빼고 그린 예전 글과 자동 배치에서는 줄 수가 다르므로, 줄 번호가 아니라 공백을 뺀 글자 순서로 맞춘다.
     글자 수가 다르면 None을 돌려준다(편집기가 직접 계산한다).
     """
     # 그린 글자마다 [왼쪽 자리, 오른쪽 자리]
@@ -153,13 +153,17 @@ def horizontal_carets(text: str, lines: list[dict], line_height: float, height: 
         return None
     carets: list[list[float]] = []
     done = blanks = 0
-    for row in text.split("\n"):
+    rows = text.split("\n")
+    drawn_rows = [row.strip() for row in rows] == [line["text"].strip() for line in lines]
+    for number, row in enumerate(rows):
         filled = sum(not char.isspace() for char in row)
         seen = 0
         for offset in range(len(row) + 1):
             if offset and not row[offset - 1].isspace():
                 seen += 1
-            if not filled:
+            if not filled and drawn_rows:
+                place = [lines[number]["stops"][0], lines[number].get("top", lines[number]["y"]), height]
+            elif not filled:
                 # 가운데 빈 줄은 그려지지 않아 다음 글자 앞에, 글 끝의 새 줄은 마지막 줄 아래에 둔다.
                 last = lines[-1]
                 place = spots[done][0] if done < len(spots) else [anchor_x, last.get("top", last["y"]) + line_height * (blanks + 1), height]

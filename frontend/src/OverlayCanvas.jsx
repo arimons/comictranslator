@@ -52,7 +52,7 @@ import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize
 import { shortcutFor } from "./keymap.js";
 import { liveHorizontalGeometry, liveVerticalGeometry } from "./liveText.js";
 import { releasesZoom } from "./zoomRelease.js";
-import { applySpanStyle, layoutRichText, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
+import { applySpanStyle, layoutRichText, lineRangeAt, normalizeSpans, selectionRects, shiftSpans, stylesFromSpans, wordRangeAt } from "./textSpans.js";
 
 // 캔버스 왼쪽 도구. 텍스트 박스와 지우개는 한 번 더 누르면 선택으로 돌아간다.
 const OVERLAY_TOOLS = [
@@ -273,11 +273,17 @@ const LIVE_TEXT_WAIT_MS = 400;
 
 // 편집 중에도 캔버스를 다시 그릴 필요가 없는 영역 값(글·글자 스타일). 이것만 바뀌면 Konva 재구성을 건너뛴다.
 const EDITOR_TEXT_STYLE_KEYS = new Set([
-  "text_override", "text_spans", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
+  "text_override", "text_spans", "blank_lines", "font_size", "font_size_delta", "font_style", "font_path", "custom_font_path", "font_weight",
   "font_bold", "font_italic",
   "font_color", "stroke_color", "stroke_width", "text_align", "force_horizontal", "force_vertical",
   "text_tremble", "char_size_jitter",
 ]);
+
+// 직접 친 글. 빈 줄이 있으면 렌더러가 그 줄 자리를 비우게 표시한다(표시가 없는 예전 글의 빈 줄은 그리지 않는다).
+function typedText(text) {
+  const blank = text.trim() !== "" && text.split("\n").some((line) => !line.trim());
+  return { text_override: text, blank_lines: blank ? true : undefined };
+}
 
 function onlyEditorTextStyleChanged(prev, next, rid) {
   if (!prev || !next || rid == null) return false;
@@ -1037,7 +1043,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
   function editorStyleSignature(override) {
     const rest = {};
     Object.keys(override || {}).sort().forEach((key) => {
-      if (key.startsWith("_") || key === "text_override" || key === "text_spans" || key === "font_size") return;
+      if (key.startsWith("_") || key === "text_override" || key === "text_spans" || key === "blank_lines" || key === "font_size") return;
       const value = override[key];
       if (value === undefined || value === null || value === "" || (value === false && key !== "font_bold")) return;
       rest[key] = value;
@@ -1218,9 +1224,14 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
       const dy = t.y + box.offsetY - box.top;
       const hasCenter = draw && Number.isFinite(Number(draw.block_y)) && Number.isFinite(Number(draw.visual_top));
       const centerImg = hasCenter ? Number(draw.block_y) + (Number(draw.visual_top) + Number(draw.visual_bottom)) / 2 : inner[1] + inner[3] / 2;
-      const anchorImg = align === "left" ? inner[0] : align === "right" ? inner[0] + inner[2] : inner[0] + inner[2] / 2;
+      // 한 줄만 정렬한 줄은 렌더러처럼 박스 경계에서 띄운다(TEXT_ALIGN_INDENT). 박스 정렬의 여백은 inner에 이미 들어 있다.
+      const anchors = {
+        left: dx + (inner[0] + (align === "left" ? 0 : fontImg * 0.35)) * s,
+        center: dx + (inner[0] + inner[2] / 2) * s,
+        right: dx + (inner[0] + inner[2] - (align === "right" ? 0 : fontImg * 0.6)) * s,
+      };
       const rich = layoutRichText({
-        text: String(draft ?? ""), spans, lineHeight: lhPx, align, anchorX: dx + anchorImg * s, centerY: dy + centerImg * s, fontFor, measure: measureEditorRun,
+        text: String(draft ?? ""), spans, lineHeight: lhPx, align, anchors, centerY: dy + centerImg * s, fontFor, measure: measureEditorRun,
       });
       const { bounds } = rich;
       const width = bounds.right - bounds.left + pad * 2 + 2;
@@ -1554,7 +1565,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     if (!open || value == null) return;
     const { spans } = draftRef.current;
     updateRegionOverride(open.rid, (previous) => ({
-      text_override: value,
+      ...typedText(value),
       ...(spans.length || previous.text_spans ? { text_spans: spans } : {}),
     }), `text:${open.rid}`);
   }
@@ -1683,7 +1694,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
     let guidance = overlayGuidance;
     if (liveEditing && (floatingDraft !== stored || JSON.stringify(floatingSpans) !== JSON.stringify(normalizeSpans(override.text_spans, floatingDraft.length)))) {
       // 저장할 때와 같은 규칙(첫 편집의 크기·방향 고정)을 거쳐야 저장한 결과와 같은 모양이 된다.
-      const value = { ...override, text_override: floatingDraft, ...(floatingSpans.length || override.text_spans ? { text_spans: floatingSpans } : {}) };
+      const value = { ...override, ...typedText(floatingDraft), ...(floatingSpans.length || override.text_spans ? { text_spans: floatingSpans } : {}) };
       guidance = pinAutoLayoutOnFirstEdit(overlayGuidance, { ...overlayGuidance, regions: { ...overlayGuidance?.regions, [liveRid]: value } }, image);
     }
     requestLiveText({
@@ -2849,7 +2860,6 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const choice = overlayWritingModeChoice(override, overlayLayoutEntry(image, editorRegion));
         const liveRect = selectedBoxRect(editorRegion, override);
         const box = focusEditorBox(liveRect ? toStageRect(liveRect) : floatingEditor.stage);
-        const align = override.text_align || "center";
         const style = override.font_style || inferredRegionFontStyle(image, editorRegion, fontSet);
         // 스타일(가로·세로, 글꼴, 크기 등)을 바꾼 뒤 그 렌더가 도착했을 때만 배치 기준을 새 렌더로 바꾼다.
         // 글만 고친 렌더는 받지 않는다. 직접 고친 글이 없으면 입력창 내용도 새 렌더의 줄로 맞춘다(세로 전환 등).
@@ -2891,6 +2901,10 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           ? { start: editorCaret.start, end: Math.min(editorCaret.end, floatingDraft.length) }
           : null;
         const selectedStyle = selected ? stylesFromSpans(floatingSpans, floatingDraft.length)[selected.start] : {};
+        const selectedRange = selected;
+        // 정렬은 줄 단위다. 글자를 골라 두었으면 그 글자가 있는 줄만 바꾼다.
+        const alignRange = selected ? lineRangeAt(floatingDraft, selected.start, selected.end) : null;
+        const align = (alignRange && stylesFromSpans(floatingSpans, floatingDraft.length)[alignRange[0]]?.text_align) || override.text_align || "center";
         const boxFontImg = geo.fontImg;
         const fontImg = Math.round(boxFontImg * (selectedStyle.font_scale || 1));
         const autoBold = inferredRegionBold(image, editorRegion);
@@ -2915,7 +2929,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           }
         };
         // 고른 글자가 있으면 그 글자에만(spanStyle), 없으면 박스 전체에(boxValue) 적용한다. 글 전체를 고른 것은 박스 전체와 같다.
-        const patchText = (boxValue, spanStyle, key) => {
+        const patchText = (boxValue, spanStyle, key, selected = selectedRange) => {
           if (!selected) { patch(boxValue, key); return; }
           const { text, spans } = draftRef.current;
           const whole = !text.slice(0, selected.start).trim() && !text.slice(selected.end).trim();
@@ -2924,7 +2938,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
             ? applySpanStyle(spans, text.length, 0, text.length, cleared)
             : applySpanStyle(spans, text.length, selected.start, selected.end, spanStyle);
           setEditorDraft(text, next);
-          patch({ ...(whole ? boxValue : {}), text_override: text, text_spans: next }, key ? `${key}:${selected.start}-${selected.end}` : key);
+          patch({ ...(whole ? boxValue : {}), ...typedText(text), text_spans: next }, key ? `${key}:${selected.start}-${selected.end}` : key);
         };
         const patchSize = (px) => patchText({ font_size: px }, { font_scale: px / boxFontImg }, `size:${floatingEditor.rid}`);
         const patchColor = (hex, key) => (colorKey === "font_color"
@@ -2933,9 +2947,9 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
         const clearPartialStyles = () => {
           const { text, spans } = draftRef.current;
           const [from, to] = selected ? [selected.start, selected.end] : [0, text.length];
-          const next = applySpanStyle(spans, text.length, from, to, { font_style: null, font_scale: null, font_bold: null, font_color: null });
+          const next = applySpanStyle(spans, text.length, from, to, { font_style: null, font_scale: null, font_bold: null, font_color: null, text_align: null });
           setEditorDraft(text, next);
-          patch({ text_override: text, text_spans: next });
+          patch({ ...typedText(text), text_spans: next });
         };
         // 직전 스타일을 붙일 때는 글꼴 관련 값을 한꺼번에 맞춘다(스타일 버튼과 같은 규칙: 폰트 경로·굵기는 비움).
         const applyLastStyle = () => {
@@ -3029,7 +3043,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
                 <span className="inplace-sep" />
                 <span className="inplace-group" role="group" aria-label="정렬">
                   {ALIGN_OPTIONS.map(([id, label]) => (
-                    <button key={id} type="button" className={`icon ${align === id ? "active" : ""}`} title={label} aria-label={label} onClick={() => patch({ text_align: id })}><AlignIcon kind={id} /></button>
+                    <button key={id} type="button" className={`icon ${align === id ? "active" : ""}`} title={selected ? `고른 줄 ${label}` : label} aria-label={label} onClick={() => patchText({ text_align: id }, { text_align: id }, undefined, alignRange && { start: alignRange[0], end: alignRange[1] })}><AlignIcon kind={id} /></button>
                   ))}
                 </span>
                 <span className="inplace-sep" />

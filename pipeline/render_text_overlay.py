@@ -1868,7 +1868,10 @@ def layout_visual_y_bounds(
     )
     top: float | None = None
     bottom: float | None = None
+    keep_blank = any(line.strip() for line in layout.lines)
     for idx, line in enumerate(layout.lines):
+        if keep_blank and not line:
+            line = "가"  # 빈 줄도 글자가 있는 줄만큼 자리를 차지한다
         offset = offsets[idx] if idx < len(offsets) else idx * layout.line_height
         line_top, line_bottom = text_visual_y_bounds(
             draw,
@@ -1910,6 +1913,21 @@ def clamp_draw_y_to_visual_bounds(
     if high < low:
         return (low + high) / 2.0
     return clamp(y, low, high)
+
+
+def layout_with_blank_lines(layout: Layout, override: dict, horizontal: bool) -> Layout:
+    """직접 친 빈 줄(Enter)을 한 줄 높이의 자리로 되살린다. 배치는 글이 있는 줄만으로 끝낸 뒤라 글자 크기는 바뀌지 않는다.
+
+    예전에는 빈 줄을 버렸으므로, 편집기가 `blank_lines`를 남긴 글에만 적용해 이미 만든 쪽이 밀리지 않게 한다.
+    """
+    text = override.get("text_override")
+    if override.get("blank_lines") is not True or not isinstance(text, str) or layout.columns:
+        return layout
+    rows = [row.strip() for row in text.split("\n")]
+    if [row for row in rows if row] != layout.lines or layout_uses_vertical_dot_runs(replace(layout, horizontal=horizontal)):
+        return layout  # 자동으로 줄을 다시 나눴거나 세로쓰기다(세로쓰기의 줄은 열이다).
+    added = len(rows) - len(layout.lines)
+    return replace(layout, lines=rows, measured_height=layout.measured_height + layout.line_height * added) if added else layout
 
 
 def layout_uses_vertical_dot_runs(layout: Layout) -> bool:
@@ -3992,6 +4010,7 @@ class RichRun:
     font_weight: int | None
     faux_bold: bool
     fill: tuple[int, int, int]
+    align: str | None = None  # 이 줄만 따로 정한 정렬. None이면 박스 정렬
 
 
 def overlay_rich_lines(
@@ -4028,6 +4047,7 @@ def overlay_rich_lines(
                 font_weight=overlay_override_font_weight(merged),
                 faux_bold=faux_bold,
                 fill=overlay_override_font_color(style, base_fill),
+                align=style.get("text_align"),
             ))
         result.append(line)
     return result
@@ -4100,13 +4120,22 @@ class _RichBlock:
             # 색만 다른 줄은 부분 스타일이 없을 때와 같은 폭으로 재서 글자가 움직이지 않게 한다.
             logical = text_size(self.draw, self.font(line[0]), "".join(run.text for run in line), vertical_dot_run=False)[0]
             width = logical * scale
-        start = ix if self.text_align == "left" else ix + iw - logical if self.text_align == "right" else ix + (iw - logical) / 2.0
+        align = (line[0].align if line else None) or self.text_align
+        if align != self.text_align and align in TEXT_ALIGN_INDENT:
+            # 이 줄만 정렬했을 때도 박스 전체를 정렬했을 때와 같은 여백을 둔다(inset_for_text_align).
+            indent = max(0, min(int(round(self.layout.font_size * TEXT_ALIGN_INDENT[align])), int(iw - logical)))
+            ix, iw = (ix + indent if align == "left" else ix), iw - indent
+        start = ix if align == "left" else ix + iw - logical if align == "right" else ix + (iw - logical) / 2.0
         return items, width, start
 
     def visual_y_bounds(self, stroke_width: int) -> tuple[float, float]:
         """첫 줄 위쪽(박스 글꼴 기준)을 0으로 본 잉크 상하단."""
         tops, bottoms = [], []
         for line, offset in zip(self.lines, self.offsets):
+            if not line:  # 빈 줄도 글자가 있는 줄만큼 자리를 차지한다
+                top, bottom = text_visual_y_bounds(self.draw, load_font(self.font_path, self.layout.font_size, self.base_weight), "가", stroke_width=stroke_width, vertical_dot_run=False)
+                tops.append(offset + top)
+                bottoms.append(offset + bottom)
             for run in line:
                 if not run.text.strip():
                     continue
@@ -5595,6 +5624,8 @@ def layout_line_boxes(
     y = clamp_draw_y_to_visual_bounds(y, float(iy), float(ih), top, bottom)
     boxes: list[list[int]] = []
     for idx, line in enumerate(layout.lines):
+        if not line:
+            continue
         width, _ = text_size(draw, font, line, vertical_dot_run=False)
         line_top, line_bottom = text_visual_y_bounds(draw, font, line, vertical_dot_run=False)
         x = ix if text_align == "left" else ix + iw - width if text_align == "right" else ix + (iw - width) / 2
@@ -6118,6 +6149,8 @@ def prepare_page_layouts(
                 stacked = len(explicit_override_lines) == 1 and len(raw.lines) > 1 and (force_vertical or all(len(row) <= 1 for row in raw.lines))
                 if kept.lines != raw.lines and not stacked and not raw.columns:  # 한 줄짜리를 세로로 세운 배치는 그대로 둔다
                     raw = kept
+        if raw is not None:
+            raw = layout_with_blank_lines(raw, override, force_horizontal)
         if (font_size_delta or font_size_override) and pre_manual_layout is not None:
             split_cap_font_size = pre_manual_layout.font_size
         else:

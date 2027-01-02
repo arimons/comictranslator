@@ -46,6 +46,7 @@ def _live(tmp_path: Path, guidance: dict, **extra) -> dict:
     {"text_override": "돌린\n글자", "font_size": 44, "rotation_deg": 13, "font_italic": True},
     {"text_override": "떨리는 글", "font_size": 40, "text_tremble": 0.6, "char_size_jitter": 0.2},
     {"text_override": "부분 스타일", "font_size": 40, "text_spans": [{"start": 0, "end": 2, "font_scale": 1.5, "font_color": "#1144cc"}]},
+    {"text_override": "한 줄만\n\n\n오른쪽\n", "font_size": 40, "force_horizontal": True, "blank_lines": True, "text_spans": [{"start": 0, "end": 4, "text_align": "right"}]},
     {},
 ])
 def test_live_layer_matches_final_render(tmp_path, override):
@@ -104,6 +105,28 @@ def test_horizontal_carets_skip_blank_lines_like_renderer(tmp_path, extra):
             assert _ink_box(drawn, x0, x1, y0, y0 + height) > 40, (index, char)
     assert carets[9] == carets[10] == carets[11]  # 그려지지 않는 빈 줄은 다음 글자 앞
     assert carets[-1][1] > carets[-2][1]  # 글 끝의 새 줄은 아래
+
+
+def test_typed_blank_lines_keep_their_rows_and_one_line_can_be_aligned(tmp_path):
+    """빈 줄을 쳐 첫 줄만 떼어 놓고 그 줄만 오른쪽으로 보낸다(2027-01-02)."""
+    text = "게다가\n\n\n유그드라실\n고대수를\n"
+    base = {"text_override": text, "font_size": 30, "force_horizontal": True}
+
+    def rows(**extra):
+        drawn = _live(tmp_path, _page(tmp_path, {**base, **extra}), text=text)
+        starts = [0, 4, 5, 6, 12, 17]  # 줄마다 첫 글자 자리
+        return drawn, [drawn["carets"][index] for index in starts]
+
+    _old, before = rows()
+    assert before[1] == before[2] == before[3]  # 표시가 없는 예전 글은 그대로 빈 줄을 그리지 않는다
+    drawn, kept = rows(blank_lines=True)
+    assert drawn["font_size"] == 30 and len(drawn["carets"]) == len(text) + 1
+    steps = [b[1] - a[1] for a, b in zip(kept, kept[1:])]
+    assert steps[0] > 25 and max(steps) - min(steps) < 0.1  # 여섯 줄이 같은 간격이다
+    _drawn, aligned = rows(blank_lines=True, text_spans=[{"start": 0, "end": 3, "text_align": "right"}])
+    assert aligned[0][0] > kept[0][0] + 10
+    assert [point[1] for point in aligned] == [point[1] for point in kept]  # 줄 높이는 그대로
+    assert aligned[3:5] == kept[3:5]  # 다른 줄은 움직이지 않는다
 
 
 def test_horizontal_carets_match_auto_wrapped_lines():

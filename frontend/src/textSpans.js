@@ -1,8 +1,8 @@
 // 한 박스 안에서 글자마다 다른 글꼴·크기·굵기·글자색(부분 스타일) 계산. DOM을 쓰지 않는 순수 함수다.
-// 저장 형식은 영역 수동값의 text_spans: [{ start, end, font_style?, font_scale?, font_bold?, font_color? }].
+// 저장 형식은 영역 수동값의 text_spans: [{ start, end, font_style?, font_scale?, font_bold?, font_color?, text_align? }].
 // start·end는 text_override 안의 위치(UTF-16)이고, 렌더러(pipeline/text_spans.py)가 같은 값을 읽는다.
 
-const SPAN_KEYS = ["font_style", "font_scale", "font_bold", "font_color"];
+const SPAN_KEYS = ["font_style", "font_scale", "font_bold", "font_color", "text_align"]; // text_align은 줄 단위(줄 첫 글자의 값)
 // 줄 사이 거리에서 기준선 위쪽이 차지하는 몫. 렌더러 RICH_ASCENT_SHARE와 같아야 한다.
 const RICH_ASCENT_SHARE = 0.8;
 
@@ -13,6 +13,7 @@ function cleanStyle(style) {
   if (Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > 1e-4) next.font_scale = Math.max(0.2, Math.min(6, Math.round(scale * 10000) / 10000));
   if (typeof style?.font_bold === "boolean") next.font_bold = style.font_bold;
   if (/^#[0-9a-f]{6}$/i.test(String(style?.font_color || ""))) next.font_color = style.font_color;
+  if (["left", "center", "right"].includes(style?.text_align)) next.text_align = style.text_align;
   return next;
 }
 
@@ -52,6 +53,13 @@ export function applySpanStyle(spans, length, start, end, patch) {
   return spansFromStyles(stylesFromSpans(spans, length).map((style, index) => (
     index >= start && index < end ? cleanStyle({ ...style, ...patch }) : style
   )));
+}
+
+// 고른 범위가 걸친 줄 전체(정렬은 줄 단위로 적용한다)
+export function lineRangeAt(text, start, end) {
+  const last = end > start && text[end - 1] === "\n" ? end - 1 : end;
+  const next = text.indexOf("\n", last);
+  return [text.lastIndexOf("\n", start - 1) + 1, next < 0 ? text.length : next];
 }
 
 // 글이 바뀌면 스타일이 원래 글자를 따라가게 옮긴다. caret은 입력 뒤 커서 위치로, 같은 글자가 이어질 때 넣은 자리를 가린다.
@@ -96,8 +104,8 @@ export function lineRuns(text, spans) {
 // 부분 스타일이 있는 가로쓰기 글의 배치(화면 px). 렌더러와 같이 줄 안의 기준선을 맞추고, 줄 자리는 가장 큰 글자를 따른다.
 // fontFor(style)는 { css, sizeRatio, tracking, ... }, measure(css, tracking, text)는
 // { width, inkTop, inkBottom, ascent, descent }(기준선 기준, 위쪽이 양수)를 돌려준다.
-// anchorX는 정렬 기준 x(왼쪽·가운데·오른쪽), centerY는 글자 잉크의 세로 가운데다.
-export function layoutRichText({ text, spans, lineHeight, align, anchorX, centerY, fontFor, measure }) {
+// anchors는 정렬마다의 기준 x({ left, center, right }), centerY는 글자 잉크의 세로 가운데다.
+export function layoutRichText({ text, spans, lineHeight, align, anchors, centerY, fontFor, measure }) {
   const baseFont = fontFor({});
   const base = measure(baseFont.css, baseFont.tracking, "가");
   const lines = lineRuns(text, spans).map((line) => {
@@ -130,7 +138,8 @@ export function layoutRichText({ text, spans, lineHeight, align, anchorX, center
   const shift = centerY - (top + bottom) / 2;
   lines.forEach((line) => {
     line.baseline += shift;
-    line.x = align === "left" ? anchorX : align === "right" ? anchorX - line.width : anchorX - line.width / 2;
+    const lineAlign = line.runs[0]?.style.text_align || align;
+    line.x = anchors[lineAlign] - (lineAlign === "left" ? 0 : lineAlign === "right" ? line.width : line.width / 2);
     line.ascent = Math.max(base.ascent * (line.runs.length ? 0 : 1), ...line.runs.map((run) => run.metrics.ascent));
     line.descent = Math.max(base.descent * (line.runs.length ? 0 : 1), ...line.runs.map((run) => run.metrics.descent));
   });
