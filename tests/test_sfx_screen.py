@@ -149,7 +149,7 @@ def test_leftover_summary_lists_pages_with_japanese_or_untranslated_regions(tmp_
         (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
 
     regions = {"regions": [{"region_id": 1, "region_ref": "tg:1"}, {"region_id": 2, "region_ref": "tg:2"}]}
-    both = {"clusters": [{"sentence_id": 1, "text_translated": "가"}, {"sentence_id": 2, "text_translated": "나"}]}
+    both = {"clusters": [{"sentence_id": 1, "text_translated": "가"}, {"sentence_id": 201, "source_region_id": 2, "text_translated": "나"}]}
     for page in ("00001", "00002", "00003"):
         put(f"{page}_regions", regions)
         put(f"{page}_integrated", both)

@@ -419,11 +419,11 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     || null
   );
   const layoutMergedRefs = new Set();
+  const layoutSegmentRefs = new Set();
   if (layoutRegions && typeof layoutRegions === "object") {
     Object.entries(layoutRegions).forEach(([key, layout]) => {
-      if (String(key).includes(":")) return;
       const ref = layoutRef(key, layout);
-      if (ref) layoutMergedRefs.add(ref);
+      if (ref) (String(key).includes(":") ? layoutSegmentRefs : layoutMergedRefs).add(ref);
     });
   }
   const items = [];
@@ -493,7 +493,10 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     Object.entries(layoutRegions).forEach(([key, layout]) => {
       const ref = layoutRef(key, layout);
       if (isFreeBoxKey(ref)) return;
-      if (!String(key).includes(":") && ref && segmentedRefs.has(ref)) return;
+      // 번역 조각이 여럿이어도 렌더러가 한 상자로 합쳐 그렸으면 그 상자를 보인다(전생 엘프 1권 10p R9:
+      // 글은 그려졌는데 편집 상자가 없었다). 나누기를 골랐거나 조각별로 그려진 영역만 합친 상자를 뺀다.
+      if (!String(key).includes(":") && ref && segmentedRefs.has(ref)
+        && (segmentModeForRef(ref) === "split" || layoutSegmentRefs.has(ref))) return;
       pushItem(key, layout, bySegmentKey.get(String(key)) || null);
     });
   }
@@ -506,8 +509,9 @@ export function overlayControlItems(image, overlayGuidanceOverride = null) {
     pushItem(`${Number(cluster.source_region_id)}:${Number(cluster.source_segment_index)}`, null, cluster);
   });
 
+  const shownRefs = new Set(items.map((item) => item.overlay_base_key));
   baseRegions.forEach((region) => {
-    if (region?.region_ref && !segmentedRefs.has(region.region_ref)) pushItem(String(regionId(region)), null, null, region);
+    if (region?.region_ref && !shownRefs.has(region.region_ref)) pushItem(String(regionId(region)), null, null, region);
   });
 
   // 자유 텍스트 박스: 수동값에 있는 것만 보인다(지우면 키가 사라진다). 위치는 수동값 사각형이다.

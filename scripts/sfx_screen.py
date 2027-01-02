@@ -133,7 +133,8 @@ def leftover_summary(project: Path, ids: list[str]) -> str:
     empty = []
     for image_id in ids:
         page = load(f"{image_id}_integrated")
-        done = {row.get("sentence_id") for row in page.get("clusters", []) if str(row.get("text_translated") or "").strip()}
+        # 조각으로 나뉜 번역은 sentence_id가 901처럼 달라 원래 영역 번호로 맞춘다.
+        done = {row.get("source_region_id") or row.get("sentence_id") for row in page.get("clusters", []) if str(row.get("text_translated") or "").strip()}
         edited = load(f"{image_id}_overlay_guidance").get("regions_by_ref", {})
         if page and any(region["region_id"] not in done and region.get("region_ref") not in edited and not region.get("preserve_original")
                         for region in load(f"{image_id}_regions").get("regions", [])):
