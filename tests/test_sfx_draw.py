@@ -207,3 +207,13 @@ def test_big_effects_titles_objects_and_scattered_pieces_keep_their_size():
     for change in ({"big": True}, {"korean": "제3화 / 제목"}, {"place": "스마트폰 화면"}, {"place": "왼쪽 책 띠지"}, {"korean": "~끝~"}, {"korean": ""}):
         other = {**item, **change}
         assert not sfx_draw.shrinkable(other, [other])
+
+
+def test_artwork_whitened_by_a_mistaken_balloon_comes_back(tmp_path):
+    """그림 글씨가 말풍선으로 잡혀 앱 글자를 숨기면, 글씨 상자 밖이라도 그 말풍선 모양 안은 되살릴 자리다."""
+    regions = [{"region_ref": "tg:1", "type": "bubble", "polygon": [[100, 100], [500, 100], [500, 600], [100, 600]]}]
+    (tmp_path / "r.json").write_text(json.dumps({"regions": regions}))
+    record = {"regions_json": str(tmp_path / "r.json"), "restore_state_json": str(tmp_path / "none.json")}
+    text = {"rect": [200, 200, 40, 40], "korean": "쿵", "hide": "tg:1", "pad": 5}
+    hidden, plain = erase_zones(record, [text, {**text, "hide": None, "own": "tg:1"}], (800, 800))
+    assert hidden[500, 450] and not plain[500, 450]

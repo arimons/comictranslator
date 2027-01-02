@@ -179,6 +179,12 @@ def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int], extra: 
         x, y, w, h = text.get("zone") or text["rect"]
         zone = np.zeros(shape, np.uint8)
         zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
+        # 그림 글씨를 말풍선으로 잘못 잡으면 앱이 그 모양 전체를 하얗게 칠한다. 글씨 둘레의 그림까지 원본에서 되살린다
+        for region in regions:
+            if text.get("hide") and region.get("region_ref") == text["hide"] and region.get("type") != "unboxed" and region.get("polygon"):
+                shape_mask = np.zeros(shape, np.uint8)
+                cv2.fillPoly(shape_mask, [np.array(region["polygon"], np.int32)], 255)
+                zone = np.maximum(zone, cv2.dilate(shape_mask, np.ones((7, 7), np.uint8)))
         # 둘레에서는 먼저 그린 효과음이, 글씨 자신의 자리에서는 이 글씨가 이긴다
         around = taken.copy()
         tx, ty, tw, th = text["rect"]
