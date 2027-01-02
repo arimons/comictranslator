@@ -186,6 +186,59 @@ def _build_furigana_side_mask(
     }
 
 
+_DASH_DARK = 150
+
+
+def _build_dash_mask(roi: np.ndarray, groups: List[Dict[str, Any]], roi_rect: List[int]) -> np.ndarray:
+    """글줄 앞뒤에 이어진 줄표(――)를 끝까지 덮는 마스크를 만듭니다.
+
+    글자 검출기는 줄표를 글줄 상자에서 빼는 일이 많다. 줄표 끝이 마스크 밖에 남으면 LaMa가 그 선을 이어 다시 그린다.
+    다른 그림과 붙지 않은 가늘고 곧은 선이 글줄과 같은 축에서 글줄 밖으로 나와 있을 때만 줄표로 본다.
+    양옆에 다른 선이 있으면 집중선·빗금·창틀 같은 그림으로 보고 건드리지 않는다.
+    """
+    h, w = roi.shape[:2]
+    mask = np.zeros((h, w), dtype=np.uint8)
+    vertical = _looks_vertical(groups)
+    lines = [_rect_to_local(rect, roi_rect) for rect in _fragment_rects(groups)]
+    if not vertical:
+        lines = [[y, x, lh, lw] for x, y, lw, lh in lines]
+    lines = [line for line in lines if line[2] >= 8 and line[3] > 0]
+    if not lines:
+        return mask
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    dark = (gray < _DASH_DARK).astype(np.uint8)
+    if not vertical:
+        dark = cv2.transpose(dark)
+    span, reach = dark.shape
+    others = dark.copy()
+    for line_cross, line_along, glyph, line_length in lines:
+        others[max(0, line_along - 4):line_along + line_length + 4, max(0, line_cross - 4):line_cross + glyph + 4] = 0
+    found = np.zeros_like(dark)
+    count, labels, stats, _centers = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    for label in range(1, count):
+        cross, along, thick, length, area = [int(v) for v in stats[label]]
+        if cross <= 0 or along <= 0 or cross + thick >= reach or along + length >= span:
+            continue  # ROI 밖으로 이어지는 선은 칸 선이나 그림이다
+        if length < 12 or thick > 9 or length < thick * 5 or area < thick * length * 0.6:
+            continue
+        for line_cross, line_along, glyph, line_length in lines:
+            gap = max(line_along - (along + length), along - (line_along + line_length))
+            outside = max(line_along - along, along + length - (line_along + line_length))
+            centred = abs(cross + thick / 2 - (line_cross + glyph / 2)) <= glyph * 0.3
+            if not centred or outside < 6 or gap > glyph * 0.6 or not glyph * 0.5 <= length <= glyph * 6:
+                continue
+            side = int(glyph * 0.8)
+            beside = np.s_[along:along + length, max(0, cross - side):cross + thick + side]
+            noise = np.count_nonzero((others[beside] > 0) & (labels[beside] != label))
+            if noise <= others[beside].size * 0.01:
+                found[labels == label] = 255
+                break
+    if not found.any():
+        return mask
+    found = cv2.dilate(found, np.ones((9, 9), dtype=np.uint8), iterations=1)
+    return found if vertical else cv2.transpose(found)
+
+
 def _lane_bimodality(roi: np.ndarray, lane_mask: np.ndarray) -> float:
     """lane 영역이 흰 배경+검은 글자 구조인지 점수화합니다."""
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
@@ -519,6 +572,8 @@ def extract_unboxed_text_candidate(
         mask_meta.update(furigana_meta)
     else:
         mask_meta.update(furigana_meta)
+    dash_mask = _build_dash_mask(roi, groups, roi_rect)
+    text_mask = cv2.bitwise_or(text_mask, dash_mask)
     mask_meta.update(_classify_inpaint_background(roi, text_mask))
     inpainted = cv2.inpaint(roi, text_mask, int(mask_meta["inpaint_radius"]), cv2.INPAINT_TELEA)
     diff = cv2.absdiff(roi, inpainted)
@@ -539,6 +594,7 @@ def extract_unboxed_text_candidate(
         "roi": roi,
         "lane_mask": lane_mask,
         "text_mask": text_mask,
+        "dash_mask": dash_mask,
         "inpainted": inpainted,
         "diff_mask": diff_mask,
     }

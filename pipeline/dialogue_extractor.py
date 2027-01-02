@@ -4255,6 +4255,8 @@ def _erase_unboxed_clusters(
 
         rx, ry, rw, rh = cand["roi_rect"]
         text_mask, mask_strategy_meta = _select_unboxed_inpaint_mask(cand)
+        if cand.get("dash_mask") is not None:
+            text_mask = cv2.bitwise_or(text_mask, cand["dash_mask"])  # 글줄 밖으로 나온 줄표까지 지운다
         roi_protected = protected_mask[ry : ry + rh, rx : rx + rw]
 
         safe_text_mask = np.where((text_mask > 0) & (roi_protected == 0), 255, 0).astype(np.uint8)

@@ -780,7 +780,7 @@ python3 run_pipeline.py \
     <div class="step-title">TG → 마스킹 이미지 + indexed OCR sheet</div>
     <p>
       TG 위치를 anchor 삼아 FloodFill로 실제 말풍선 외형을 검출하고 흰색으로 마스킹합니다. 안쪽이 고르게 회색인 말풍선은 흰 얼룩이 생기지 않도록 원래 회색으로 칠합니다.
-      텍스트 기반 영역의 글자는 LaMa inpainting으로 배경을 복원합니다.
+      텍스트 기반 영역의 글자는 LaMa inpainting으로 배경을 복원합니다. 글줄 앞뒤로 길게 나온 줄표(――)는 글자 검출기가 글줄 상자에서 빼는 일이 많습니다. 끝이 조금이라도 지우기 범위 밖에 남으면 LaMa가 그 선을 이어 다시 그리므로, <code>unboxed_text_detector._build_dash_mask()</code>가 줄표를 끝까지 범위에 넣습니다. 양옆에 나란한 선이 있으면 집중선이나 빗금 같은 그림으로 보고 건드리지 않습니다.
       두 종류의 crop을 모아 OpenAI에 보낼 <strong>indexed OCR sheet</strong>를 만듭니다.
     </p>
   </div>
