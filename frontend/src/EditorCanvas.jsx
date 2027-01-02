@@ -106,7 +106,9 @@ function pruneDeletedEdgeBoxes(guidance) {
   };
 }
 
-const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null, onViewChange = null, cleaningUrl = null, cleaningOpacity = 0, maskPeekMode = "text_based", reserveRightPanel = true, onUndo = null }, ref) {
+const DRAWING_COLOR = "#2563eb"; // AI가 그리거나 지운 그림(NB 층)
+
+const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance, setGuidance, tool, layers, selectedTg, setSelectedTg, selectedRegionId, setSelectedRegionId, onToolComplete, setStatus, maskBrushWidth = 12, maskSink = null, stale = false, onRegionDeleted = null, onViewChange = null, cleaningUrl = null, cleaningOpacity = 0, maskPeekMode = "text_based", reserveRightPanel = true, onUndo = null, drawings = null, selectedDrawingId = null, onSelectDrawing = null }, ref) {
   const hostRef = useRef(null);
   const stageRef = useRef(null);
   const imageObjRef = useRef(null);
@@ -136,6 +138,12 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   selectedRegionRef.current = selectedRegionId;
   selectRegionCallbackRef.current = setSelectedRegionId;
   completeToolRef.current = onToolComplete;
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
+  const selectedDrawingRef = useRef(selectedDrawingId);
+  selectedDrawingRef.current = selectedDrawingId;
+  const selectDrawingCallbackRef = useRef(onSelectDrawing);
+  selectDrawingCallbackRef.current = onSelectDrawing;
   // region_id → 화자 이름. 라벨에 붙여 지정 상태를 캔버스에서 바로 본다.
   const maskBrushRef = useRef(maskBrushWidth);
   maskBrushRef.current = maskBrushWidth;
@@ -438,7 +446,21 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
     setStatus(`${guideLabel(hit)} 선택 · 옆의 삭제 버튼이나 D·Delete로 지웁니다`);
   }
 
+  // AI 그림(파란 박스)은 가이드가 아니라 서버의 패치라서, 고른 것만 App에 알리고 지우기도 App이 맡는다.
+  function chooseDrawing(drawing) {
+    chooseTg(null);
+    selectDrawing(drawing.id);
+    setStatus(`AI 그림${drawing.text ? ` 「${drawing.text}」` : ""} 선택 · Delete로 지우면 원본이 나옵니다`);
+  }
+
+  function selectDrawing(id) {
+    if (selectedDrawingRef.current === id) return;
+    selectedDrawingRef.current = id;
+    selectDrawingCallbackRef.current?.(id);
+  }
+
   function chooseTg(id) {
+    selectDrawing(null);
     if (selectedSplitRef.current) selectSplit(null);
     if (selectedGuideRef.current) selectGuide(null);
     selectedRegionRef.current = null; selectRegionCallbackRef.current(null);
@@ -458,6 +480,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
   }
 
   function chooseRegion(region) {
+    selectDrawing(null);
     if (selectedSplitRef.current) selectSplit(null);
     if (selectedGuideRef.current) selectGuide(null);
     selectedTgRef.current = null; setSelectedTg(null);
@@ -1355,6 +1378,20 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       overlay.add(node);
     });
     addTextRegionResizer(overlay, visibleRegions, currentGuidance);
+    if (!maskSinkRef.current && !currentImage.processing_excluded) (drawingsRef.current || []).forEach((drawing) => {
+      const r = toStageRect(drawing.rect);
+      const chosen = selectedDrawingRef.current === drawing.id;
+      overlay.add(new Konva.Rect({ ...r, stroke: DRAWING_COLOR, strokeWidth: chosen ? 2.5 : 1.6, dash: chosen ? [] : [6, 4], fill: chosen ? "rgba(37,99,235,0.10)" : undefined, listening: false }));
+      const tag = new Konva.Label({ x: r.x, y: r.y + r.height, opacity: .92 });
+      tag.add(new Konva.Tag({ fill: DRAWING_COLOR, cornerRadius: 3 }));
+      tag.add(new Konva.Text({ text: drawing.text ? "AI 그림" : "AI 지움", fontSize: 11, fontStyle: "bold", padding: 2, fill: "#ffffff" }));
+      tag.on("click tap", (evt) => {
+        if (toolRef.current !== "select") return;
+        evt.cancelBubble = true;
+        chooseDrawing(drawing);
+      });
+      overlay.add(tag);
+    });
     stage.draw();
   }
 
@@ -1694,16 +1731,17 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
       const regions = layersRef.current?.regions === false ? [] : [...imageRegions(imageRef.current)].reverse().filter(r => !regionIsExcluded(r,guidanceRef.current) && rectContains(regionDisplayRect(r),point));
       const hits = [...groups.map(group=>({kind:"tg",id:tgId(group),group})),...regions.map(region=>({kind:"region",id:regionId(region),region}))];
       // 분할선·초안은 맨 먼저, 넓은 가이드(seed·박스·벽)는 TG·R 다음 차례로 고른다.
-      hits.unshift(...lineHits);
+      const drawn = maskSinkRef.current ? [] : (drawingsRef.current || []).filter((drawing) => rectContains(drawing.rect, point));
+      hits.unshift(...lineHits, ...drawn.map((drawing) => ({ kind: "drawing", id: drawing.id, drawing })));
       const guideHit = findGuideAt(point);
       if (guideHit && !["split_guides","tg_splits"].includes(guideHit.kind)) hits.push({kind:"guide",guide:guideHit});
       if (!hits.length) { chooseTg(null); lastSelectionClick.current = null; return; }
       const last = lastSelectionClick.current;
       const repeat = last && Math.hypot(point.x-last.x,point.y-last.y)*(transformRef.current?.scale||1)<5 && Date.now()-last.time<1800;
       const chosenGuide = activeGuide();
-      const current = hits.findIndex(hit => hit.kind === "split" ? selectedSplitRef.current?.key === hit.split.key : hit.kind === "guide" ? chosenGuide?.item === hit.guide.item : hit.kind === "tg" ? selectedTgRef.current != null && hit.id===Number(selectedTgRef.current) : selectedRegionRef.current != null && hit.id===Number(selectedRegionRef.current));
+      const current = hits.findIndex(hit => hit.kind === "drawing" ? selectedDrawingRef.current === hit.id : hit.kind === "split" ? selectedSplitRef.current?.key === hit.split.key : hit.kind === "guide" ? chosenGuide?.item === hit.guide.item : hit.kind === "tg" ? selectedTgRef.current != null && hit.id===Number(selectedTgRef.current) : selectedRegionRef.current != null && hit.id===Number(selectedRegionRef.current));
       const hit = altOn(evt.evt) && regions.length ? {kind:"region",region:regions[0]} : hits[repeat ? (current+1)%hits.length : 0];
-      if (hit.kind === "split") chooseSplit(hit.split); else if (hit.kind === "guide") chooseGuide(hit.guide); else if (hit.kind === "tg") chooseTg(hit.id); else chooseRegion(hit.region);
+      if (hit.kind === "drawing") chooseDrawing(hit.drawing); else if (hit.kind === "split") chooseSplit(hit.split); else if (hit.kind === "guide") chooseGuide(hit.guide); else if (hit.kind === "tg") chooseTg(hit.id); else chooseRegion(hit.region);
       lastSelectionClick.current = {...point,time:Date.now()};
     });
 
@@ -1776,7 +1814,7 @@ const EditorCanvas = forwardRef(function EditorCanvas({ image, baseUrl, guidance
 
   useEffect(() => {
     redraw();
-  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit, selectedGuide, cleaningOpacity]);
+  }, [image, guidance, tool, layers, selectedTg, selectedRegionId, dragPreview, maskBrushWidth, maskPolygon, stale, cloneSource, selectedSplit, selectedGuide, cleaningOpacity, drawings, selectedDrawingId]);
 
   const menuAction = action => { setContextMenu(null); action(); };
   const automaticRegion = contextMenu?.region;

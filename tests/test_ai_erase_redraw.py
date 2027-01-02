@@ -275,7 +275,7 @@ def test_area_redraw_pairs_each_rect_with_its_korean_and_keeps_one_patch_per_eff
     assert sorted(p["redraw_text"] for p in _area_patches(record)) == ["채앵", "쿵"]
     # 영역이 모두 사라져도(재분석) 사각형 패치는 정리하지 않는다
     _write_regions(record, [])
-    app.prune_stale_region_ai_patches(record)
+    app.sync_page_patches_with_regions(record)
     assert len(_area_patches(record)) == 2
 
 
@@ -343,7 +343,7 @@ def test_area_redraw_sits_below_speech_bubbles_in_preview_final_and_psd(tmp_path
     # 재분석 뒤에도 효과음은 영역 목록(allowed_rects)에 없다고 잘리지 않는다
     apply_restore_patches(rendered, state, allowed_rects=[[60, 20, 40, 60]], bubbles=bubble_shapes({"regions": [bubble]}))
     psd = _build_restore_patches_rgba(state, (200, 160), allowed_rects=[], bubbles=bubble_shapes({"regions": [bubble]}))
-    app.prune_stale_region_ai_patches(record)
+    app.sync_page_patches_with_regions(record)
     after_reanalysis = cv2.imread(str(image_file(Path(record["restore_dir"]) / "preview")))
     for image in (preview, rendered, after_reanalysis):
         assert (image[20:81, 60:86] == 255).all()  # 말풍선은 지우기 결과 그대로
@@ -366,15 +366,14 @@ def test_title_and_watermark_patches_survive_reanalysis(tmp_path, monkeypatch):
                 "patch_png": "patches/p.png", "mask_png": "patches/m.png"}
 
     app._update_restore_state(record, patches=[patch("1_ai-erase_sitemark", 5), patch("1_ai-erase_title", 120), patch("1_ai-erase", 160)])
-    removed = app.prune_stale_region_ai_patches(record)
-    assert removed == ["1_ai-erase_1"]  # 대사 영역과 짝인 보통 패치만 정리한다
+    app.sync_page_patches_with_regions(record)
     page = np.full((200, 160, 3), 255, np.uint8)
-    assert apply_restore_patches(page, Path(record["restore_state_json"]), allowed_rects=[[100, 100, 10, 10]]) == 2
+    assert apply_restore_patches(page, Path(record["restore_state_json"]), allowed_rects=[[100, 100, 10, 10]]) == 3
     assert (page[5:25, 5:55] == 30).all() and (page[120:140, 5:55] == 30).all()
 
 
-def test_drawn_lettering_survives_deleting_its_region(tmp_path):
-    """잘못 잡힌 영역을 지워도 AI가 그린 한글은 원문으로 돌아가지 않는다. 글자만 지운 패치는 지금처럼 원본으로 돌아간다."""
+def test_ai_art_is_its_own_layer_under_living_balloons(tmp_path):
+    """영역을 지우면 AI 그림(글자만 지운 것 포함)이 보이고, 살아 있는 말풍선 자리에는 얹지 않는다. 쪽을 한 번에 지운 묶음 조각만 영역을 따른다."""
     import json
 
     import cv2
@@ -390,9 +389,21 @@ def test_drawn_lettering_survives_deleting_its_region(tmp_path):
     state.write_text(json.dumps({"patches": [
         {**base, "id": "drawn", "rect": [10, 10, 20, 20], "region_id": 1, "region_rect": [10, 10, 20, 20], "mode": "redraw", "redraw_text": "생긋"},
         {**base, "id": "erased", "rect": [60, 10, 20, 20], "region_id": 2, "region_rect": [60, 10, 20, 20]},
+        {**base, "id": "batch", "rect": [10, 60, 20, 20], "pending_sfx_rects": []},
+        {**base, "id": "batch2", "rect": [60, 60, 20, 20], "mask_png": "half.png"},
     ]}))
+    half = np.full((20, 20), 255, np.uint8)
+    half[:, :2] = 0
+    cv2.imwrite(str(tmp_path / "half.png"), half)
     page = np.full((100, 100, 3), 255, np.uint8)
-    apply_restore_patches(page, state, allowed_rects=[[0, 80, 10, 10]])
-    assert page[20, 20].max() == 0 and page[20, 70].min() == 255
-    psd = _build_restore_patches_rgba(state, (100, 100), allowed_rects=[[0, 80, 10, 10]])
-    assert psd[20, 20, 3] == 255 and psd[20, 70, 3] == 0
+    apply_restore_patches(page, state, allowed_rects=[[0, 80, 5, 5]])
+    psd = _build_restore_patches_rgba(state, (100, 100), allowed_rects=[[0, 80, 5, 5]])
+    assert page[20, 20].max() == 0 and page[20, 70].max() == 0 and page[70, 70].min() == 255
+    assert psd[20, 20, 3] == 255 and psd[20, 70, 3] == 255 and psd[70, 70, 3] == 0
+    # 영역이 살아 있으면 그 자리는 앱의 바탕과 글자가 맡는다. 글자만 지운 그림은 앱 글자의 바탕이라 남는다
+    balloons = [[[5, 5], [95, 5], [95, 35], [5, 35]]]
+    page = np.full((100, 100, 3), 255, np.uint8)
+    apply_restore_patches(page, state, allowed_rects=[], bubbles=balloons)
+    psd = _build_restore_patches_rgba(state, (100, 100), allowed_rects=[], bubbles=balloons)
+    assert page[20, 20].min() == 255 and page[20, 70].max() == 0
+    assert psd[20, 20, 3] == 0 and psd[20, 70, 3] == 255

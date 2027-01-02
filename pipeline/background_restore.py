@@ -500,9 +500,18 @@ def is_page_fixture(patch: dict[str, Any]) -> bool:
     return patch.get("fixed") is True or str(patch.get("job_id") or "").endswith(PAGE_FIXTURE_TAGS)
 
 
+def is_own_layer(patch: dict[str, Any]) -> bool:
+    """영역 분석에서 파란 박스로 하나씩 고르는 그림인가. 영역과 따로 놀아, 영역을 지워도 남고 이 그림을 지워야 원본이 나온다.
+
+    쪽의 글자를 한 번에 지운 묶음 조각(`region_rect`도 `scope`도 없음)은 앱이 지운 바탕과 같아서 지금 있는 영역만 따른다.
+    """
+    return bool(patch.get("region_rect") or patch.get("redraw_text") or patch.get("scope") == "area" or is_page_fixture(patch))
+
+
 def bubbles_over_redraw(patch: dict[str, Any], bubbles: list[list] | None, x: int, y: int, pw: int, ph: int, page_long: int) -> np.ndarray | None:
-    """직접 지정해 다시 그린 효과음 패치 위에 남길 말풍선 마스크(패치 좌표계). 다른 패치면 None."""
-    if patch.get("mode") != "redraw" or patch.get("scope") != "area" or not bubbles:
+    """다시 그린 그림 위에 남길 말풍선 마스크(패치 좌표계). 살아 있는 영역 자리는 앱의 바탕과 글자가 맡는다. 다른 패치면 None."""
+    lettering = patch.get("redraw_text") and not is_page_fixture(patch)
+    if patch.get("mode") != "redraw" or not (patch.get("scope") == "area" or lettering) or not bubbles:
         return None
     mask = np.zeros((ph, pw), dtype=np.uint8)
     for polygon in bubbles:
@@ -528,19 +537,20 @@ def apply_restore_patches(
     excluded_rects: list[list[int]] | None = None,
     bubbles: list[list] | None = None,
     baseline_only: bool = False,
+    own_layers_only: bool = False,
 ) -> int:
     """확정된 복원 패치를 마스크 내부에만 덮어쓴다(in-place). 적용 개수 반환.
 
     패치는 무손실(WebP, 예전 것은 PNG)로 저장되어 있어 페이지 JPEG를 다시 저장하지 않고 렌더 시점에 합성된다.
-    - `allowed_rects`가 주어지면 영역 기반 `ai-erase` 패치(전체 페이지 채우기가 아닌 패치)는
+    - 층 순서는 원본 → 앱이 지운 바탕 → AI 그림 → 앱 글자다. 파란 박스로 고르는 그림(`is_own_layer`)은 영역과 무관해서
+      영역을 지워도 그대로 남는다. 다만 살아 있는 말풍선(`bubbles`) 자리에는 얹지 않는다.
+    - `allowed_rects`가 주어지면 쪽의 글자를 한 번에 지운 묶음 `ai-erase` 패치는
       현재 살아 있는 영역(`allowed_rects` + 패치의 `pending_sfx_rects`) 안쪽에만 합성한다.
       삭제된 영역은 원본/masked 픽셀이 그대로 남아 비파괴적으로 복원된다.
     - 쪽 전체 `ai-erase` 패치(`scope == "page"` 또는 마스크 전체가 255)는 영역 밖 글자도
       지우는 모드이므로 `allowed_rects`로 자르지 않고, 대신 삭제 기록(`excluded_rects`) 자리만 뺀다.
-    - AI가 글씨까지 그린 패치(`redraw_text`)도 자르지 않는다. 잘못 잡힌 영역을 지웠을 때 한글 그림이 원문으로 돌아가면 안 된다.
-    - 직접 지정해 다시 그린 효과음(`scope == "area"`)은 영역과 무관하므로 `allowed_rects`로 자르지 않는다.
-      대신 `bubbles`(`bubble_shapes`)의 말풍선 모양은 건드리지 않아, 겹친 말풍선이 그림 위에 그대로 남는다.
-      다만 경계선 위에 쓴 글씨의 획(`ink_png`)은 말풍선 위에 올린다.
+    - `own_layers_only`면 파란 박스로 고르는 그림만 합성한다. 글상자를 지운 자리에 원본 대신 보여 줄 그림이다.
+    - 말풍선 경계선 위에 쓴 글씨의 획(`ink_png`)은 말풍선 위에 올린다.
     - `baseline_only`면 바닥 그림에 속하는 것(AI가 그린 글씨, 고정 보정, 머리글·워터마크)만 합성하고 자리를 비키지 않는다.
       번역이 없는 영역을 되돌릴 때 원본 대신 쓸 그림이다.
     """
@@ -551,7 +561,7 @@ def apply_restore_patches(
     h, w = image.shape[:2]
     applied = 0
     for patch in state.get("patches", []):
-        if patch.get("enabled") is False:
+        if patch.get("enabled") is False or (own_layers_only and not is_own_layer(patch)):
             continue
         if baseline_only and not (patch.get("fixed") is True or patch.get("redraw_text") or is_page_fixture(patch)):
             continue
@@ -576,11 +586,11 @@ def apply_restore_patches(
                 ]
                 if drop_rects:
                     m = m & ~_rects_mask_in_patch(drop_rects, x, y, pw, ph)
-            elif patch.get("scope") == "area":
+            elif is_own_layer(patch):
                 over = bubbles_over_redraw(patch, bubbles, x, y, pw, ph, max(w, h))
                 if over is not None:
                     m = m & ~lettering_over_bubbles(patch, base, over)
-            elif allowed_rects is not None and not is_page_fixture(patch) and not patch.get("redraw_text"):
+            elif allowed_rects is not None:
                 keep_rects = [
                     *allowed_rects,
                     *(patch.get("pending_sfx_rects") or []),

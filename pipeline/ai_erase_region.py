@@ -10,7 +10,6 @@ import json
 import cv2
 import numpy as np
 
-from pipeline.background_restore import is_page_fixture
 
 ERASE_PROMPT = (
     "Remove ALL Japanese text from this image, including small furigana above words. If the text sits on a "
@@ -246,26 +245,6 @@ def overlap_ratio(rect: list[int], other: list[int]) -> float:
     x2, y2 = min(rect[0] + rect[2], other[0] + other[2]), min(rect[1] + rect[3], other[1] + other[3])
     area = max(1, rect[2] * rect[3])
     return max(0, x2 - x1) * max(0, y2 - y1) / area
-
-
-def stale_patch_ids(patches: list[dict], region_rects: list[list[int]]) -> list[str]:
-    """영역 모드로 확정한 패치 중 현재 어느 영역과도 겹치지 않는(영역이 지워진) 패치 id."""
-    stale = []
-    for patch in patches:
-        # 여러 영역을 한 번에 지운 패치는 그중 하나라도 남아 있으면 유지한다.
-        targets = patch.get("region_rects") or ([patch["region_rect"]] if patch.get("region_rect") else [])
-        if patch.get("engine") != "ai-erase" or not targets or is_page_fixture(patch):
-            continue
-        # AI가 글씨까지 그린 그림은 영역이 아니라 그림에 속한다. 효과음이 말풍선으로 잘못 잡혀 그 영역만 지웠을 때
-        # 그림까지 사라지면 안 된다(전생 엘프 1권 8p 「쫑긋쫑긋」). 그림을 없애려면 AI 지우기 목록에서 되돌린다.
-        if patch.get("redraw_text"):
-            continue
-        if not any(
-            overlap_ratio([int(v) for v in target], rect) >= PATCH_KEEP_OVERLAP
-            for target in targets for rect in region_rects
-        ):
-            stale.append(str(patch["id"]))
-    return stale
 
 
 YIELD_COVER, YIELD_SHARE = 0.5, 0.2

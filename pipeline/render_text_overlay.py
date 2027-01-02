@@ -326,7 +326,8 @@ def build_ref_context(
     except Exception:
         return None
     raw_regions = data.get("regions") if isinstance(data, dict) else None
-    if not isinstance(raw_regions, list) or not raw_regions:
+    deleted = [item for item in ((manual_guidance or {}).get("suppressed_regions") or []) if isinstance(item, dict)]
+    if not isinstance(raw_regions, list) or not (raw_regions or deleted):
         return None
     # 앱 projection과 같은 참조를 쓰도록 guidance(가이드 id 파생)를 함께 넘긴다.
     regions = annotate_regions([r for r in raw_regions if isinstance(r, dict)], manual_guidance)
@@ -339,7 +340,11 @@ def build_ref_context(
         if info["ref"]:
             ref_counts[info["ref"]] = ref_counts.get(info["ref"], 0) + 1
     annotated: list[dict] = []
+    deleted_refs = {str(item.get("instance_ref") or "").partition("|")[2] for item in deleted}
     for cluster, info in zip(clusters, refs):
+        # 나눈 조각(자기 TG가 없음)과 영역을 모두 지운 쪽(견줄 영역이 없음)은 대사가 사라졌는지를 삭제 기록으로 안다
+        if info["ref"] not in region_by_ref and (info["source_ref"] in deleted_refs or str(info["source_ref"]).split("/")[0] in deleted_refs):
+            info = {**info, "ref": None, "vanished": True}
         item = dict(cluster)
         item["overlay_ref_mode"] = True
         item["overlay_ref"] = info["ref"]
@@ -6434,6 +6439,15 @@ def deleted_box_restore_rect(cluster: dict, region: dict | None, shares_region: 
     return _clip_rect(text_rect, bubble_rect) if bubble_rect else text_rect
 
 
+def deleted_box_base(original: np.ndarray | None, restore_state_path: Path | None) -> np.ndarray | None:
+    """'박스 삭제'한 자리에 보일 그림: 원본에 AI 그림을 얹은 것. 영역을 지웠을 때와 같다."""
+    if original is None:
+        return None
+    base = original.copy()
+    apply_restore_patches(base, restore_state_path, own_layers_only=True)
+    return base
+
+
 def restore_deleted_overlay_boxes(
     image: np.ndarray,
     original: np.ndarray | None,
@@ -7007,7 +7021,7 @@ def _apply_text_overlay_unlocked(
     applied_eraser_count = apply_overlay_eraser_rects(image, overlay_eraser_rects(overlay_guidance))
     restored_deleted = restore_deleted_overlay_boxes(
         image,
-        original_image,
+        deleted_box_base(original_image, restore_state_path),
         clusters,
         flood_info,
         overlay_guidance,
@@ -7047,7 +7061,7 @@ def _apply_text_overlay_unlocked(
                 if page_pil is not None:
                     image = cv2.cvtColor(np.array(page_pil), cv2.COLOR_RGB2BGR)
                     page_pil = None
-                image = restore_original_pixels(image, original_image, restore_rect)
+                image = restore_original_pixels(image, baseline, restore_rect)
                 preserved_original_count += 1
             continue
         is_unboxed = cluster.get("location") == "unboxed"

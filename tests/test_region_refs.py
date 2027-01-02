@@ -666,3 +666,15 @@ class TgDigestGuardTest(unittest.TestCase):
     def test_snapshot_records_the_digest(self) -> None:
         out, _ = rr.reconcile_overlay_guidance({"regions_by_ref": {"tg:2": {"font_size": 1}}}, [region(1, [2], R_B)], "raw:abc")
         self.assertEqual(out["regions_by_ref"]["tg:2"]["_anchor"]["tg_digest"], "raw:abc")
+
+
+def test_split_piece_vanishes_with_its_parent_text():
+    """나눈 조각은 자기 TG가 없다. 부모 대사의 영역을 지우면 조각의 앱 글자도 사라진다(제발 3권 10쪽 `같은 곳`)."""
+    from pipeline.region_refs import resolve_cluster_refs
+
+    clusters = [
+        {"matched_cluster": [5], "source_region_ref": "tg:5", "source_region_id": 4, "source_region_rect": [857, 830, 85, 170]},
+        {"matched_cluster": [], "source_region_ref": "tg:5/s1", "source_region_id": 5, "source_region_rect": [851, 901, 78, 216]},
+    ]
+    other = {"region_id": 1, "region_ref": "tg:3", "anchor_ids": [3], "type": "bubble", "bubble_rect": [0, 0, 50, 50]}
+    assert [item["vanished"] for item in resolve_cluster_refs({"clusters": clusters}, [other])] == [True, True]

@@ -2,6 +2,7 @@ import LiveNumberInput from "./LiveNumberInput.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { TOUCH_UI } from "./touch.js";
+import { aiDrawings, drawingUndoFirst, isSelectableDrawing, patchMarkRect } from "./aiDrawings.js";
 import { collectRedrawFailure, redrawFailureLines } from "./redrawFailures.js";
 import { TouchBarLeft, TouchBarRight } from "./TouchBar.jsx";
 import EditorCanvas from "./EditorCanvas.jsx";
@@ -708,10 +709,14 @@ export default function App() {
   const aiEraseMarks = useMemo(() => {
     if (!showAiEraseMarks || pageExcluded || effectiveGuidanceCompareMode !== "masked") return null;
     return aiPatches.filter((patch) => Array.isArray(patch.rect)).map((patch) => ({
-      // rect는 AI에 보낸 잘라낸 범위라 실제로 바꾼 곳(지정한 효과음 사각형, 영역)이 있으면 그쪽에 그린다.
-      id: patch.id, rect: patch.area_rects?.length === 1 ? patch.area_rects[0] : Array.isArray(patch.region_rect) ? patch.region_rect : patch.rect, kind: "applied",
+      id: patch.id, rect: patchMarkRect(patch), kind: "applied", selectable: isSelectableDrawing(patch),
     }));
   }, [showAiEraseMarks, pageExcluded, effectiveGuidanceCompareMode, aiPatches]);
+  // 편집 캔버스(원본)에서 고르고 Delete로 지우는 AI 그림. 지우면 그 자리는 원본(영역이 있으면 앱 글자)이 보인다.
+  const drawings = useMemo(() => (showAiEraseMarks && !pageExcluded ? aiDrawings(aiPatches) : []), [showAiEraseMarks, pageExcluded, aiPatches]);
+  const [selectedDrawingId, setSelectedDrawingId] = useState(null);
+  const drawingUndoRef = useRef([]);
+  const chosenDrawing = drawings.find((drawing) => drawing.id === selectedDrawingId) || null;
   // 고정한 방식이 없으면 분석이 자동으로 고른(실제로 쓴) 엔진이 선택된 칸이다. 자동 칸은 따로 두지 않는다.
   const autoEngine = selectedIsTextBased && ENGINE_NAMES[selectedGuidanceRegion.inpaint_engine_used] ? selectedGuidanceRegion.inpaint_engine_used : DEFAULT_ERASE_ENGINE;
   const effectiveEngine = enginePending || autoEngine;
@@ -1120,7 +1125,7 @@ export default function App() {
 
   function undoGuidance() {
     const previousItem = guidanceUndoStack[guidanceUndoStack.length - 1];
-    if (!previousItem && undoAutoAppliedDelete()) return;
+    if (!previousItem && (undoDrawingDelete() || undoAutoAppliedDelete())) return;
     if (!previousItem) {
       // 이미 적용한 가이드를 여기서 지우면 방금 한 일이 아닌 옛 가이드가 사라진다. 적용한 항목은 편집 기록 목록에서 골라 지운다.
       setStatus("되돌릴 편집이 없습니다. 적용한 가이드는 '편집 기록'에서 지울 수 있습니다.");
@@ -1848,6 +1853,42 @@ export default function App() {
     }
   }
 
+  function selectDrawing(id) {
+    setSelectedDrawingId(id);
+    if (id) { setSelectedTg(null); setSelectedGuidanceRegionId(null); }
+  }
+
+  async function changeDrawing(path, patchId, imageId, message) {
+    try {
+      await api(path, { method: "POST", body: JSON.stringify({ session_id: sessionId, image_id: imageId, patch_id: patchId }) });
+      setSelectedDrawingId(null);
+      setAiPatchesVersion((version) => version + 1);
+      await reloadSelectedPage();
+      setStatus(message);
+      return true;
+    } catch (err) {
+      setStatus(`AI 그림을 바꾸지 못했습니다: ${err.message}`);
+      return false;
+    }
+  }
+
+  async function deleteDrawing(drawing) {
+    const imageId = selected.id;
+    const name = drawing.text ? `AI 그림 「${drawing.text}」` : "AI로 지운 그림";
+    if (await changeDrawing("/api/restore/patch/remove", drawing.id, imageId, `${name}을 지웠습니다 (Ctrl+Z로 되돌리기).`)) {
+      drawingUndoRef.current = [...drawingUndoRef.current, { imageId, id: drawing.id, at: Date.now() }];
+    }
+  }
+
+  // 방금 지운 AI 그림을 되살린다. 그 뒤에 영역을 지웠으면 그쪽이 먼저라 false.
+  function undoDrawingDelete() {
+    const last = drawingUndoRef.current[drawingUndoRef.current.length - 1];
+    if (!drawingUndoFirst(last, autoDeleteUndoRef.current, selected?.id)) return false;
+    drawingUndoRef.current = drawingUndoRef.current.slice(0, -1);
+    changeDrawing("/api/restore/patch/undo-remove", last.id, last.imageId, "지운 AI 그림을 되살렸습니다.");
+    return true;
+  }
+
   async function undoReviewedAiErase() {
     const review = shownEraseReview;
     if (!review) return;
@@ -2259,8 +2300,8 @@ export default function App() {
       // 찍던 다각형이 있으면 그것만 먼저 취소한다(선택은 유지)
       if (editorCanvasRef.current?.cancelMaskPolygon()) return true;
       if (editorCanvasRef.current?.clearSplitSelection()) return true;
-      if (selectedTg != null || selectedGuidanceRegionId != null) {
-        setSelectedTg(null); setSelectedGuidanceRegionId(null);
+      if (selectedTg != null || selectedGuidanceRegionId != null || selectedDrawingId) {
+        setSelectedDrawingId(null); setSelectedTg(null); setSelectedGuidanceRegionId(null);
         setStatus("선택 해제");
         return true;
       }
@@ -2275,7 +2316,10 @@ export default function App() {
     redo: () => (activeTab === "overlay" ? stepOverlayHistory(1) : tool === "dots" ? redoDotFill() : redoGuidance()),
     "guidance.tg.delete": () => editorCanvasRef.current?.excludeSelection() ?? false,
     delete: (event) => {
-      if (activeTab === "guidance") return editorCanvasRef.current?.deleteSelection() ?? false;
+      if (activeTab === "guidance") {
+        if (chosenDrawing && !anyBusy) { deleteDrawing(chosenDrawing); return true; }
+        return editorCanvasRef.current?.deleteSelection() ?? false;
+      }
       if (overlayCanvasRef.current?.hasSelectedEraser()) return overlayCanvasRef.current.deleteSelectedEraser();
       // 글 편집이 끝난 줄 모르고 Backspace를 눌러 박스가 통째로 지워지는 일이 있었다(7권 00008 R2). 박스는 Delete로만 지운다.
       if (event.code === "Backspace") {
@@ -3064,7 +3108,7 @@ export default function App() {
       const before = autoDeleteBeforeRef.current;
       autoDeleteBeforeRef.current = null;
       const applied = await applyGuidanceRef.current({ auto: true });
-      if (applied && before && selectedIdRef.current === imageId) autoDeleteUndoRef.current = { imageId, guidance: before };
+      if (applied && before && selectedIdRef.current === imageId) autoDeleteUndoRef.current = { imageId, guidance: before, at: Date.now() };
     }, 700);
   }
 
@@ -4729,6 +4773,8 @@ export default function App() {
               <ImagePreview
                 src={guidanceCompareUrl}
                 marks={aiEraseMarks}
+                selectedMarkId={selectedDrawingId}
+                onMarkSelect={(mark) => selectDrawing(mark.id)}
                 restoreSrc={effectiveGuidanceCompareMode === "masked" && !pageExcluded ? selected?.input_url : null}
                 restoreShapes={pendingDeletedShapes}
                 layerBaseSrc={effectiveGuidanceCompareMode === "masked" && !pageExcluded ? selected?.input_url : null}
@@ -4758,7 +4804,7 @@ export default function App() {
                   ) : null}
                   <div className="topbar-popover-wrap">
                     <span className="guidance-undo-group" role="group" aria-label="실행 취소·다시 실행·작업 내역">
-                      <button type="button" className="icon-button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && (guidanceDirty || autoDeleteUndoRef.current?.imageId !== selected?.id))} aria-label="실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
+                      <button type="button" className="icon-button" onClick={undoGuidance} disabled={anyBusy || (!guidanceUndoStack.length && drawingUndoRef.current.at(-1)?.imageId !== selected?.id && (guidanceDirty || autoDeleteUndoRef.current?.imageId !== selected?.id))} aria-label="실행 취소" title={`실행 취소 (${shortcutById("edit.undo")})`}>↶</button>
                       <button type="button" className="icon-button" onClick={redoGuidance} disabled={anyBusy || !guidanceRedoStack.length} aria-label="다시 실행" title={`다시 실행 (${shortcutById("edit.redo")})`}>↷</button>
                       <button
                         type="button"
@@ -5023,6 +5069,9 @@ export default function App() {
                 setSelectedRegionId={setSelectedGuidanceRegionId}
                 onToolComplete={() => setTool("select")}
                 onRegionDeleted={onRegionDeleted}
+                drawings={drawings}
+                selectedDrawingId={selectedDrawingId}
+                onSelectDrawing={setSelectedDrawingId}
                 onViewChange={setEditorViewState}
                 setStatus={setStatus}
                 maskBrushWidth={maskBrushWidth}
@@ -5673,7 +5722,7 @@ export default function App() {
             onRedo={() => shortcutActions.redo()}
             canUndo={activeTab === "overlay" ? Boolean(overlayHistoryRef.current.undo.length)
               : tool === "dots" ? !dotsBusy && dotsDoneCount > 0
-              : !anyBusy && (guidanceUndoStack.length > 0 || (!guidanceDirty && autoDeleteUndoRef.current?.imageId === selected?.id))}
+              : !anyBusy && (guidanceUndoStack.length > 0 || drawingUndoRef.current.at(-1)?.imageId === selected?.id || (!guidanceDirty && autoDeleteUndoRef.current?.imageId === selected?.id))}
             canRedo={activeTab === "overlay" ? Boolean(overlayHistoryRef.current.redo.length)
               : tool === "dots" ? !dotsBusy && dotsUndoneCount > 0
               : !anyBusy && guidanceRedoStack.length > 0}

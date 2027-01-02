@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from pipeline.background_restore import _rects_mask_in_patch, bubble_shapes, bubbles_over_redraw, lettering_over_bubbles, load_restore_state
+from pipeline.background_restore import _rects_mask_in_patch, apply_restore_patches, bubble_shapes, bubbles_over_redraw, is_own_layer, lettering_over_bubbles, load_restore_state
 from pipeline.image_store import image_file
 from pipeline.masking_layer import (
     cleaning_layer_path_for_masked,
@@ -281,9 +281,13 @@ def _build_restore_patches_rgba(
             continue
 
         local_mask = patch_mask[y1 - y : y2 - y, x1 - x : x2 - x] > 0
-        if allowed_rects is not None and patch.get("engine") == "ai-erase" and patch.get("region_id") is not None and not patch.get("redraw_text"):
-            clip = _rects_mask_in_patch(allowed_rects, x1, y1, x2 - x1, y2 - y1)
-            local_mask = local_mask & clip
+        if patch.get("engine") == "ai-erase" and not is_own_layer(patch):
+            # 쪽의 글자를 한 번에 지운 묶음 조각만 영역을 따른다(apply_restore_patches와 같은 규칙)
+            size = (x1, y1, x2 - x1, y2 - y1)
+            if patch.get("scope") == "page" or local_mask.all():
+                local_mask = local_mask & ~_rects_mask_in_patch(patch.get("excluded_rects") or [], *size)
+            elif allowed_rects is not None:
+                local_mask = local_mask & _rects_mask_in_patch([*allowed_rects, *(patch.get("pending_sfx_rects") or [])], *size)
         over = bubbles_over_redraw(patch, bubbles, x1, y1, x2 - x1, y2 - y1, max(w, h))
         if over is not None:
             # 획 마스크는 패치 전체 크기라, 쪽 밖으로 잘리지 않은 패치에만 맞는다
@@ -343,6 +347,7 @@ def _render_text_layer_rgba_unlocked(
     source_font_scale: float | None = rto.SOURCE_FONT_SCALE,
     body_font_pt: int | None = None,
     original_bgr: np.ndarray | None = None,
+    restore_state_path: Path | None = None,
 ) -> tuple[np.ndarray | None, dict[str, Any], np.ndarray]:
     """Step 5와 동일한 레이아웃·폰트·스타일로 투명 RGBA 텍스트 레이어를 렌더링한다.
 
@@ -373,9 +378,12 @@ def _render_text_layer_rgba_unlocked(
     rto.attach_text_group_lines(clusters, shared_groups, flood_info, rto._load_raw_text_groups(regions_json), overlay_guidance)
 
     # 최종 이미지와 같은 순서: 번역하지 않은 영역을 되살리고, 수동 지우개를 다시 덮은 뒤, 삭제한 박스를 되돌린다.
+    untranslated_base = None if original_bgr is None else original_bgr.copy()
+    if untranslated_base is not None:
+        apply_restore_patches(untranslated_base, restore_state_path, baseline_only=True)
     rto.restore_untranslated_regions(
         background,
-        original_bgr,
+        untranslated_base,
         regions_json,
         clusters,
         rto.overlay_suppressed_region_ids(overlay_guidance),
@@ -386,7 +394,7 @@ def _render_text_layer_rgba_unlocked(
     rto.apply_overlay_eraser_rects(background, rto.overlay_eraser_rects(overlay_guidance))
     rto.restore_deleted_overlay_boxes(
         background,
-        original_bgr,
+        rto.deleted_box_base(original_bgr, restore_state_path),
         clusters,
         flood_info,
         overlay_guidance,
@@ -568,6 +576,7 @@ def build_page_psd(
             source_font_scale=source_font_scale,
             body_font_pt=body_font_pt,
             original_bgr=orig_bgr,
+            restore_state_path=Path(restore_state_path) if restore_state_path else None,
             font_set=font_set,
         )
         restored = np.any(restored_bgr != base_for_text, axis=2)

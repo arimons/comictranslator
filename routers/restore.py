@@ -94,4 +94,8 @@ def build_router(app_module) -> APIRouter:
     def restore_patch_remove(req: app_module.RestorePatchRemoveRequest) -> dict[str, Any]:
         return app_module.remove_restore_patch(req)
 
+    @router.post("/api/restore/patch/undo-remove")
+    def restore_patch_undo_remove(req: app_module.RestorePatchRemoveRequest) -> dict[str, Any]:
+        return app_module.undo_remove_restore_patch(req)
+
     return router

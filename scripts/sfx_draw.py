@@ -543,7 +543,8 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
         detach_erase_patches(comic_app, record, job_id, kept)
     attach_ink(comic_app, record, job_id, kept, before, after)
     regions = (comic_app.load_json(record["regions_json"], default={}) or {}).get("regions", []) if texts else []
-    hidden = {ref: {"text_override": ""} for text in texts for ref in drawn_refs(text, regions)}
+    drawn = {ref for text in texts for ref in drawn_refs(text, regions)}
+    hidden = {ref: {"text_override": ""} for ref in drawn if ref.startswith("free:")}
     guidance = comic_app.load_json(record["overlay_guidance_json"], default={}) if "overlay_guidance_json" in record else {}
     # 이미 있는 글상자는 사람이 고쳤을 수 있으므로 덮어쓰지 않는다
     hidden |= {ref: box for ref, box in typed_boxes(texts, height).items() if ref not in (guidance.get("regions_by_ref") or {})}
@@ -553,6 +554,9 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
         # 확인값이 없으면 영역 참조 값이 버려진다
         comic_app.store_overlay_guidance(record, {"key_scheme": comic_app.REGION_REF_SCHEME, "regions": {}, "legacy_digest": legacy_digest({}),
                                                   "regions_by_ref": hidden}, replace=False)
+    # 그림이 맡은 글의 영역은 지운다. 살아 있는 영역 자리에는 그림이 얹히지 않는다
+    if regions and drawn - set(hidden):
+        comic_app.give_regions_to_drawing(session_id, image_id, drawn - set(hidden))
     info = {"final_rerender": comic_app.rerender_final_after_restore(record)}
     if info.get("final_rerender") != "rendered":
         missed.append(f"최종 출력 갱신 안 됨({info.get('final_rerender')})")

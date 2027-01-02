@@ -144,27 +144,6 @@ def test_region_patch_mask_covers_only_strokes_inside_region_rect():
     assert mask[200:240, 200:212].max() == 0
 
 
-def test_stale_patch_ids_only_flags_patches_whose_region_is_gone():
-    from pipeline.ai_erase_region import stale_patch_ids
-
-    patches = [
-        {"id": "a", "engine": "ai-erase", "region_rect": [100, 100, 50, 80]},
-        {"id": "b", "engine": "ai-erase", "region_rect": [400, 400, 50, 80]},
-        {"id": "page", "engine": "ai-erase"},                    # 쪽 전체 패치는 대상 아님
-        {"id": "lama", "engine": "lama", "region_rect": [400, 400, 50, 80]},
-    ]
-    # a의 영역은 모양만 조금 바뀌어 남아 있고, b의 영역은 사라졌다
-    assert stale_patch_ids(patches, [[110, 105, 60, 90]]) == ["b"]
-
-
-def test_drawn_lettering_survives_when_its_region_is_deleted():
-    from pipeline.ai_erase_region import stale_patch_ids
-
-    drawn = {"id": "d", "engine": "ai-erase", "mode": "redraw", "region_rect": [10, 10, 50, 50], "redraw_text": "쫑긋"}
-    erased = {"id": "e", "engine": "ai-erase", "mode": "redraw", "region_rect": [10, 10, 50, 50]}
-    assert stale_patch_ids([drawn, erased], []) == ["e"]
-
-
 def _fake_erase_factory():
     def fake_erase(image, work_dir, *, quality="medium", **_kw):
         out = image.copy()
@@ -181,7 +160,7 @@ def _write_regions(record, regions):
     Path(record["regions_json"]).write_text(json.dumps({"regions": regions}), encoding="utf-8")
 
 
-def test_region_ai_erase_replaces_only_same_region_patch_and_prunes_deleted_regions(tmp_path, monkeypatch):
+def test_region_ai_erase_replaces_only_same_region_patch_and_survives_region_delete(tmp_path, monkeypatch):
     img_path = _session_with_image(tmp_path, monkeypatch)
     page = np.full((200, 160, 3), 255, np.uint8)
     page[40:70, 30:40] = 0
@@ -209,12 +188,17 @@ def test_region_ai_erase_replaces_only_same_region_patch_and_prunes_deleted_regi
     patches = erase_region(1)  # 같은 영역을 다시 지우면 그 영역 패치만 바뀐다
     assert sorted(p["region_ref"] for p in patches) == ["auto|tg:1", "auto|tg:2"]
 
-    # 영역 2가 지워진 뒤 재분석: 영역 2의 패치만 정리되고 AI는 다시 부르지 않는다
+    # 영역 2가 지워진 뒤 재분석해도 AI 그림은 영역과 다른 층이라 남는다. 지우려면 그림을 지운다
     _write_regions(record, [{"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 30, 40, 50]}])
-    removed = app.prune_stale_region_ai_patches(record)
-    assert len(removed) == 1
+    app.sync_page_patches_with_regions(record)
     left = app._restore_state(record)["patches"]
-    assert [p["region_ref"] for p in left] == ["auto|tg:1"]
+    assert sorted(p["region_ref"] for p in left) == ["auto|tg:1", "auto|tg:2"]
+    # 그림을 지웠다가 되살리면 원래 차례로 돌아온다
+    ids = [p["id"] for p in left]
+    body = {"session_id": "s1", "image_id": "p1", "patch_id": ids[0]}
+    assert [p["id"] for p in client.post("/api/restore/patch/remove", json=body).json()["patches"]] == ids[1:]
+    assert [p["id"] for p in client.post("/api/restore/patch/undo-remove", json=body).json()["patches"]] == ids
+    assert client.post("/api/restore/patch/undo-remove", json=body).status_code == 404
 
 
 def test_region_ai_erase_unknown_region_is_404(tmp_path, monkeypatch):
@@ -540,7 +524,7 @@ def test_full_page_ai_erase_excludes_deleted_region_and_restores_on_undo(tmp_pat
 
     # R1을 삭제하고 재분석 동기화 -> R1은 excluded_rects에 기록되어 원본 유지, 영역 밖은 계속 지워짐(90)
     _write_regions(record, [])
-    app.prune_stale_region_ai_patches(record, prev_rects=[[20, 20, 40, 50]])
+    app.sync_page_patches_with_regions(record, prev_rects=[[20, 20, 40, 50]])
     out = page.copy()
     assert apply_restore_patches(out, Path(record["restore_state_json"]), allowed_rects=[]) == 1
     assert (out[30:60, 30:40] == 0).all()
@@ -548,7 +532,7 @@ def test_full_page_ai_erase_excludes_deleted_region_and_restores_on_undo(tmp_pat
 
     # R1을 다시 살리면 excluded_rects에서 빠져 다시 지워짐(90)
     _write_regions(record, [r1])
-    app.prune_stale_region_ai_patches(record, prev_rects=[])
+    app.sync_page_patches_with_regions(record, prev_rects=[])
     out_revived = page.copy()
     assert apply_restore_patches(out_revived, Path(record["restore_state_json"]), allowed_rects=[[20, 20, 40, 50]]) == 1
     assert (out_revived[30:60, 30:40] == 90).all()
@@ -742,7 +726,8 @@ def test_region_ai_erase_can_cover_several_regions_in_one_crop(tmp_path, monkeyp
 
     # 영역 2만 지워져도 R1이 남아 있으면 패치는 유지한다.
     _write_regions(record, [{"region_id": 1, "region_instance_ref": "auto|tg:1", "unboxed_rect": [20, 30, 40, 50]}])
-    assert app.prune_stale_region_ai_patches(record) == []
+    app.sync_page_patches_with_regions(record)
+    assert len(app._restore_state(record)["patches"]) == 1
 
 
 def test_drawn_lettering_steps_aside_for_a_new_text_region_and_comes_back():

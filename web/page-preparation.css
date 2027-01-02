@@ -24,6 +24,8 @@
 /* 비교 이미지 위 영역 표시(AI로 지운 곳 등). 이미지와 같은 크기의 겹 위에 원본 픽셀 좌표를 배율만큼 옮겨 그린다. */
 .preview-mark-stack { position: relative; margin: 0 auto; }
 .preview-mark { position: absolute; pointer-events: none; box-sizing: border-box; border: 1px dashed #2563ebb3; border-radius: 2px; }
+.preview-mark.selectable { pointer-events: auto; cursor: pointer; }
+.preview-mark.selected { border: 2px solid #2563eb; background: #2563eb1a; }
 .preview-mark.candidate { border-color: #ea580c; }
 .preview-mark-tag { position: absolute; left: -1px; top: -1px; padding: 0 4px; font-size: 10px; line-height: 15px; font-weight: 700; color: #fff; background: #2563eb; border-radius: 2px 0 2px 0; white-space: nowrap; }
 .preview-mark.candidate .preview-mark-tag { background: #ea580c; }

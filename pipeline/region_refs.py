@@ -1200,7 +1200,9 @@ def resolve_cluster_refs(
                 key=lambda r: (len(tgs & set(_int_list(next(x for x in regions if x["region_ref"] == r).get("anchor_ids")))), -res["target_refs"].index(r)),
             )
             ref = best
-        vanished = bool(ref is None and tgs and not (tgs & all_current_tgs) and all_current_tgs)
+        # 말풍선을 나눈 조각(`tg:5/s1`)은 자기 TG가 없다. 부모의 TG로 대사가 사라졌는지 본다
+        own = tgs or {int(n) for n in re.findall(r"\d+", source_ref.split("/")[0])} if source_ref.startswith("tg:") else tgs
+        vanished = bool(ref is None and own and not (own & all_current_tgs) and all_current_tgs)
         results.append({"ref": ref, "kind": res["kind"], "source_ref": source_ref, "vanished": vanished})
     return results
 

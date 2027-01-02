@@ -35,7 +35,7 @@ export function eraseSummary(items) {
 export function patchLabel(patch) {
   if (Array.isArray(patch.region_ids) && patch.region_ids.length > 1) return `영역 ${patch.region_ids.map((id) => `R${id}`).join("·")}`;
   if (patch.mode === "redraw") {
-    const where = patch.target === "final" ? "통번역 이미지" : patch.scope === "area" ? "효과음" : `영역 R${patch.region_id} 효과음`;
+    const where = patch.target === "final" ? "통번역 이미지" : patch.scope === "area" || patch.region_id == null ? "효과음" : `영역 R${patch.region_id} 효과음`;
     return `${where}${patch.area_rects?.length > 1 ? ` ${patch.area_rects.length}곳` : ""} 다시 그림${patch.redraw_text ? ` "${patch.redraw_text}"` : ""}`;
   }
   if (patch.region_id != null) return `영역 R${patch.region_id}`;

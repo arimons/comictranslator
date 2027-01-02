@@ -15,6 +15,8 @@ const SYNC_VIEW_KEY = "ct.previewSyncView";
 export default function ImagePreview({
   src,
   marks = null,
+  selectedMarkId = null,
+  onMarkSelect = null,
   layerBaseSrc = null,
   layerOverlaySrc = null,
   restoreShapes = null,
@@ -300,7 +302,9 @@ export default function ImagePreview({
         ) : null}
         {image.width && !stale && !image.error ? (marks || []).filter((mark) => Array.isArray(mark?.rect) && mark.rect.length === 4).map((mark) => {
           const [x, y, w, h] = mark.rect.map(Number);
-          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}`} style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }}>
+          return <div key={mark.id} className={`preview-mark ${mark.kind || ""}${onMarkSelect && mark.selectable ? " selectable" : ""}${mark.id === selectedMarkId ? " selected" : ""}`}
+            onClick={onMarkSelect && mark.selectable ? () => onMarkSelect(mark) : undefined} title={onMarkSelect && mark.selectable ? "AI 그림 · 클릭해서 고른 뒤 Delete로 지웁니다" : undefined}
+            style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }}>
             {mark.label ? <span className="preview-mark-tag">{mark.label}</span> : null}
           </div>;
         }) : null}

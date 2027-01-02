@@ -2851,13 +2851,107 @@ def run_step3_with_effective_text_groups(session_id: str, image_id: str, guidanc
             write_json(record["restore_state_json"], state)
             write_json(overlay_path, overlay)
             os.utime(overlay_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    removed_patches = prune_stale_region_ai_patches(record, prev_rects=prev_region_rects)
-    if removed_patches:
-        report["removed_ai_patches"] = removed_patches
-        write_json(record["guidance_report_json"], report)
+    sync_page_patches_with_regions(record, prev_rects=prev_region_rects)
     sync_overlay_guidance_for_record(record)
     refreshed = image_record(session_id, Path(record["input_path"]))
     refreshed["guidance_report"] = report
+    return refreshed
+
+
+def _detach_regions(record: dict[str, Any], targets: list[dict]) -> None:
+    """분석을 다시 돌리지 않고 영역만 떼어 낸다. 지웠던 바탕은 원본으로 되돌린다.
+
+    다시 분석하면 손대지 않은 영역의 글자 자리까지 조금씩 바뀌므로, 사람이 맞춰 둔 쪽에서는 이렇게 한다.
+    """
+    import cv2
+    import numpy as np
+
+    from pipeline.masking_layer import cleaning_layer_path_for_masked, load_rgba_png, save_rgba_png_atomic
+
+    payload = load_json(record["regions_json"], default={})
+    gone = {region["region_ref"] for region in targets}
+    # 나눈 말풍선의 본체를 지워도 남은 조각이 같은 참조(`tg:5/s0`)를 지켜야 번역과 글 수정이 따라온다
+    parents = {tuple(r["split_parent_rect"]): r["anchor_ids"] for r in payload["regions"] if r.get("split_parent_rect") and r.get("anchor_ids")}
+    left = []
+    for region in payload["regions"]:
+        if region.get("region_ref") in gone:
+            continue
+        parent = parents.get(tuple(region.get("split_parent_rect") or ()))
+        if parent and not region.get("anchor_ids") and not region.get("split_parent_anchor_ids"):
+            region = {**region, "split_parent_anchor_ids": parent}
+        left.append(region)
+    masked, original = _read_bgr(record["masked_jpg"]), _read_bgr(record["input_path"])
+
+    def area(regions: list[dict], grow: int) -> "np.ndarray":
+        mask = np.zeros(masked.shape[:2], np.uint8)
+        for region in regions:
+            if region.get("polygon"):
+                cv2.fillPoly(mask, [np.array(region["polygon"], np.int32)], 255)
+            for key in ("erase_rect", "unboxed_rect") if not region.get("polygon") else ():
+                if region.get(key):
+                    x, y, w, h = (int(v) for v in region[key][:4])
+                    mask[max(0, y):y + h, max(0, x):x + w] = 255
+        return cv2.dilate(mask, np.ones((grow * 2 + 1, grow * 2 + 1), np.uint8)) if grow else mask
+
+    back = (area(targets, max(4, round(max(masked.shape[:2]) / 200))) > 0) & (area(left, 2) == 0)
+    masked[back] = original[back]
+    layer_path = cleaning_layer_path_for_masked(record["masked_jpg"])
+    layer = load_rgba_png(layer_path) if layer_path.exists() else None
+    # 공유 분석 캐시로 가는 링크면 끊고 쓴다. 그대로 쓰면 같은 그림을 쓰는 다른 작품까지 바뀐다
+    for path in (record["masked_jpg"], layer_path, record["regions_json"]):
+        _unlink_if_symlink(Path(path))
+    cv2.imwrite(str(record["masked_jpg"]), masked, [cv2.IMWRITE_JPEG_QUALITY, 98])
+    if layer is not None and layer.shape[:2] == masked.shape[:2]:
+        layer[back] = 0
+        save_rgba_png_atomic(layer_path, layer)
+    write_json(record["regions_json"], {**payload, "regions": left})
+
+
+def give_regions_to_drawing(session_id: str, image_id: str, refs: set[str]) -> dict[str, Any] | None:
+    """AI가 한글까지 그린 자리의 영역을 지운다. 같은 글을 앱과 그림이 나눠 맡지 않게 한다. 지울 영역이 없으면 None.
+
+    편집기에서 영역을 지운 것과 같은 기록(`suppressed_regions`)을 남기므로, 편집 기록에서 되살리면 앱 글자로 돌아온다.
+    """
+    from pipeline.region_types import region_binding_key
+
+    source = get_image(session_id, image_id)
+    record = image_record(session_id, Path(source["input_path"]))
+    targets = [r for r in (load_json(record["regions_json"], default={}) or {}).get("regions", []) if r.get("region_ref") in refs]
+    if not targets:
+        return None
+    guidance = load_json(record["guidance_json"], default={}) if Path(record["guidance_json"]).exists() else {}
+    guidance = {**guidance, "suppressed_regions": [*(guidance.get("suppressed_regions") or []), *({
+        "id": f"suppress_drawn_{region['region_ref']}", "target_key": region_binding_key(region), "instance_ref": region.get("region_instance_ref"),
+        "type": "region_suppress", "source_region_id": region.get("region_id"), "display_region_id": region.get("region_id"),
+        "source_method": region.get("source_method") or "", "source_region_type": region.get("source_region_type") or region.get("type") or "",
+        "anchor_ids": region.get("anchor_ids") or [], "rect": region.get("bubble_rect") or region.get("unboxed_rect") or region.get("erase_rect"),
+    } for region in targets)]}
+    # 비워 둔 글은 지운다. 영역을 되살렸을 때 번역문이 그대로 나와야 한다. 편집 시각은 그대로 둔다
+    path = Path(record["overlay_guidance_json"])
+    if path.exists():
+        overlay, stat = load_json(path, default={}), path.stat()
+        for name, keys in (("regions_by_ref", refs), ("regions", {str(r.get("region_id")) for r in targets})):
+            for key in keys:
+                box = (overlay.get(name) or {}).get(key)
+                if isinstance(box, dict) and box.get("text_override") == "":
+                    box.pop("text_override")
+        if "legacy_digest" in overlay:
+            from pipeline.region_refs import legacy_digest
+
+            overlay["legacy_digest"] = legacy_digest(overlay.get("regions") or {})
+        write_json(path, overlay)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    write_json(record["guidance_json"], guidance)
+    signature = regions_signature(load_json(record["regions_json"], default={}))
+    _detach_regions(record, targets)
+    # 남은 영역의 번역은 그대로 맞다. 다시 번역하라는 알림이 이 일 때문에 새로 뜨지 않게 한다
+    status = load_json(Path(record["ocr_status_json"]), default={}) or {}
+    if status.get("regions_signature") and status["regions_signature"] == signature:
+        write_json(Path(record["ocr_status_json"]), {**status, "regions_signature": regions_signature(load_json(record["regions_json"], default={}))})
+    refreshed = image_record(session_id, Path(record["input_path"]))
+    image_hash = source.get("image_sha256") or ensure_record_hash(source)
+    store_guidance_cache(refreshed, image_hash)
+    store_guidance_output_cache(refreshed, image_hash, guidance)
     return refreshed
 
 
@@ -4836,19 +4930,18 @@ def rerender_final_after_restore(record: dict[str, Any]) -> str:
     return "rendered"
 
 
-def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[int]] | None = None) -> list[str]:
-    """영역 분석 재적용 뒤 확정 AI 지우기 패치를 현재 영역 목록에 맞춰 정리·동기화한다.
+def sync_page_patches_with_regions(record: dict[str, Any], prev_rects: list[list[int]] | None = None) -> None:
+    """영역 분석을 다시 적용한 뒤, 쪽의 글자를 한 번에 지운 묶음 조각을 현재 영역 목록에 맞춘다.
 
-    - 영역 모드(`region_rect`) 패치 중 대상 영역이 사라진 것은 제거한다.
+    - 파란 박스로 고르는 그림(`is_own_layer`)은 영역과 따로라서 건드리지 않는다. 영역을 지우면 그 그림이 보인다.
     - `pending_sfx_rects`는 변경사항 적용이 끝났으므로 비운다(이제 guidance/regions가 기준).
     - 쪽 전체 AI 지우기 패치(`scope == "page"` 또는 마스크 전체 255)는 이번 변경에서 삭제된 영역을
       `excluded_rects`에 기록해(되살린 영역은 제거) 삭제한 영역이 원본으로 돌아오게 한다.
-    - 다시 분석할 때 AI를 다시 부르지 않으며, 기존 패치 PNG는 파괴하지 않는다.
     """
     import cv2
 
-    from pipeline.ai_erase_region import region_erase_rect, stale_patch_ids, sync_patch_excluded_rects
-    from pipeline.background_restore import is_page_fixture
+    from pipeline.ai_erase_region import region_erase_rect, sync_patch_excluded_rects
+    from pipeline.background_restore import is_own_layer
 
     regions = (load_json(record["regions_json"], default={}) or {}).get("regions", [])
     rects = [rect for rect in (region_erase_rect(r) for r in regions if isinstance(r, dict)) if rect]
@@ -4857,18 +4950,14 @@ def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[
     with _RESTORE_STATE_LOCK:
         state = _restore_state(record)
         patches = list(state.get("patches", []))
-        stale = stale_patch_ids(patches, rects)
-        if stale:
-            patches = [p for p in patches if p.get("id") not in stale]
-            changed = True
         restore_dir = Path(record["restore_dir"])
         for patch in patches:
-            if patch.get("engine") != AI_ERASE_ENGINE or is_page_fixture(patch):
+            if patch.get("engine") != AI_ERASE_ENGINE or is_own_layer(patch):
                 continue
             if "pending_sfx_rects" in patch:
                 patch.pop("pending_sfx_rects", None)
                 changed = True
-            if prev_rects is not None and not patch.get("region_rect"):
+            if prev_rects is not None:
                 is_full_page = patch.get("scope") == "page"
                 if not is_full_page and patch.get("scope") is None and patch.get("mask_png"):
                     pmask = cv2.imread(str(restore_dir / patch["mask_png"]), cv2.IMREAD_GRAYSCALE)
@@ -4887,7 +4976,6 @@ def prune_stale_region_ai_patches(record: dict[str, Any], prev_rects: list[list[
         has_patches = bool(patches)
     if changed or has_patches:
         write_restore_preview(record)
-    return stale
 
 
 def apply_dot_fill_patch(req: RestoreDotFillRequest) -> dict[str, Any]:
@@ -4956,13 +5044,40 @@ def remove_restore_patch(req: RestorePatchRemoveRequest) -> dict[str, Any]:
         state = _restore_state(record)
         # 작업 id를 주면 그 작업이 남긴 효과음 패치를 모두 되돌린다(완료 알림의 되돌리기)
         removed = [p for p in state.get("patches", []) if req.patch_id in (p.get("id"), p.get("job_id"))]
+        # 잘못 지웠을 때 되살릴 수 있게 지운 그림의 기록과 차례를 남긴다
+        state["removed_patches"] = [*state.get("removed_patches", []), *({**p, "removed_index": i} for i, p in enumerate(state.get("patches", [])) if p in removed)][-REMOVED_PATCH_LIMIT:]
         state["patches"] = [p for p in state.get("patches", []) if p not in removed]
         write_json(record["restore_state_json"], state)
+    return _after_patch_change(record, removed)
+
+
+REMOVED_PATCH_LIMIT = 30
+
+
+def _after_patch_change(record: dict[str, Any], changed: list[dict]) -> dict[str, Any]:
     write_restore_preview(record)
     info = restore_info(record)
-    if any(p.get("engine") == AI_ERASE_ENGINE for p in removed):
+    if any(p.get("engine") == AI_ERASE_ENGINE for p in changed):
         info["final_rerender"] = rerender_final_after_restore(record)
     return info
+
+
+def undo_remove_restore_patch(req: RestorePatchRemoveRequest) -> dict[str, Any]:
+    """지운 AI 그림을 원래 차례에 되살린다."""
+    record = _restore_record(req.session_id, req.image_id)
+    with _RESTORE_STATE_LOCK:
+        state = _restore_state(record)
+        gone = state.get("removed_patches", [])
+        back = [p for p in gone if req.patch_id in (p.get("id"), p.get("job_id"))]
+        if not back:
+            raise HTTPException(status_code=404, detail="되살릴 그림이 없습니다")
+        state["removed_patches"] = [p for p in gone if p not in back]
+        patches = list(state.get("patches", []))
+        for patch in back:
+            patches.insert(patch["removed_index"], {key: value for key, value in patch.items() if key != "removed_index"})
+        state["patches"] = patches
+        write_json(record["restore_state_json"], state)
+    return _after_patch_change(record, back)
 
 
 def build_restore_auto_mask(req: RestoreAutoMaskRequest) -> dict[str, Any]:
