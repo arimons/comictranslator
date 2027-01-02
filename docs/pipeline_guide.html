@@ -856,7 +856,7 @@ python3 run_pipeline.py \
           <li><span class="tag tag-green">shape_score ≥ 0.58</span> 형태 점수 = <code>(solidity / 0.82) × type_round</code>. 충분히 채워진 볼록 형태 판정.</li>
           <li><span class="tag tag-orange">adjusted_score ≥ 0.50</span> bimodality + shape_score 가중 합산값 (최종 통과 기준)</li>
         </ul>
-        <p>탈락 후보는 삭제 없이 <code>bbox_fallback</code>으로 강등해 Rescue로 넘깁니다.</p>
+        <p>탈락 후보는 삭제 없이 <code>bbox_fallback</code>으로 강등해 Rescue로 넘깁니다. 유효 영역과 같은 상자를 가진 탈락 후보는 그 영역에 합치지만, 글 줄의 절반 이상이 영역 밖에 있으면 합치지 않습니다. 내레이션 상자에 맞닿은 말풍선의 글이 상자의 글로 묶여 빠지는 것을 막기 위해서입니다.</p>
       </div>
     </div>
     <div class="sub-step">
@@ -1171,7 +1171,7 @@ python3 run_pipeline.py \
       <div class="sub-step-body">
         <strong>bbox 결정 (overlay_bbox_for_cluster)</strong>
         <p>우선순위: split 영역 rect → safe_text_rect 계열(가장자리 분할 앵커, 공유 세그먼트의 safe rect, TG 중심 sub-rect, 큰 말풍선의 단일 TG, 단독 safe_text_rect; 짧은 세로 원문이면 bubble_rect) → safe_text_rect가 없을 때만 bubble_rect → cluster bbox. 코드 주석대로 safe_text_rect를 기본 overlay rect로 씁니다. 자동으로 나뉜 조각(<code>tg:3/s2</code>)은 앵커가 없으므로 영역 번호로 자기 safe_text_rect를 찾습니다(<code>safe_rect_for_split_piece</code>). 외접 사각형을 쓰면 꼬리까지 포함되어 글이 몸통 밖으로 치우치기 때문입니다.</p>
-        <p>같은 버블의 여러 TG가 공간적으로 붙어 있으면 <code>merge_unseparated_shared_segments()</code>로 먼저 합치고, 충분히 떨어져 있으면 <code>text_group_centered_sub_rect()</code>로 TG center 기준 sub-rect에 배치합니다.</p>
+        <p>같은 버블의 여러 TG가 공간적으로 붙어 있으면 <code>merge_unseparated_shared_segments()</code>로 먼저 합치고(TG 하나의 번역이 위치 없는 조각 여러 개로 나뉜 경우도 한 글로 합침), 충분히 떨어져 있으면 <code>text_group_centered_sub_rect()</code>로 TG center 기준 sub-rect에 배치합니다.</p>
       </div>
     </div>
     <div class="sub-step">

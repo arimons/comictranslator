@@ -178,6 +178,15 @@ def restore(crop: np.ndarray, mark: dict) -> np.ndarray:
     spread = np.sqrt(np.maximum(cv2.blur(light * light, (7, 7)) - cv2.blur(light, (7, 7)) ** 2, 0))
     keep = np.clip((spread - 9) / 6, 0, 1)[..., None]
     smooth = smooth * (1 - keep) + clean * keep
+    # 둘레가 고른 색(새까만 머리카락 등)이면 그 색으로 메운다. 어두운 바탕에서는 푼 값의 오차가 윤곽으로 남기 쉽다.
+    far = (cv2.dilate((mark["alpha"] > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) == 0).astype(np.float32)
+    count = np.maximum(cv2.blur(far, (21, 21)), 1e-6)
+    around = cv2.blur(source * far[..., None], (21, 21)) / count[..., None]
+    gray = source.mean(2)
+    mean = cv2.blur(gray * far, (21, 21)) / count
+    uneven = np.sqrt(np.maximum(cv2.blur(gray * gray * far, (21, 21)) / count - mean ** 2, 0))
+    flat = (count > 0.07) & (uneven < 4) & (np.abs(smooth.mean(2) - mean) < 45)
+    smooth = np.where(flat[..., None], around, smooth)
     zone = cv2.GaussianBlur((cv2.dilate((mark["alpha"] > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0).astype(np.float32), (0, 0), 1)[..., None]
     return np.clip(source * (1 - zone) + smooth * zone + 0.5, 0, 255).astype(np.uint8)
 

@@ -107,3 +107,13 @@ def test_panel_border_that_always_crosses_the_letters():
     x, y, w, h = mark["rect"]
     for before, page in zip(plain, pages):
         assert np.abs(sw.restore(page[y:y + h, x:x + w], mark).astype(int) - before[y:y + h, x:x + w]).mean() < 4
+
+
+def test_flat_black_around_the_letters_leaves_no_outline():
+    alpha = np.zeros((40, 120), np.float32)
+    alpha[12:28, 20:26] = alpha[12:28, 60:66] = 0.5
+    mark = {"alpha": alpha, "color": np.array([90, 90, 230], np.float32), "rect": [0, 0, 120, 40]}
+    # 압축으로 글자 값이 어긋난 새까만 바탕
+    crop = np.full((40, 120, 3), 2, np.float32)
+    crop = crop * (1 - alpha[..., None]) + (mark["color"] + 25) * alpha[..., None]
+    assert np.abs(sw.restore(crop.astype(np.uint8), mark).astype(int) - 2).max() <= 3

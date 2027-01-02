@@ -738,6 +738,31 @@ class RenderTextOverlayTest(unittest.TestCase):
         axes = font.get_variation_axes()
         self.assertTrue(any("Weight" in str(axis.get("name")) for axis in axes))
 
+    def _two_pieces_of_one_text_group(self) -> list[dict]:
+        return [
+            {
+                "matched_cluster": [3],
+                "source_region_id": 8,
+                "source_segment_index": index,
+                "overlay_ref_mode": True,
+                "overlay_ref": "tg:3",
+                "text_translated": text,
+            }
+            for index, text in ((1, "우선은 해제다"), (2, "이 경우 힘으로"))
+        ]
+
+    def test_pieces_of_one_text_group_are_joined(self) -> None:
+        merged = merge_unseparated_shared_segments(self._two_pieces_of_one_text_group(), {}, {})
+
+        self.assertEqual([c["text_translated"] for c in merged], ["우선은 해제다\n이 경우 힘으로"])
+
+    def test_pieces_of_one_text_group_stay_apart_when_placed_by_hand(self) -> None:
+        overrides = {"tg:3#2": {"safe_text_rect": [0, 0, 50, 50]}}
+
+        merged = merge_unseparated_shared_segments(self._two_pieces_of_one_text_group(), {}, {}, overrides)
+
+        self.assertEqual(len(merged), 2)
+
     def test_segment_overlay_override_prevents_shared_segment_merge(self) -> None:
         from pipeline.render_text_overlay import merge_unseparated_shared_segments
 

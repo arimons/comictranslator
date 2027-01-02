@@ -2883,8 +2883,24 @@ def _probe_text_group(
         grouped[key]["region_type"] = region_type
 
 
+def _text_share_in_mask(cluster: Dict[str, Any], mask: Any) -> float:
+    """글자 묶음의 줄 상자 넓이 가운데 mask 안에 든 비율. 잴 수 없으면 1.0."""
+    boxes = [line.get("bbox") for line in cluster.get("lines") or [] if isinstance(line, dict) and line.get("bbox")]
+    if not isinstance(mask, np.ndarray) or not boxes:
+        return 1.0
+    inside = total = 0
+    for box in boxes:
+        x, y, w, h = [int(v) for v in box[:4]]
+        if w <= 0 or h <= 0:
+            continue
+        total += w * h
+        inside += int(np.count_nonzero(mask[max(0, y):max(0, y + h), max(0, x):max(0, x + w)]))
+    return inside / total if total else 1.0
+
+
 def _merge_fallback_anchors_into_valid(
     grouped: Dict[Tuple[Any, ...], Dict[str, Any]],
+    clusters_by_id: Dict[int, Dict[str, Any]],
 ) -> None:
     """Probe 뒤 정리: 유효 bubble과 같은 rect를 가진 fallback 그룹의 앵커를 유효 그룹에 합치고 fallback 그룹을 지운다(grouped 제자리 수정)."""
     # 같은 bubble rect를 공유하는 fallback TG는 valid bubble group에 합류시킨다.
@@ -2902,6 +2918,17 @@ def _merge_fallback_anchors_into_valid(
         if valid_key is None:
             continue
         valid_region = grouped[valid_key]
+        # 맞닿은 내레이션 상자에서 flood가 시작되면 옆 말풍선의 글이 그 상자와 같은 rect로 온다.
+        # 글이 실제로는 상자 밖에 있으면 합치지 않고 자기 자리로 돌려 뒤의 구조 단계가 말풍선을 찾게 한다.
+        outside = [aid for aid in region["anchor_ids"]
+                   if aid in clusters_by_id and _text_share_in_mask(clusters_by_id[aid], valid_region.get("mask")) < 0.5]
+        if outside and len(outside) == len(region["anchor_ids"]):
+            rects = [_tight_text_group_rect(clusters_by_id[aid]) for aid in outside]
+            x1, y1 = min(q[0] for q in rects), min(q[1] for q in rects)
+            x2, y2 = max(q[0] + q[2] for q in rects), max(q[1] + q[3] for q in rects)
+            region["bubble_rect"] = [int(x1), int(y1), int(x2 - x1), int(y2 - y1)]
+            region["quality_flags"].append("text_outside_shared_rect")
+            continue
         for aid in region["anchor_ids"]:
             if aid not in valid_region["anchor_ids"]:
                 valid_region["anchor_ids"].append(aid)
@@ -4062,10 +4089,9 @@ def build_ocr_region_sheet(
             grouped, diagnostics, skipped, noise_like_anchors,
         )
 
-    _merge_fallback_anchors_into_valid(grouped)
-    _attach_english_anchors_to_bubbles(grouped, skipped)
-
     clusters_by_id = {_text_group_id(c, i + 1): c for i, c in enumerate(clusters)}
+    _merge_fallback_anchors_into_valid(grouped, clusters_by_id)
+    _attach_english_anchors_to_bubbles(grouped, skipped)
 
     if enable_edge_barrier_rescue:
         _run_edge_barrier_rescue(

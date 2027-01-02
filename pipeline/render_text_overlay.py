@@ -5211,6 +5211,11 @@ def merge_unseparated_shared_segments(
         str(cluster["overlay_ref"]) for cluster in clusters
         if cluster.get("overlay_ref_mode") and cluster.get("overlay_ref") and cluster.get("source_segment_index") is None
     )
+    # 글자 묶음 하나가 번역 조각 여러 개로 나뉜 경우. 조각마다 위치가 없어 같은 자리에 겹쳐 그려지므로 합친다.
+    anchor_piece_counts = Counter(
+        int(cluster["matched_cluster"][0]) for cluster in clusters
+        if len(cluster.get("matched_cluster") or []) == 1 and cluster.get("source_segment_index") is not None
+    )
     for cluster in clusters:
         matched = [int(v) for v in cluster.get("matched_cluster", [])]
         detail_rect = cluster_detail_bbox(cluster)
@@ -5229,6 +5234,15 @@ def merge_unseparated_shared_segments(
             continue
         anchor_id = matched[0]
         group = shared_groups.get(anchor_id)
+        if (
+            cluster.get("source_segment_index") is not None
+            and anchor_piece_counts.get(anchor_id, 0) > 1
+            and not (group and len(group) > 1)
+            and not any(_has_segment_override(piece) for piece in clusters if piece.get("matched_cluster") == cluster.get("matched_cluster"))
+            and overlay_segment_mode_for_cluster(cluster, None, overlay_overrides) != "split"
+        ):
+            by_region.setdefault(("anchor", anchor_id), []).append(cluster)
+            continue
         info = flood_info_by_anchor.get(anchor_id, {})
         region_id = info.get("region_id") or cluster.get("source_region_id")
         # 영역 참조 방식은 현재 영역 참조로 묶는다. 텍스트 기반 영역은 flood_info에 region_id가 없어 옛 번역 번호로
