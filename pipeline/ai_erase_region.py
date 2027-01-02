@@ -279,7 +279,7 @@ def yield_to_new_regions(patches: list[dict], previous: list[dict], current: lis
     """
     def rects(items: list[dict]) -> dict[str, list[int]]:
         found = {str(i.get("id")): _valid_rect(i.get("unboxed_rect")) for i in items or [] if isinstance(i, dict) and i.get("type") == "unboxed"}
-        return {key: rect for key, rect in found.items() if rect}
+        return {**{key: rect for key, rect in found.items() if rect}, **_edge_boxes(items)}
 
     before, now = rects(previous), rects(current)
     changed = False
@@ -302,12 +302,13 @@ def yield_to_new_regions(patches: list[dict], previous: list[dict], current: lis
 def yield_fixed_fills(patches: list[dict], previous: dict, current: dict, regions: list[dict]) -> bool:
     """고정 보정 조각(글자 자리를 미리 메워 둔 것) 위에 사람이 영역을 새로 잡거나 지우는 방식을 바꾸면 그 자리만 비킨다.
 
+    앱 파이프라인이 맨 위 층이고 AI 그림과 고정 보정은 바닥 그림이라는 규칙이다.
     조각은 맨 위에 얹히므로 그대로 두면 영역을 어떻게 고쳐도 화면이 안 바뀐다(전생 엘프 1권 12p). 편집을 되돌리면 조각도 돌아온다.
     """
     before, now = _edited_rects(previous, regions), _edited_rects(current, regions)
     changed = False
     for patch in patches:
-        if patch.get("fixed") is not True or patch.get("redraw_text"):
+        if patch.get("fixed") is not True and not patch.get("redraw_text"):
             continue
         target = _valid_rect(patch.get("rect"))
         old = patch.get("yield_rects") or {}
@@ -324,12 +325,69 @@ def yield_fixed_fills(patches: list[dict], previous: dict, current: dict, region
     return changed
 
 
+def _edge_boxes(walls: list[dict] | None) -> dict[str, list[int]]:
+    """Edge 박스는 변 네 개(`virtual_walls`)로 저장된다. 같은 `box_id`끼리 모아 사각형으로 돌려준다."""
+    points: dict[str, list] = {}
+    for wall in walls or []:
+        if isinstance(wall, dict) and wall.get("box_id"):
+            points.setdefault(str(wall["box_id"]), []).extend(wall.get("line") or [])
+    found = {}
+    for key, corners in points.items():
+        xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+        if corners and (rect := _valid_rect([min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)])):
+            found[key] = rect
+    return found
+
+
+TOOL_BOX_FIRST = 71  # 작업 스크립트가 만든 자유 글상자는 free:71부터 쓴다. 사람이 그린 상자(free:1부터)는 옮기지 않는다
+
+
+def fold_tool_boxes(state: dict, refs: dict, previous: dict, current: dict, regions: list[dict]) -> bool:
+    """사람이 영역을 새로 잡으면, 작업 스크립트가 그 자리에 넣어 둔 글상자의 글을 그 영역으로 옮긴다. 바뀐 것이 있으면 True.
+
+    그대로 두면 영역의 번역과 글상자가 겹쳐 글이 두 번 나온다(전생 엘프 1권 100p). 영역을 지우면 글상자로 돌아온다.
+    """
+    before, now = _edited_rects(previous, regions), _edited_rects(current, regions)
+    moved = state.get("moved_boxes") or {}
+    changed = False
+    for name in [name for name, item in moved.items() if item["edit"] not in now]:
+        item = moved.pop(name)
+        refs.pop(item["ref"], None)
+        if item.get("previous"):
+            refs[item["ref"]] = item["previous"]
+        refs.setdefault(name, item["value"])
+        changed = True
+    fresh = {key: rect for key, rect in now.items() if key not in before}
+    spots = {}
+    for region in regions:
+        ref, rect = region.get("region_ref"), _valid_rect(region.get("unboxed_rect") or region.get("bubble_rect"))
+        edit = next((key for key, box in fresh.items() if rect and overlap_ratio(rect, box) >= 0.5), None)
+        if ref and edit:
+            spots[ref] = (rect, edit)
+    for name in [name for name in refs if name.startswith("free:") and name[5:].isdigit() and int(name[5:]) >= TOOL_BOX_FIRST]:
+        box = _valid_rect(refs[name].get("safe_text_rect"))
+        scores = {ref: overlap_ratio(box, rect) for ref, (rect, _edit) in spots.items()} if box else {}
+        ref = max(scores, key=scores.get, default=None)
+        if ref is None or scores[ref] <= 0.1 or any(item["ref"] == ref for item in moved.values()):
+            continue
+        value = {key: item for key, item in refs.pop(name).items() if key != "_anchor"}
+        moved[name] = {"edit": spots[ref][1], "ref": ref, "value": value, "previous": refs.get(ref)}
+        refs[ref] = {key: item for key, item in value.items()}
+        changed = True
+    if moved:
+        state["moved_boxes"] = moved
+    else:
+        state.pop("moved_boxes", None)
+    return changed
+
+
 def _edited_rects(guidance: dict, regions: list[dict]) -> dict[str, list[int]]:
     """사람이 손댄 자리들. 사각형이나 지우는 방식이 바뀌면 키도 바뀌어 새 편집으로 본다."""
     found: dict[str, list[int] | None] = {}
     for item in guidance.get("manual_regions") or []:
         rect = _valid_rect(item.get("unboxed_rect"))
         found[f"region:{item.get('id')}:{rect}"] = rect
+    found.update({f"edge:{key}:{rect}": rect for key, rect in _edge_boxes(guidance.get("virtual_walls")).items()})
     for item in guidance.get("inpaint_engine_overrides") or []:
         try:
             rect = _valid_rect(json.loads(item.get("target_key") or "[]")[-1])

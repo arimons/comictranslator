@@ -527,6 +527,7 @@ def apply_restore_patches(
     allowed_rects: list[list[int]] | None = None,
     excluded_rects: list[list[int]] | None = None,
     bubbles: list[list] | None = None,
+    baseline_only: bool = False,
 ) -> int:
     """확정된 복원 패치를 마스크 내부에만 덮어쓴다(in-place). 적용 개수 반환.
 
@@ -539,6 +540,8 @@ def apply_restore_patches(
     - 직접 지정해 다시 그린 효과음(`scope == "area"`)은 영역과 무관하므로 `allowed_rects`로 자르지 않는다.
       대신 `bubbles`(`bubble_shapes`)의 말풍선 모양은 건드리지 않아, 겹친 말풍선이 그림 위에 그대로 남는다.
       다만 경계선 위에 쓴 글씨의 획(`ink_png`)은 말풍선 위에 올린다.
+    - `baseline_only`면 바닥 그림에 속하는 것(AI가 그린 글씨, 고정 보정, 머리글·워터마크)만 합성하고 자리를 비키지 않는다.
+      번역이 없는 영역을 되돌릴 때 원본 대신 쓸 그림이다.
     """
     if state_path is None or not Path(state_path).exists():
         return 0
@@ -548,6 +551,8 @@ def apply_restore_patches(
     applied = 0
     for patch in state.get("patches", []):
         if patch.get("enabled") is False:
+            continue
+        if baseline_only and not (patch.get("fixed") is True or patch.get("redraw_text") or is_page_fixture(patch)):
             continue
         rect = clamp_rect(patch.get("rect"), w, h)
         if rect is None or list(rect) != [int(v) for v in patch["rect"][:4]]:
@@ -583,8 +588,11 @@ def apply_restore_patches(
                     m = m & _rects_mask_in_patch(keep_rects, x, y, pw, ph)
                 else:
                     m = np.zeros_like(m)
-            if patch.get("yield_rects"):  # 사람이 나중에 잡은 영역에는 고정 보정이 자리를 내준다
-                m = m & ~_rects_mask_in_patch(list(patch["yield_rects"].values()), x, y, pw, ph)
+            if patch.get("yield_rects") and not baseline_only:  # 사람이 나중에 잡은 영역에는 고정 보정이 자리를 내준다
+                for key, given_rect in patch["yield_rects"].items():
+                    given = _rects_mask_in_patch([given_rect], x, y, pw, ph)
+                    # 말풍선을 클릭만 한 경우(seed)는 경계선에 걸친 AI 글씨의 획을 남긴다. 직접 그린 상자 안은 모두 앱이 맡는다
+                    m = m & ~(lettering_over_bubbles(patch, base, given) if key.startswith("seed:") else given)
         if not np.any(m):
             continue
         region = image[y:y + ph, x:x + pw]

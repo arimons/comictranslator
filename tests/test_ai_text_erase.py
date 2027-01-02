@@ -782,7 +782,7 @@ def test_fixed_fill_yields_to_later_region_edits():
     edited = {"manual_regions": [region], "inpaint_engine_overrides": [override], "manual_seed_points": [seed]}
     assert yield_fixed_fills(patches, base, edited, [{"bubble_rect": [15, 15, 40, 50]}])
     assert sorted(patches[0]["yield_rects"].values()) == [[15, 15, 40, 50], [20, 20, 30, 40]]
-    assert all("yield_rects" not in p for p in patches[1:])
+    assert patches[1]["yield_rects"] == patches[0]["yield_rects"] and "yield_rects" not in patches[2]
     assert yield_fixed_fills(patches, edited, base, []) and "yield_rects" not in patches[0]
 
 
@@ -796,3 +796,75 @@ def test_yield_rects_cut_the_patch_when_composited(tmp_path):
     image = np.full((40, 40, 3), 200, np.uint8)
     apply_restore_patches(image, tmp_path / "state.json", allowed_rects=[])
     assert image[10, 5, 0] == 200 and image[10, 30, 0] == 0
+
+
+def _edge_box(key, x, y, w, h):
+    corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    return [{"id": f"{key}_{i}", "box_id": key, "line": [corners[i], corners[(i + 1) % 4]]} for i in range(4)]
+
+
+def test_edge_box_makes_fixed_fill_yield():
+    from pipeline.ai_erase_region import yield_fixed_fills
+
+    patches = [{"id": "p", "fixed": True, "rect": [0, 0, 200, 200]}]
+    guidance = {"virtual_walls": _edge_box("b", 20, 30, 40, 50)}
+    assert yield_fixed_fills(patches, {}, guidance, [])
+    assert list(patches[0]["yield_rects"].values()) == [[20, 30, 40, 50]]
+    assert yield_fixed_fills(patches, guidance, {}, []) and "yield_rects" not in patches[0]
+
+
+def test_tool_text_box_moves_into_new_region_and_comes_back():
+    from pipeline.ai_erase_region import fold_tool_boxes
+
+    box = {"text_override": "저는", "safe_text_rect": [10, 40, 80, 20]}
+    mine = {"text_override": "내 글", "safe_text_rect": [10, 40, 80, 20]}
+    refs, state = {"free:72": dict(box), "free:1": dict(mine)}, {}
+    guidance = {"virtual_walls": _edge_box("b", 20, 30, 40, 50)}
+    regions = [{"region_ref": "tg:2", "bubble_rect": [21, 31, 38, 48]}]
+    assert fold_tool_boxes(state, refs, {}, guidance, regions)
+    assert refs == {"tg:2": box, "free:1": mine}  # 사람이 그린 상자는 그대로
+    assert not fold_tool_boxes(state, refs, guidance, guidance, regions)
+    assert fold_tool_boxes(state, refs, guidance, {}, [])
+    assert refs == {"free:72": box, "free:1": mine} and "moved_boxes" not in state
+
+
+def test_baseline_keeps_fixed_fill_where_region_was_drawn(tmp_path):
+    import json
+
+    import cv2
+    import numpy as np
+
+    from pipeline.background_restore import apply_restore_patches
+
+    cv2.imwrite(str(tmp_path / "p.png"), np.full((20, 20, 3), 200, np.uint8))
+    cv2.imwrite(str(tmp_path / "m.png"), np.full((20, 20), 255, np.uint8))
+    common = {"engine": "ai-erase", "rect": [0, 0, 20, 20], "patch_png": "p.png", "mask_png": "m.png"}
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"patches": [{**common, "id": "a", "fixed": True, "yield_rects": {"k": [0, 0, 10, 20]}}]}))
+    top, base = np.zeros((20, 20, 3), np.uint8), np.zeros((20, 20, 3), np.uint8)
+    apply_restore_patches(top, path)
+    apply_restore_patches(base, path, baseline_only=True)
+    assert top[5, 5, 0] == 0 and top[5, 15, 0] == 200
+    assert base.min() == 200
+
+
+@pytest.mark.parametrize("key, stroke", [("seed:a", 200), ("edge:b", 0)])
+def test_drawn_lettering_gives_up_new_region_but_keeps_strokes_over_seeded_bubble(tmp_path, key, stroke):
+    import json
+
+    import cv2
+    import numpy as np
+
+    from pipeline.background_restore import apply_restore_patches
+
+    ink = np.zeros((60, 60), np.uint8)
+    ink[28:32, 28:32] = 255
+    cv2.imwrite(str(tmp_path / "p.png"), np.full((60, 60, 3), 200, np.uint8))
+    cv2.imwrite(str(tmp_path / "m.png"), np.full((60, 60), 255, np.uint8))
+    cv2.imwrite(str(tmp_path / "i.png"), ink)
+    patch = {"id": "a", "engine": "ai-erase", "scope": "area", "mode": "redraw", "redraw_text": "휙", "rect": [0, 0, 60, 60], "area_rects": [[0, 0, 60, 60]],
+             "patch_png": "p.png", "mask_png": "m.png", "ink_png": "i.png", "yield_rects": {key: [0, 0, 60, 60]}}
+    (tmp_path / "state.json").write_text(json.dumps({"patches": [patch]}))
+    image = np.zeros((60, 60, 3), np.uint8)
+    apply_restore_patches(image, tmp_path / "state.json")
+    assert image[30, 30, 0] == stroke and image[5, 5, 0] == 0

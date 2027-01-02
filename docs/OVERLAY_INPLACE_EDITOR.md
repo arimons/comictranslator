@@ -192,3 +192,5 @@
 <!-- 2027-01-02 frontend/src/lib.js: 번역 조각 여러 개를 렌더러가 한 상자로 합쳐 그린 영역도 그 합친 상자를 편집 상자로 보인다. 나누기를 고르거나 조각별로 그려졌으면 조각 상자를 보인다. -->
 
 <!-- 2027-01-02 pipeline/bubble_detector.py·flood_split.py: 모양 나누기를 Edge 검출 말풍선과 이미 나뉜 조각에도 적용. pipeline/text_group_lines.py·render_text_overlay.py·live_text.py·psd_exporter.py: 한 말풍선의 글자 묶음이 글자 폭의 1.2배 넘게 떨어져 있으면 따로 그린다. -->
+
+<!-- 2027-01-02 app.py, ai_erase_region.py, background_restore.py, render_text_overlay.py: 층 순서는 원본 → AI가 그린 글씨·고정 보정(바닥 그림) → 앱 파이프라인(지우기·번역 글자)이다. 사람이 직접 그린 영역(텍스트 기반, Edge 박스) 안에서는 바닥 그림이 비키고, 번역이 없는 영역은 원본이 아니라 바닥 그림을 보여 준다. 작업 스크립트가 넣은 글상자(free:71부터)는 새 영역으로 옮겨진다. -->

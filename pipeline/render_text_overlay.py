@@ -6971,9 +6971,13 @@ def _apply_text_overlay_unlocked(
             ai_draw_payload=_load_json_optional(_ai_draw_path_for(regions_json)),
         )
     apply_restore_patches(image, restore_state_path, allowed_rects=allowed_ai_rects, bubbles=bubbles)
+    # 번역이 없는 영역은 원본이 아니라 바닥 그림(원본 + AI 글씨 + 고정 보정)으로 되돌린다. 원본을 쓰면 이미 지운 일본어가 돌아온다.
+    baseline = None if original_image is None else original_image.copy()
+    if baseline is not None:
+        apply_restore_patches(baseline, restore_state_path, bubbles=bubbles, baseline_only=True)
     restored_untranslated = restore_untranslated_regions(
         image,
-        original_image,
+        baseline,
         regions_json,
         clusters,
         overlay_suppressed_region_ids(overlay_guidance),
