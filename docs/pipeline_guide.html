@@ -1255,7 +1255,7 @@ python3 run_pipeline.py \
     <li>dark flood 검증에 실패한 뒤 edge rescue로 잡힌 경계 기반 컬러 라벨 영역</li>
   </ul>
   <p>텍스트 기반 영역 보존 판정(<code>_should_preserve_original_unboxed_cluster()</code>)은 현재 항상 False라서, 짧은 텍스트 기반 라벨이나 단독 텍스트 기반 효과음 영역도 번역 렌더 대상입니다. 이전의 단독 텍스트 기반 효과음 영역 판정 함수는 호출되지 않아 제거됐습니다.</p>
-  <p><strong>배경 복원 패치</strong>: AI 글자 지우기 등으로 확정한 배경 복원 패치가 있으면 <code>pipeline_runner</code>가 <code>--restore-state work_dir/restore/{name}/state.json</code>을 넘깁니다. 렌더 직전 <code>background_restore.apply_restore_patches()</code>가 각 패치를 마스크 안쪽에만 합성합니다. 패치는 PNG라 masked JPEG를 다시 저장하지 않습니다.</p>
+  <p><strong>배경 복원 패치</strong>: AI 글자 지우기 등으로 확정한 배경 복원 패치가 있으면 <code>pipeline_runner</code>가 <code>--restore-state work_dir/restore/{name}/state.json</code>을 넘깁니다. 렌더 직전 <code>background_restore.apply_restore_patches()</code>가 각 패치를 마스크 안쪽에만 합성합니다. 패치는 무손실 이미지라 masked JPEG를 다시 저장하지 않습니다. 쌓는 순서는 원본, 앱이 지운 바탕, AI 그림, 앱 글자입니다. 영역이 살아 있는 자리에는 AI 그림을 얹지 않아 한글이 두 번 겹치지 않고, 영역을 지우면 AI 그림이, AI 그림까지 지우면 원본이 나옵니다.</p>
   <p><strong>미번역 region 복원</strong>: <code>restore_untranslated_regions()</code>으로 integrated.json에서 누락된 region을 원본 이미지로 복원해 마스킹 흰 박스가 남지 않도록 합니다. 번역한 뒤 말풍선을 나눠 원문이 옆 칸의 번역에 이미 들어 있으면 미번역이 아니므로, 번역문을 옮겨 적을 수 있게 빈 말풍선으로 둡니다. 단 사용자가 직접 입력한 글자(<code>text_override</code>)가 있는 영역은 번역 조각이 없어도 복원하지 않고, 빈 <code>text_override</code>는 렌더와 복원을 모두 끕니다.</p>
 
   <h4>기타 주요 헬퍼 함수 (render_text_overlay.py)</h4>
@@ -1542,7 +1542,7 @@ python3 run_pipeline.py \
 <!-- 2027-01-02 pipeline/ai_erase_region.py: AI가 글씨까지 그린 패치는 대상 영역을 지워도 유지한다. 글씨 없이 지우기만 한 패치는 전처럼 함께 사라진다. -->
 <!-- 변경 검토(2027-01-02): 직접 친 빈 줄과 줄 앞 공백을 그리고 한 줄만 정렬할 수 있게 했습니다. 단계 설명은 그대로입니다. -->
 <!-- 2027-01-02 pipeline/bubble_detector.py·flood_split.py: 모양 나누기를 Edge 검출 말풍선과 이미 나뉜 조각에도 적용. pipeline/text_group_lines.py·render_text_overlay.py·live_text.py·psd_exporter.py: 한 말풍선의 글자 묶음이 글자 폭의 1.2배 넘게 떨어져 있으면 따로 그린다. -->
-<!-- 2027-01-02 app.py, ai_erase_region.py, background_restore.py, render_text_overlay.py: 층 순서는 원본 → AI가 그린 글씨·고정 보정(바닥 그림) → 앱 파이프라인(지우기·번역 글자)이다. 사람이 직접 그린 영역(텍스트 기반, Edge 박스) 안에서는 바닥 그림이 비키고, 번역이 없는 영역은 원본이 아니라 바닥 그림을 보여 준다. 작업 스크립트가 넣은 글상자(free:71부터)는 새 영역으로 옮겨진다. -->
+<!-- 2027-01-02 app.py, ai_erase_region.py, background_restore.py, render_text_overlay.py: 층 순서는 원본 → 앱이 지운 바탕 → AI 그림 → 앱 글자다. 바탕과 글자는 영역에 묶여 영역이나 글상자를 지우면 함께 사라지고 AI 그림이 나온다. 살아 있는 영역 자리에는 AI 그림을 얹지 않는다(경계선에 걸친 효과음 획은 예외). 사람이 직접 그린 영역(텍스트 기반, Edge 박스) 안에서는 바닥 그림이 비키고, 번역이 없는 영역은 원본이 아니라 바닥 그림을 보여 준다. 작업 스크립트가 넣은 글상자(free:71부터)는 새 영역으로 옮겨진다. -->
 </body>
 <!-- 2026-12-29 review: Hand 글꼴 자동 굵힘 제거. 이 문서 내용 영향 없음 -->
 <!-- 2026-12-30 review: 글자 입히기의 글꼴 후보 창 추가. 이 문서 내용 영향 없음 -->
