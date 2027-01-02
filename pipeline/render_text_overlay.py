@@ -2358,8 +2358,8 @@ def draw_decorative_vertical_line_span(
     font_size: int,
     fill: tuple[int, int, int],
 ) -> None:
-    """연속된 | 줄을 하나의 끊김 없는 세로선으로 그린다."""
-    line_width = max(2, int(round(font_size * 0.10)))
+    """연속된 | 줄을 하나의 끊김 없는 세로선으로 그린다. 굵기는 가로 줄표(horizontal_rule_metrics)와 같은 비율이다."""
+    line_width = max(2, int(round(font_size * 0.08)))
     draw.line(
         (int(round(x)), int(round(y1)), int(round(x)), int(round(y2))),
         fill=fill,
@@ -2846,6 +2846,9 @@ def vertical_units(text: str) -> list[str]:
     # U+2015 HORIZONTAL BAR → U+2014 EM DASH (폰트에서 h=0으로 보이지 않음)
     text = text.replace("―", "—")
     text = re.sub(r"[—-]{2,}", "｜", text)
+    # 모양이 같은 괘선(─)·장음(ー) 등이 이어져도 한 선으로 잇는다. 칸 수를 그대로 두어 글자 크기가 바뀌지 않게 하고,
+    # 이어진 「｜」는 그릴 때 한 선이 된다.
+    text = re.sub(r"[–‒－ー─━]{2,}", lambda run: "｜" * len(run.group()), text)
     # !! · !? 같은 종결부호 조합은 한 칸에 나란히 둔다(일본어 세로쓰기와 같은 모양).
     text = re.sub(r"\s+", " ", text.replace("\r", "").replace("\n", "")).strip()
     chars: list[str] = []

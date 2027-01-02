@@ -3608,6 +3608,14 @@ class VerticalColumnsTest(unittest.TestCase):
         self.assertEqual(join_vertical_marks(["야", " ", "!", "", "?"]), ["야", " ", "!", "", "?"])
         self.assertEqual(vertical_text_columns("죽어도\n싫어\n!\n!"), [["죽", "어", "도"], ["싫", "어", "!!"]])
 
+    def test_vertical_box_line_and_long_vowel_runs_join_into_one_line(self) -> None:
+        from pipeline.render_text_overlay import vertical_units
+
+        self.assertEqual(vertical_units("――아"), ["｜", "아"])
+        for dash in "–─━ー":
+            self.assertEqual(vertical_units(f"{dash * 2}아"), ["｜", "｜", "아"], dash)
+        self.assertEqual(vertical_units("으ー음"), ["으", "ー", "음"])
+
     def test_vertical_space_is_half_step_gap(self) -> None:
         from pipeline.render_text_overlay import VERTICAL_SPACE_RATIO, vertical_line_offsets, vertical_units
 
