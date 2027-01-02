@@ -217,3 +217,14 @@ def test_artwork_whitened_by_a_mistaken_balloon_comes_back(tmp_path):
     text = {"rect": [200, 200, 40, 40], "korean": "쿵", "hide": "tg:1", "pad": 5}
     hidden, plain = erase_zones(record, [text, {**text, "hide": None, "own": "tg:1"}], (800, 800))
     assert hidden[500, 450] and not plain[500, 450]
+
+
+def test_drawn_refs_cover_split_pieces_of_one_text():
+    """한 문장이 두 조각으로 나뉘어도 그림이 둘을 모두 대신한다. 글씨 자리 밖의 조각과 다른 글은 그대로 둔다."""
+    from scripts.sfx_draw import drawn_refs
+
+    regions = [{"region_ref": ref, "type": "bubble", "bubble_rect": rect} for ref, rect in (
+        ("tg:5", [857, 830, 85, 170]), ("tg:5/s1", [851, 901, 78, 216]), ("tg:5/s2", [300, 900, 80, 200]), ("tg:6", [860, 840, 50, 100]))]
+    text = {"hide": "tg:5", "rect": [855, 835, 66, 267]}
+    assert drawn_refs(text, regions) == {"tg:5", "tg:5/s1"}
+    assert drawn_refs({"rect": [0, 0, 10, 10]}, regions) == set()

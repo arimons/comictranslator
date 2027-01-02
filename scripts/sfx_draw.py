@@ -163,15 +163,35 @@ def keep_other_patches(comic_app, record: dict, earlier: list[dict], job_id: str
         comic_app.write_json(record["restore_state_json"], state)
 
 
+def drawn_refs(text: dict, regions: list[dict]) -> set[str]:
+    """그림 글씨가 대신하는 영역들. 앱이 한 문장을 여러 조각(`tg:5`, `tg:5/s1`)으로 나눴으면 글씨 자리에 든 조각을 모두 센다.
+
+    한 조각만 세면 나머지 조각이 그림을 자기 모양대로 잘라 내고 앱 글자까지 얹는다(제발 3권 10쪽 R4·R5).
+    """
+    if not text.get("hide"):
+        return set()
+    x, y, w, h = text["rect"]
+    refs = {text["hide"]}
+    for region in regions:
+        ref, rect = str(region.get("region_ref") or ""), region.get("bubble_rect")
+        if region.get("type") == "unboxed" or not rect or ref.split("/")[0] != text["hide"].split("/")[0]:
+            continue
+        inside = max(0, min(x + w, rect[0] + rect[2]) - max(x, rect[0])) * max(0, min(y + h, rect[1] + rect[3]) - max(y, rect[1]))
+        if inside >= rect[2] * rect[3] * 0.5:
+            refs.add(ref)
+    return refs
+
+
 def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int], extra: int = 0, job_id: str | None = None) -> list[np.ndarray]:
     """그림 위 글마다 원본으로 되돌려 보내고 결과를 가져올 자리. 옆 말풍선은 뺀다."""
     regions = json.loads(Path(record["regions_json"]).read_text(encoding="utf-8")).get("regions", [])
     zones, taken = [], drawn_elsewhere(record, job_id, shape)
     for text in texts:
+        own = drawn_refs(text, regions)
         balloons = np.zeros(shape, np.uint8)
         for region in regions:
             # 그림 글씨가 말풍선으로 잘못 잡힌 경우 그 영역 자신은 빼지 않는다
-            if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") not in (text.get("hide"), text.get("own")):
+            if region.get("type") != "unboxed" and region.get("polygon") and region.get("region_ref") not in {*own, text.get("own")}:
                 cv2.fillPoly(balloons, [np.array(region["polygon"], np.int32)], 255)
         balloons = cv2.dilate(balloons, np.ones((9, 9), np.uint8))
         pad = text.get("pad", round(max(shape) * ERASE_PAD_RATIO)) + (extra if text.get("korean") else 0)
@@ -181,7 +201,7 @@ def erase_zones(record: dict, texts: list[dict], shape: tuple[int, int], extra: 
         zone[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad] = 255
         # 그림 글씨를 말풍선으로 잘못 잡으면 앱이 그 모양 전체를 하얗게 칠한다. 글씨 둘레의 그림까지 원본에서 되살린다
         for region in regions:
-            if text.get("hide") and region.get("region_ref") == text["hide"] and region.get("type") != "unboxed" and region.get("polygon"):
+            if region.get("region_ref") in own and region.get("type") != "unboxed" and region.get("polygon"):
                 shape_mask = np.zeros(shape, np.uint8)
                 cv2.fillPoly(shape_mask, [np.array(region["polygon"], np.int32)], 255)
                 zone = np.maximum(zone, cv2.dilate(shape_mask, np.ones((7, 7), np.uint8)))
@@ -522,7 +542,8 @@ def compose_page(comic_app, session_id: str, image_id: str, page: dict) -> list[
     if texts:
         detach_erase_patches(comic_app, record, job_id, kept)
     attach_ink(comic_app, record, job_id, kept, before, after)
-    hidden = {text["hide"]: {"text_override": ""} for text in texts if text.get("hide")}
+    regions = (comic_app.load_json(record["regions_json"], default={}) or {}).get("regions", []) if texts else []
+    hidden = {ref: {"text_override": ""} for text in texts for ref in drawn_refs(text, regions)}
     guidance = comic_app.load_json(record["overlay_guidance_json"], default={}) if "overlay_guidance_json" in record else {}
     # 이미 있는 글상자는 사람이 고쳤을 수 있으므로 덮어쓰지 않는다
     hidden |= {ref: box for ref, box in typed_boxes(texts, height).items() if ref not in (guidance.get("regions_by_ref") or {})}
