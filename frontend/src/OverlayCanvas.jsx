@@ -45,6 +45,7 @@ import GuidanceToolIcon from "./GuidanceToolIcon.jsx";
 import RegionTypeBadge from "./RegionTypeBadge.jsx";
 import { TEXT_BASED, regionProcessingBasis } from "./regionTypes.js";
 import { createViewport } from "./viewportControls.js";
+import TouchTextSelect from "./TouchTextSelect.jsx";
 import { placeFocusPanel, placeQuickBar, placeSideToolbar, rotatedBounds } from "./quickBarPlace.js";
 import { TOUCH_UI, canvasTouches, isPalmEvent, pinStageToCanvasTouches, shiftOn, watchLostTouchEnd } from "./touch.js";
 import { clampRect, clampMovedRect, clampEditableRect } from "./overlayNormalize.js";
@@ -1366,6 +1367,17 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
 
   // 툴바는 캔버스와 같은 .app 안에 절대 위치로 놓는다. 화면 고정(fixed)으로 두면 iPad Safari가 화면 키보드 때문에
   // 페이지를 밀어 올릴 때 툴바만 남아 글을 가린다. 같은 상자 안에 있으면 어떻게 밀려도 박스와 함께 움직인다.
+  // 터치 편집 메뉴를 놓을 수 있는 영역과 피해야 할 화면 조작들(캔버스 상자 좌표)
+  function editMenuArea() {
+    const wrap = hostRef.current.parentElement;
+    const bounds = wrap.getBoundingClientRect();
+    const nodes = [toolbarRef.current, ...wrap.querySelectorAll(".overlay-tool-column, .overlay-zoom-hud, .focus-on-click")].filter(Boolean);
+    return {
+      area: [wrap.clientWidth, wrap.clientHeight],
+      blocks: nodes.map((node) => node.getBoundingClientRect()).map((rect) => [rect.left - bounds.left, rect.top - bounds.top, rect.right - bounds.left, rect.bottom - bounds.top]),
+    };
+  }
+
   function toolbarContainer() {
     return hostRef.current?.closest(".app") || document.body;
   }
@@ -2864,6 +2876,8 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
           : !live?.vertical && live?.carets ? liveHorizontalGeometry(live, toEditor) : null;
         const caretAt = liveGeo?.caretAt || geo.caretAt;
         richGeoRef.current = liveGeo || geo.rich || null;
+        // 터치 화면은 누름을 TouchTextSelect가 받는다. 입력창이 완전히 투명해야 iPad가 입력창 배치로 그리는 선택 표시와 메뉴가 나오지 않는다.
+        const touchGeo = TOUCH_UI && floatingEditor.editing ? liveGeo : null;
         const rotation = Number(override.rotation_deg || 0) || 0;
         const pivotRect = liveRect ? toStageRect(liveRect) : null;
         // 회전한 박스는 커서와 입력창도 보이는 글자와 같은 각도로 돌린다. 그림은 이미 돌아가 있어 이 상자 밖에 둔다.
@@ -3151,7 +3165,7 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               spellCheck={false}
               value={floatingDraft}
               className={`inplace-text${geo.rich || liveGeo ? " rich" : ""}`}
-              style={ghost ? { ...geo.style, ...ghost } : geo.style}
+              style={{ ...geo.style, ...ghost, ...(touchGeo ? { opacity: 0, pointerEvents: "none" } : {}) }}
               onFocus={(event) => {
                 if (!event.target.dataset.focusedOnce) {
                   event.target.dataset.focusedOnce = "1";
@@ -3196,6 +3210,19 @@ const OverlayCanvas = forwardRef(function OverlayCanvas({ image, overlayGuidance
               />
             ) : null}
           </div> : null}
+          {touchGeo ? (
+            <TouchTextSelect
+              key={`touch:${floatingEditor.rid}`}
+              textareaRef={editorTextareaRef}
+              geo={touchGeo}
+              caret={editorCaret}
+              text={floatingDraft}
+              space={{ ...editorSpaceRef.current, textRect: { left: 12, top: 12, width: Math.max(0, box.width - 24), height: Math.max(0, box.height - 24) }, ...editMenuArea() }}
+              guard={guard}
+              syncCaret={syncCaret}
+              setStatus={setStatus}
+            />
+          ) : null}
           </>
         );
       })() : null}

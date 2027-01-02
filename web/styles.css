@@ -3797,6 +3797,15 @@ select.memo-key { width: 100%; padding: 2px; font-size: 12px; }
 /* 편집 중 글자: 최종 렌더러가 그린 투명 그림. 입력창은 그 위에서 투명하게 입력만 받는다 */
 .inplace-live { position: absolute; z-index: 19; pointer-events: none; }
 .inplace-selection { position: absolute; background: rgba(37, 99, 235, 0.45); pointer-events: none; }
+/* 터치 화면의 글자 선택: 누름을 받는 투명 판, 양 끝 손잡이, 잘라내기·복사·붙여넣기 메뉴(TouchTextSelect.jsx) */
+.inplace-touch { position: absolute; z-index: 21; width: 0; height: 0; }
+.inplace-touch-layer { position: absolute; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: text; }
+.inplace-grip { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid #fff; border-radius: 50%; background: #2563eb; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.4); pointer-events: none; }
+.inplace-edit-menu { position: absolute; z-index: 32; display: flex; width: max-content; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 6px 20px rgba(15, 23, 42, 0.28); overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.inplace-edit-menu button { height: 44px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); font-size: 15px; font-weight: 600; white-space: nowrap; }
+.inplace-edit-menu button + button { border-left: 1px solid var(--line); }
+.overlay-canvas-wrap.peeking :is(.inplace-touch, .inplace-edit-menu) { visibility: hidden; }
+
 .inplace-selected { padding: 2px 7px; border-radius: 999px; background: var(--tint-blue-2); color: var(--ink-blue); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .inplace-caret {
   position: absolute;
